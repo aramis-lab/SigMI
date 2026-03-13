@@ -1,5 +1,8 @@
+# data dirs
+data/
+
 # slurm stuff
-slurm_logs/*
+slurm_logs/
 a.sh
 h.sh
 
