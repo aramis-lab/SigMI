@@ -21,6 +21,11 @@ PYTHONNOUSERSITE = "1" # ignore user pypi packages
 [pypi-dependencies]
 torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cu128" }
 torchvision = { version = "*", index = "https://download.pytorch.org/whl/cu128" }
+hydra-core = ">=1.3.2, <2"
+tqdm = ">=4.67.3, <5"
+pandas = ">=3.0.1, <4"
+simpleitk = ">=2.5.3, <3"
+torchio = ">=0.22.1, <0.23"
 
 [target.osx-arm64.pypi-dependencies]
 torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cpu" }

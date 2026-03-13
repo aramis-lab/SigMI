@@ -1,12 +1,8 @@
-# data dirs
+.vscode/
 data/
-
-# slurm stuff
 slurm_logs/
 a.sh
 h.sh
-
-# pixi
 .pixi/*
 !.pixi/config.toml
 
