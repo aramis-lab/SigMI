@@ -21,7 +21,7 @@ def get_concat_h(im1, im2):
 
 
 def clean_cmdline(cmd):
-    return cmd.replace(" ", "\ ").replace("(", "\(").replace(")", "\)")
+    return cmd.replace(" ", "\\ ").replace("(", "\\(").replace(")", "\\)")
 
 
 FLIPXY_44 = np.diag([-1, -1, 1, 1])

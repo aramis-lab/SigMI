@@ -1,10 +1,15 @@
+AGENTS.md
+run.sh
+job.sh
+shell.sh
+dev.ipynb
+
 .vscode/
-data/
+.pixi/
+outputs/
+ds/
+out/
 slurm_logs/
-a.sh
-h.sh
-.pixi/*
-!.pixi/config.toml
 
 # ============== gitignore.io python template
 
