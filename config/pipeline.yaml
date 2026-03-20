@@ -1,5 +1,5 @@
 defaults:
-  - data: remind
+  - data: synthetic
   - _self_
 
 hydra:

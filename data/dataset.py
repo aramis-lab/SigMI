@@ -2,13 +2,19 @@ import re
 import random
 import json
 from pathlib import Path
+from monai.data.dataset import CacheDataset
+
+TRAIN = "train"
+VAL = "val"
+TEST = "test"
 
 
-def orig_key(orig_id, category):
-    return f"{orig_id}_{category}"
-
-
-def create_metadata(data_cfg):
+def write_metadata(data_cfg):
+    """
+    split samples by category,
+    create ds splits per category,
+    write ds metadata file
+    """
     root = Path(data_cfg.root_dir)
 
     sample_regex = re.compile(data_cfg.sample_regex_pattern)
@@ -54,7 +60,7 @@ def create_metadata(data_cfg):
         orig_index = captures["orig_index"]
 
         # build key because original index might be per category
-        sample_key = orig_key(orig_index, category_name)
+        sample_key = f"{orig_index}_{category_name}"
 
         # relative path of modality file
         relpath = str(sample_file.relative_to(root))
@@ -101,9 +107,9 @@ def create_metadata(data_cfg):
         n_val = int(n_samples * data_cfg.splits.ratios.val)
 
         splits_per_category[c] = {
-            "train": samples[:n_train],
-            "val": samples[n_train : n_train + n_val],
-            "test": samples[n_train + n_val :],
+            TRAIN: samples[:n_train],
+            VAL: samples[n_train : n_train + n_val],
+            TEST: samples[n_train + n_val :],
         }
 
     # write metadata
@@ -116,7 +122,53 @@ def create_metadata(data_cfg):
                 for split_name, split_samples in splits.items()
             },
         }
-    metadata_file = Path(data_cfg.metadata_file)
-    assert not metadata_file.exists(), f"Metadata file already exists: {metadata_file}"
+    metadata_file = Path(data_cfg.metadata.file)
     with metadata_file.open("w") as f:
         json.dump(metadata, f, indent=4)
+
+
+def get_file_list(data_cfg, metadata, split, filter_partial_modalities=True):
+    """
+    create path list for monai datasets,
+    join splits over categories,
+    maybe filter samples with missing modalities
+    """
+    ds_root = Path(data_cfg.root_dir)
+
+    enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
+    enabled_modalities = [m.name for m in data_cfg.modalities if m.enabled]
+    paths = []
+
+    for c in enabled_categories:
+        category_metadata = metadata["categories"][c]
+
+        for s in category_metadata["splits"][split]["samples"]:
+            # skip this if missing modalities
+            if filter_partial_modalities and not all(
+                modality in s["modality_relfiles"] for modality in enabled_modalities
+            ):
+                continue
+
+            sample_paths = {
+                mod: ds_root / path
+                for mod, path in s["modality_relfiles"].items()
+                if mod in enabled_modalities
+            }
+            paths.append(sample_paths)
+
+    return paths
+
+
+def get_dataset(data_cfg):
+    metadata_path = Path(data_cfg.metadata.file)
+    if not metadata_path.exists() or data_cfg.metadata.force_overwrite:
+        write_metadata(data_cfg)
+
+    with metadata_path.open("r") as f:
+        metadata = json.load(f)
+
+    train_paths = get_file_list(data_cfg, metadata, TRAIN)
+
+    import pprint
+
+    pprint.pprint(train_paths[:5])

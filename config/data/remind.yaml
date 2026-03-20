@@ -4,7 +4,9 @@ sample_glob_pattern: "Case*-*.nii.gz"
 sample_regex_pattern: "(?P<orig_index>Case\\d+)-(?P<modality_code>[^.]+)\\.nii\\.gz"
 
 # out
-metadata_file: ds/remind.json
+metadata:
+  file: ds/remind.json
+  force_overwrite: true
 
 splits:
   seed: 42

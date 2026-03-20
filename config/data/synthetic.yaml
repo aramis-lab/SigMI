@@ -4,7 +4,9 @@ sample_glob_pattern: "*_Sim_Suj_*.nii.gz"
 sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?P<modality_code>C\\d)\\.nii\\.gz"
 
 # out
-metadata_file: ds/synthetic.json
+metadata:
+  file: ds/synthetic.json
+  force_overwrite: false
 
 splits:
   seed: 42
@@ -16,17 +18,24 @@ splits:
 categories: # TODO not sure if category names are correct
   - name: all 
     code: alle
+    enabled: true
   - name: big_brain
     code: bigb
+    enabled: true
   - name: mid_abdomen
     code: mida
+    enabled: true
   - name: skull
     code: skul
+    enabled: true
   - name: vasculature
     code: vasc
+    enabled: true
 
 modalities:
   - name: c1
     code: C1
+    enabled: true
   - name: c2
     code: C2
+    enabled: true
