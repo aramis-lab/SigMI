@@ -7,16 +7,17 @@ sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?
 metadata:
   file: ds/synthetic.json
   force_overwrite: false
+cache:
+  dir: ${oc.env:SCRATCH}/cache/synthetic
+  force_rebuild: true
 
 splits:
-  seed: 42
-  ratios:
-    train: 0.8
-    val: 0.1
-    test: 0.1
+  train: 0.8
+  val: 0.1
+  test: 0.1
 
 categories: # TODO not sure if category names are correct
-  - name: all 
+  - name: alle(?)
     code: alle
     enabled: true
   - name: big_brain

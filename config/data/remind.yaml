@@ -7,6 +7,9 @@ sample_regex_pattern: "(?P<orig_index>Case\\d+)-(?P<modality_code>[^.]+)\\.nii\\
 metadata:
   file: ds/remind.json
   force_overwrite: true
+cache:
+  dir: ${oc.env:SCRATCH}/cache/remind
+  force_rebuild: false
 
 splits:
   seed: 42

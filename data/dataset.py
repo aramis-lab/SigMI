@@ -1,30 +1,33 @@
 import re
 import random
 import json
+import shutil
 from pathlib import Path
-from monai.data.dataset import CacheDataset
+from monai.data.dataset import PersistentDataset
+import monai.transforms as mT
+
 
 TRAIN = "train"
 VAL = "val"
 TEST = "test"
 
 
-def write_metadata(data_cfg):
+def write_metadata(cfg):
     """
     split samples by category,
     create ds splits per category,
     write ds metadata file
     """
-    root = Path(data_cfg.root_dir)
+    root = Path(cfg.data.root_dir)
 
-    sample_regex = re.compile(data_cfg.sample_regex_pattern)
-    all_sample_files = sorted(root.glob(data_cfg.sample_glob_pattern))
+    sample_regex = re.compile(cfg.data.sample_regex_pattern)
+    all_sample_files = sorted(root.glob(cfg.data.sample_glob_pattern))
 
     modality_name_by_code = {
-        modality_cfg.code: modality_cfg.name for modality_cfg in data_cfg.modalities
+        modality_cfg.code: modality_cfg.name for modality_cfg in cfg.data.modalities
     }
     category_name_by_code = {
-        category_cfg.code: category_cfg.name for category_cfg in data_cfg.categories
+        category_cfg.code: category_cfg.name for category_cfg in cfg.data.categories
     }
 
     # build sample list
@@ -52,9 +55,9 @@ def write_metadata(data_cfg):
             category_name = category_name_by_code[category_code]
         else:
             assert (
-                len(data_cfg.categories) == 1
+                len(cfg.data.categories) == 1
             ), "Regex has no category_code but config defines multiple categories"
-            category_name = data_cfg.categories[0].name
+            category_name = cfg.data.categories[0].name
 
         # original index
         orig_index = captures["orig_index"]
@@ -88,23 +91,16 @@ def write_metadata(data_cfg):
 
     # splits per category
     assert (
-        abs(
-            (
-                data_cfg.splits.ratios.train
-                + data_cfg.splits.ratios.val
-                + data_cfg.splits.ratios.test
-            )
-            - 1.0
-        )
+        abs((cfg.data.splits.train + cfg.data.splits.val + cfg.data.splits.test) - 1.0)
         < 1e-8
     ), "Split ratios must sum to 1"
     splits_per_category = {}
     for c, samples in samples_by_category.items():
-        random.seed(data_cfg.splits.seed)
-        random.shuffle(samples)
+        rg = random.Random(cfg.seed)
+        rg.shuffle(samples)
         n_samples = len(samples)
-        n_train = int(n_samples * data_cfg.splits.ratios.train)
-        n_val = int(n_samples * data_cfg.splits.ratios.val)
+        n_train = int(n_samples * cfg.data.splits.train)
+        n_val = int(n_samples * cfg.data.splits.val)
 
         splits_per_category[c] = {
             TRAIN: samples[:n_train],
@@ -122,22 +118,22 @@ def write_metadata(data_cfg):
                 for split_name, split_samples in splits.items()
             },
         }
-    metadata_file = Path(data_cfg.metadata.file)
+    metadata_file = Path(cfg.data.metadata.file)
     with metadata_file.open("w") as f:
         json.dump(metadata, f, indent=4)
 
 
-def get_file_list(data_cfg, metadata, split, filter_partial_modalities=True):
+def monai_ds_data(cfg, metadata, split, filter_partial_modalities=True):
     """
-    create path list for monai datasets,
+    create monai flat list of dict pattern,
     join splits over categories,
     maybe filter samples with missing modalities
     """
-    ds_root = Path(data_cfg.root_dir)
+    ds_root = Path(cfg.data.root_dir)
 
-    enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
-    enabled_modalities = [m.name for m in data_cfg.modalities if m.enabled]
-    paths = []
+    enabled_categories = [c.name for c in cfg.data.categories if c.enabled]
+    enabled_modalities = [m.name for m in cfg.data.modalities if m.enabled]
+    samples = []
 
     for c in enabled_categories:
         category_metadata = metadata["categories"][c]
@@ -149,26 +145,48 @@ def get_file_list(data_cfg, metadata, split, filter_partial_modalities=True):
             ):
                 continue
 
-            sample_paths = {
+            # paths
+            sample = {
                 mod: ds_root / path
                 for mod, path in s["modality_relfiles"].items()
                 if mod in enabled_modalities
             }
-            paths.append(sample_paths)
 
-    return paths
+            # other metadata
+            sample["id"] = s["id"]
+            sample["orig_id"] = s["orig_id"]
+            sample["category"] = s["category"]
+
+            samples.append(sample)
+
+    image_keys = enabled_modalities
+    return samples, image_keys
 
 
-def get_dataset(data_cfg):
-    metadata_path = Path(data_cfg.metadata.file)
-    if not metadata_path.exists() or data_cfg.metadata.force_overwrite:
-        write_metadata(data_cfg)
+def get_dataset(cfg, split):
+    # create and dump metadata
+    metadata_path = Path(cfg.data.metadata.file)
+    if not metadata_path.exists() or cfg.data.metadata.force_overwrite:
+        write_metadata(cfg)
 
+    cache_dir = Path(cfg.data.cache.dir)
+    if cfg.data.cache.force_rebuild:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    # turn metadata into monai data format
     with metadata_path.open("r") as f:
         metadata = json.load(f)
+    ds_data, image_keys = monai_ds_data(cfg, metadata, split)
 
-    train_paths = get_file_list(data_cfg, metadata, TRAIN)
+    # cache uncompressed with deterministic transforms applied
+    transform = mT.compose.Compose(
+        [
+            mT.LoadImaged(image_keys),  # float32 tensor on cpu (H, W, D)
+            mT.EnsureChannelFirstd(image_keys),  # unsqueeze for channel dim
+            # TODO normalization
+        ]
+    )
+    ds = PersistentDataset(data=ds_data, transform=transform, cache_dir=cache_dir)
 
-    import pprint
-
-    pprint.pprint(train_paths[:5])
+    return ds

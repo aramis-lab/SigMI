@@ -1,6 +1,12 @@
 defaults:
   - data: synthetic
+  - discriminator: default_disc
+  - train: default_train
   - _self_
+
+device: cuda:0
+
+seed: 42
 
 hydra:
   job:

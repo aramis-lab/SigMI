@@ -1,0 +1,18 @@
+epochs: 100
+
+train_loader_kwargs:
+  batch_size: 1
+  num_workers: 0
+  pin_memory: false
+  persistent_workers: false
+
+val_loader_kwargs:
+  batch_size: 1
+  num_workers: 0
+  pin_memory: false
+  persistent_workers: false
+
+optimizer:
+  type: adam
+  kwargs:
+    lr: 1e-4
