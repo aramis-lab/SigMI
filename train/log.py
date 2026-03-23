@@ -1,7 +1,6 @@
 from collections.abc import Sequence
 
 import matplotlib.pyplot as plt
-import numpy as np
 import torch
 import wandb
 
@@ -118,7 +117,7 @@ def _log_volume_pairs_table(
     wandb.log({table_key: table}, step=step)
 
 
-def log_training_batch_viz(samplewise_info, batch, global_step):
+def log_batch_viz(samplewise_info, batch, global_step, key):
     c1_batch = batch["c1"].detach().cpu()
     c2_batch = batch["c2"].detach().cpu()
 
@@ -143,6 +142,6 @@ def log_training_batch_viz(samplewise_info, batch, global_step):
     _log_volume_pairs_table(
         volume_pairs=volume_pairs,
         sample_metrics=sample_metrics,
-        table_key="train_epoch/first_batch_viz",
+        table_key=key,
         step=global_step,
     )

@@ -9,7 +9,7 @@ metadata:
   force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic
-  force_rebuild: true
+  force_rebuild: false
 
 splits:
   train: 0.8
@@ -44,6 +44,8 @@ modalities:
 spatial_size: [32, 32, 32]
 
 limit_samples:
-  train: ${train.train_loader_kwargs.batch_size}
+  # train: ${oc.eval:'${train.train_loader_kwargs.batch_size} * 10'}
+  # val: ${oc.eval:'${train.val_loader_kwargs.batch_size} * 2'}
+  train: null
   val: null
   test: null

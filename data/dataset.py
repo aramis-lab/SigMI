@@ -187,10 +187,13 @@ def get_dataset(cfg, split: Literal["train", "val", "test"]):
     # cache uncompressed with deterministic transforms applied
     transform = mT.compose.Compose(
         [
-            mT.LoadImaged(image_keys),  # float32 tensor on cpu (H, W, D)
-            mT.EnsureChannelFirstd(image_keys),  # unsqueeze for channel dim
+            mT.LoadImaged(image_keys),
+            mT.EnsureChannelFirstd(image_keys),
+            mT.EnsureTyped(image_keys, track_meta=True),
+            mT.ScaleIntensityd(
+                image_keys
+            ),  # mri ranges are not meaningful and we always have full "skulls" so this is fine
             mT.Resized(image_keys, spatial_size=cfg.data.spatial_size),
-            # TODO normalization
         ]
     )
     ds = PersistentDataset(data=ds_data, transform=transform, cache_dir=cache_dir)

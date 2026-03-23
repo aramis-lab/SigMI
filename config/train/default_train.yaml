@@ -1,13 +1,15 @@
 epochs: 100
 
+val_interval: 5
+
 train_loader_kwargs:
-  batch_size: 4
+  batch_size: 32
   num_workers: 0
   pin_memory: false
   persistent_workers: false
 
 val_loader_kwargs:
-  batch_size: 1
+  batch_size: 8
   num_workers: 0
   pin_memory: false
   persistent_workers: false
@@ -15,7 +17,7 @@ val_loader_kwargs:
 optimizer:
   type: adam
   kwargs:
-    lr: 1e-3
+    lr: 1e-4
 
 logging:
   train_batch_interval: 10

@@ -8,6 +8,28 @@ from discriminator.model import Discriminator
 from train.train import train
 
 
+# allow maths in hydra variable resolution
+OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
+
+
+def get_dataloaders(cfg):
+    train_ds = get_dataset(cfg, "train")
+    val_ds = get_dataset(cfg, "val")
+    train_loader = torch.utils.data.DataLoader(
+        train_ds, shuffle=True, **cfg.train.train_loader_kwargs
+    )
+    val_loader = torch.utils.data.DataLoader(
+        val_ds,
+        shuffle=False,
+        **cfg.train.val_loader_kwargs,
+    )
+    return train_loader, val_loader
+
+
+def get_model(cfg):
+    return Discriminator(cfg)
+
+
 def get_optimizer(cfg, model):
     if cfg.train.optimizer.type == "adam":
         return torch.optim.Adam(model.parameters(), **cfg.train.optimizer.kwargs)
@@ -22,17 +44,8 @@ def main(cfg):
         config=OmegaConf.to_container(cfg, resolve=True),
     )
 
-    train_ds = get_dataset(cfg, "train")
-    val_ds = get_dataset(cfg, "val")
-    train_loader = torch.utils.data.DataLoader(
-        train_ds, shuffle=True, **cfg.train.train_loader_kwargs
-    )
-    val_loader = torch.utils.data.DataLoader(
-        val_ds,
-        shuffle=False,
-        **cfg.train.val_loader_kwargs,
-    )
-    model = Discriminator(cfg)
+    train_loader, val_loader = get_dataloaders(cfg)
+    model = get_model(cfg)
     optimizer = get_optimizer(cfg, model)
 
     train(
