@@ -6,6 +6,8 @@ platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 
 [tasks]
+wandb-sync-online = { cmd = "wandb beta sync --live wandb/latest-run" }
+wandb-sync-offline = { cmd = "wandb sync --sync-all --clean" }          # don't run while runs are active!
 
 [dependencies]
 python = "==3.12"
@@ -29,6 +31,7 @@ torchio = ">=0.22.1, <0.23"
 monai = ">=1.5.2, <2"
 matplotlib = ">=3.10.8, <4"
 jupyter = ">=1.1.1, <2"
+wandb = ">=0.25.1, <0.26"
 
 [target.osx-arm64.pypi-dependencies]
 torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cpu" }

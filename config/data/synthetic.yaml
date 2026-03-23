@@ -40,3 +40,10 @@ modalities:
   - name: c2
     code: C2
     enabled: true
+
+spatial_size: [32, 32, 32]
+
+limit_samples:
+  train: ${train.train_loader_kwargs.batch_size}
+  val: null
+  test: null

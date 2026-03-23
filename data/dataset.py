@@ -2,17 +2,13 @@ import re
 import random
 import json
 import shutil
+from typing import Literal
 from pathlib import Path
 from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
 
 
-TRAIN = "train"
-VAL = "val"
-TEST = "test"
-
-
-def write_metadata(cfg):
+def _write_metadata(cfg):
     """
     split samples by category,
     create ds splits per category,
@@ -103,9 +99,9 @@ def write_metadata(cfg):
         n_val = int(n_samples * cfg.data.splits.val)
 
         splits_per_category[c] = {
-            TRAIN: samples[:n_train],
-            VAL: samples[n_train : n_train + n_val],
-            TEST: samples[n_train + n_val :],
+            "train": samples[:n_train],
+            "val": samples[n_train : n_train + n_val],
+            "test": samples[n_train + n_val :],
         }
 
     # write metadata
@@ -123,7 +119,12 @@ def write_metadata(cfg):
         json.dump(metadata, f, indent=4)
 
 
-def monai_ds_data(cfg, metadata, split, filter_partial_modalities=True):
+def _monai_ds_data(
+    cfg,
+    metadata,
+    split: Literal["train", "val", "test"],
+    filter_partial_modalities=True,
+):
     """
     create monai flat list of dict pattern,
     join splits over categories,
@@ -163,11 +164,11 @@ def monai_ds_data(cfg, metadata, split, filter_partial_modalities=True):
     return samples, image_keys
 
 
-def get_dataset(cfg, split):
+def get_dataset(cfg, split: Literal["train", "val", "test"]):
     # create and dump metadata
     metadata_path = Path(cfg.data.metadata.file)
     if not metadata_path.exists() or cfg.data.metadata.force_overwrite:
-        write_metadata(cfg)
+        _write_metadata(cfg)
 
     cache_dir = Path(cfg.data.cache.dir)
     if cfg.data.cache.force_rebuild:
@@ -177,13 +178,18 @@ def get_dataset(cfg, split):
     # turn metadata into monai data format
     with metadata_path.open("r") as f:
         metadata = json.load(f)
-    ds_data, image_keys = monai_ds_data(cfg, metadata, split)
+    ds_data, image_keys = _monai_ds_data(cfg, metadata, split)
+
+    # limit samples if specified
+    if cfg.data.limit_samples[split] and cfg.data.limit_samples[split] > 0:
+        ds_data = ds_data[: cfg.data.limit_samples[split]]
 
     # cache uncompressed with deterministic transforms applied
     transform = mT.compose.Compose(
         [
             mT.LoadImaged(image_keys),  # float32 tensor on cpu (H, W, D)
             mT.EnsureChannelFirstd(image_keys),  # unsqueeze for channel dim
+            mT.Resized(image_keys, spatial_size=cfg.data.spatial_size),
             # TODO normalization
         ]
     )

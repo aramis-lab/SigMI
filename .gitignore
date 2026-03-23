@@ -10,6 +10,7 @@ outputs/
 ds/
 out/
 slurm_logs/
+wandb/
 
 # ============== gitignore.io python template
 

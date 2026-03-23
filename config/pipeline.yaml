@@ -8,6 +8,12 @@ device: cuda:0
 
 seed: 42
 
+wandb:
+  entity: nicostellwag-academic
+  project: miest-discriminator
+  name: ???
+  mode: offline # compute nodes don't have internet, sync manually
+
 hydra:
   job:
     chdir: false
