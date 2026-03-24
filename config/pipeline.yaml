@@ -11,9 +11,20 @@ seed: 42
 wandb:
   entity: nicostellwag-academic
   project: miest-discriminator
-  name: ???
+  name: ${run.name}
+  id: ${run.id}
+  version: ${run.id}
   mode: offline # compute nodes don't have internet, sync manually
 
+run:
+  name: ???
+  id: ${run.name}_${now:%Y%m%d_%H%M%S}
+
 hydra:
+  run:
+    dir: outputs/${run.id}
+  sweep:
+    dir: outputs_multirun/${run.id}
+    subdir: ${hydra.job.num}_${run.id}
   job:
     chdir: false

@@ -7,6 +7,7 @@ dev.ipynb
 .vscode/
 .pixi/
 outputs/
+outputs_multirun/
 ds/
 out/
 slurm_logs/

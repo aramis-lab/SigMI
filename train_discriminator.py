@@ -1,11 +1,17 @@
+from pathlib import Path
+
 import hydra
+import lightning as L
 import torch
 import wandb
+from hydra.core.hydra_config import HydraConfig
+from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
+from lightning.pytorch.loggers import WandbLogger
 from omegaconf import OmegaConf
 
 from data.dataset import get_dataset
 from discriminator.model import Discriminator
-from train.train import train
+from train.trainer import DiscriminatorTrainer
 
 
 # allow maths in hydra variable resolution
@@ -27,33 +33,46 @@ def get_dataloaders(cfg):
 
 
 def get_model(cfg):
-    return Discriminator(cfg)
+    pytorch_module = Discriminator(cfg)
+    lightning_module = DiscriminatorTrainer(cfg=cfg, discriminator=pytorch_module)
+    return lightning_module
 
 
-def get_optimizer(cfg, model):
-    if cfg.train.optimizer.type == "adam":
-        return torch.optim.Adam(model.parameters(), **cfg.train.optimizer.kwargs)
-    else:
-        raise ValueError(f"Unsupported optimizer type: {cfg.train.optimizer.type}")
+def get_callbacks(cfg, out_dir):
+    checkpoint_callback = ModelCheckpoint(
+        **cfg.train.checkpoint,
+        dirpath=out_dir / "checkpoints",
+    )
+    early_stopping_callback = EarlyStopping(
+        **cfg.train.early_stopping,
+    )
+    return [checkpoint_callback, early_stopping_callback]
 
 
 @hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
 def main(cfg):
-    wandb.init(
+    torch.set_float32_matmul_precision(cfg.train.matmul_precision)
+    output_dir = Path(HydraConfig.get().runtime.output_dir)
+
+    wandb_logger = WandbLogger(
         **cfg.wandb,
         config=OmegaConf.to_container(cfg, resolve=True),
     )
 
     train_loader, val_loader = get_dataloaders(cfg)
     model = get_model(cfg)
-    optimizer = get_optimizer(cfg, model)
+    callbacks = get_callbacks(cfg, output_dir)
 
-    train(
-        cfg=cfg,
+    trainer = L.Trainer(
+        **cfg.train.trainer_kwargs,
+        default_root_dir=output_dir,
+        callbacks=callbacks,
+        logger=wandb_logger,
+    )
+    trainer.fit(
         model=model,
-        train_loader=train_loader,
-        val_loader=val_loader,
-        optimizer=optimizer,
+        train_dataloaders=train_loader,
+        val_dataloaders=val_loader,
     )
 
     wandb.finish()

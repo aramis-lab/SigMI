@@ -1,12 +1,10 @@
-epochs: 100
-
-val_interval: 5
-
 train_loader_kwargs:
-  batch_size: 32
+  batch_size: 64
   num_workers: 0
   pin_memory: false
   persistent_workers: false
+
+matmul_precision: high
 
 val_loader_kwargs:
   batch_size: 8
@@ -14,10 +12,29 @@ val_loader_kwargs:
   pin_memory: false
   persistent_workers: false
 
+trainer_kwargs:
+  max_epochs: 50
+  accelerator: gpu
+  devices: 1
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 1
+
 optimizer:
   type: adam
   kwargs:
     lr: 1e-4
 
-logging:
-  train_batch_interval: 10
+checkpoint:
+  monitor: val/bce_loss
+  mode: min
+  save_top_k: 1
+  save_last: true
+
+early_stopping:
+  monitor: val/bce_loss
+  mode: min
+  patience: 5 # multiply by check_val_every_n_epoch to get actual number of epochs
+
+fixed_val_logging:
+  n_positive_examples: 3
+  n_negative_examples: 3

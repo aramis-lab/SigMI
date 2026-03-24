@@ -1,5 +1,3 @@
-from collections.abc import Sequence
-
 import matplotlib.pyplot as plt
 import torch
 import wandb
@@ -72,52 +70,7 @@ def _build_pair_figure(volume_1, volume_2, example_idx):
     return fig
 
 
-def _log_volume_pairs_table(
-    volume_pairs: Sequence[tuple[object, object]],
-    sample_metrics: Sequence[dict[str, torch.Tensor]],
-    table_key: str,
-    step: int | None = None,
-):
-    """
-    Log paired-volume midslice visualizations and samplewise metrics as a wandb table.
-
-    Args:
-            volume_pairs: List of tuples as (volume_1, volume_2).
-            sample_metrics: Per-row metric dictionaries.
-            table_key: Key used in wandb.log for the produced table.
-            step: Optional global step for wandb logging.
-    """
-    assert len(volume_pairs) == len(sample_metrics), "Pairs and metrics must align"
-
-    metric_keys = sorted(
-        {metric_key for metrics in sample_metrics for metric_key in metrics.keys()}
-    )
-
-    columns = ["visualization", *metric_keys]
-    table = wandb.Table(columns=columns)
-
-    for idx, ((volume_1, volume_2), metrics) in enumerate(
-        zip(volume_pairs, sample_metrics)
-    ):
-        fig = _build_pair_figure(volume_1, volume_2, idx)
-        image = wandb.Image(fig)
-        plt.close(fig)
-
-        row = [image]
-        for metric_key in metric_keys:
-            value = metrics.get(metric_key, None)
-            if value is None:
-                row.append(None)
-            else:
-                assert isinstance(value, torch.Tensor), "Expected tensor metric values"
-                assert value.numel() == 1, "Metric values must be scalar"
-                row.append(float(value.detach().cpu().item()))
-        table.add_data(*row)
-
-    wandb.log({table_key: table}, step=step)
-
-
-def log_batch_viz(samplewise_info, batch, global_step, key):
+def log_batch_viz(samplewise_info, batch, key, wandb_run, lightning_global_step):
     c1_batch = batch["c1"].detach().cpu()
     c2_batch = batch["c2"].detach().cpu()
 
@@ -139,9 +92,37 @@ def log_batch_viz(samplewise_info, batch, global_step, key):
             }
         )
 
-    _log_volume_pairs_table(
-        volume_pairs=volume_pairs,
-        sample_metrics=sample_metrics,
-        table_key=key,
-        step=global_step,
+    assert len(volume_pairs) == len(sample_metrics), "Pairs and metrics must align"
+
+    metric_keys = sorted(
+        {metric_key for metrics in sample_metrics for metric_key in metrics.keys()}
     )
+
+    columns = ["pair_id", "idx_1", "idx_2", "pair_type", "visualization", *metric_keys]
+    table = wandb.Table(columns=columns)
+
+    for idx, ((volume_1, volume_2), metrics) in enumerate(
+        zip(volume_pairs, sample_metrics)
+    ):
+        idx_1 = int(indices_1[idx].item())
+        idx_2 = int(indices_2[idx].item())
+        pair_id = f"pair_{idx:02d}"
+        pair_type = "positive" if idx_1 == idx_2 else "negative"
+
+        fig = _build_pair_figure(volume_1, volume_2, idx)
+        image = wandb.Image(fig)
+        plt.close(fig)
+
+        row = [pair_id, idx_1, idx_2, pair_type, image]
+        for metric_key in metric_keys:
+            value = metrics.get(metric_key, None)
+            if value is None:
+                row.append(None)
+            else:
+                assert isinstance(value, torch.Tensor), "Expected tensor metric values"
+                assert value.numel() == 1, "Metric values must be scalar"
+                row.append(float(value.detach().cpu().item()))
+
+        table.add_data(*row)
+
+    wandb_run.log({key: table}, step=lightning_global_step)
