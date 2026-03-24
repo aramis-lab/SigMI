@@ -4,8 +4,12 @@ import json
 import shutil
 from typing import Literal
 from pathlib import Path
+
 from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
+from omegaconf import OmegaConf
+
+from data.augmentation import RandomMultiScalePatchd
 
 
 def _write_metadata(cfg):
@@ -184,18 +188,46 @@ def get_dataset(cfg, split: Literal["train", "val", "test"]):
     if cfg.data.limit_samples[split] and cfg.data.limit_samples[split] > 0:
         ds_data = ds_data[: cfg.data.limit_samples[split]]
 
-    # cache uncompressed with deterministic transforms applied
-    transform = mT.compose.Compose(
-        [
-            mT.LoadImaged(image_keys),
-            mT.EnsureChannelFirstd(image_keys),
-            mT.EnsureTyped(image_keys, track_meta=True),
-            mT.ScaleIntensityd(
-                image_keys
-            ),  # mri ranges are not meaningful and we always have full "skulls" so this is fine
-            mT.Resized(image_keys, spatial_size=cfg.data.spatial_size),
+    transforms = [
+        mT.LoadImaged(image_keys),
+        mT.EnsureChannelFirstd(image_keys),
+        mT.EnsureTyped(image_keys, track_meta=True),
+        mT.ScaleIntensityd(image_keys),
+        RandomMultiScalePatchd(
+            keys=image_keys,
+            patch_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            pixdim_choices=OmegaConf.to_container(
+                cfg.data.pixdim_choices, resolve=True
+            ),
+        ),
+    ]
+
+    if split == "train":
+        transforms += [
+            mT.RandFlipd(
+                keys=image_keys, prob=cfg.data.train_aug.rand_flip_prob, spatial_axis=0
+            ),
+            mT.RandFlipd(
+                keys=image_keys, prob=cfg.data.train_aug.rand_flip_prob, spatial_axis=1
+            ),
+            mT.RandFlipd(
+                keys=image_keys, prob=cfg.data.train_aug.rand_flip_prob, spatial_axis=2
+            ),
+            mT.RandRotate90d(
+                keys=image_keys,
+                prob=cfg.data.train_aug.rand_rotate90_prob,
+                max_k=cfg.data.train_aug.rand_rotate90_max_k,
+            ),
         ]
+
+    transforms += [mT.EnsureTyped(image_keys, track_meta=False)]
+
+    ds = PersistentDataset(
+        data=ds_data,
+        transform=mT.Compose(transforms),
+        cache_dir=cache_dir,
+        track_meta=True,
+        weights_only=False,
     )
-    ds = PersistentDataset(data=ds_data, transform=transform, cache_dir=cache_dir)
 
     return ds

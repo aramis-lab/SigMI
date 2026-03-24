@@ -1,4 +1,7 @@
 embedding_dim: 256
+mlp:
+  dropout: 0.2
+  hidden_dim: ${discriminator.embedding_dim}
 
 encoder:
   type: densenet121

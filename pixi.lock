@@ -260,7 +260,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/af/33/ee4519fa02ed11a94aef9559552f3b17bb863f2ecfe1a35dc7f548cde231/matplotlib_inline-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/9b/f7/4a5e785ec9fbd65146a27b6b70b6cdc161a66f2024e4b04ac06a67f5578b/mistune-3.2.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/11/36/0e1879b0c942f5f373e171656b4d22db4b50fad696a53e03828b6d00f5da/monai-1.5.2-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/03/65/0b9d169a0b4c1e8eaa4452d28b04f02382d7d244689023faf91c67488ffc/monai_weekly-1.6.dev2612-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/f3/8d/5e5be3ced1d12966fefb5c4ea3b2a5b480afcea36406559442c6e31d4a48/multidict-6.7.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/83/a0/5b0c2f11142ed1dddec842457d3f65eaf71a0080894eb6f018755b319c3a/nbclient-0.10.4-py3-none-any.whl
@@ -452,7 +452,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/af/33/ee4519fa02ed11a94aef9559552f3b17bb863f2ecfe1a35dc7f548cde231/matplotlib_inline-0.2.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/b3/38/89ba8ad64ae25be8de66a6d463314cf1eb366222074cfda9ee839c56a4b4/mdurl-0.1.2-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/9b/f7/4a5e785ec9fbd65146a27b6b70b6cdc161a66f2024e4b04ac06a67f5578b/mistune-3.2.0-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/11/36/0e1879b0c942f5f373e171656b4d22db4b50fad696a53e03828b6d00f5da/monai-1.5.2-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/03/65/0b9d169a0b4c1e8eaa4452d28b04f02382d7d244689023faf91c67488ffc/monai_weekly-1.6.dev2612-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/a9/65/1caac9d4cd32e8433908683446eebc953e82d22b03d10d41a5f0fefe991b/multidict-6.7.1-cp312-cp312-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/83/a0/5b0c2f11142ed1dddec842457d3f65eaf71a0080894eb6f018755b319c3a/nbclient-0.10.4-py3-none-any.whl
@@ -3803,97 +3803,99 @@ packages:
   requires_dist:
   - typing-extensions ; python_full_version < '3.11'
   requires_python: '>=3.8'
-- pypi: https://files.pythonhosted.org/packages/11/36/0e1879b0c942f5f373e171656b4d22db4b50fad696a53e03828b6d00f5da/monai-1.5.2-py3-none-any.whl
-  name: monai
-  version: 1.5.2
-  sha256: 6c4f75d47a88c1e37521bce4b7cb1540c6f4e5ca1d43910c60f61fc2ef4ddab2
+- pypi: https://files.pythonhosted.org/packages/03/65/0b9d169a0b4c1e8eaa4452d28b04f02382d7d244689023faf91c67488ffc/monai_weekly-1.6.dev2612-py3-none-any.whl
+  name: monai-weekly
+  version: 1.6.dev2612
+  sha256: 2fd9e6b8885e106f66dfb9e5ec2ab89046ec5f90e012284a122136258f22f2f9
   requires_dist:
-  - numpy>=1.24,<3.0
   - torch>=2.4.1
-  - clearml>=1.10.0rc0 ; extra == 'all'
-  - einops ; extra == 'all'
-  - fire ; extra == 'all'
-  - gdown>=4.7.3 ; extra == 'all'
-  - h5py ; extra == 'all'
-  - huggingface-hub ; extra == 'all'
-  - itk>=5.2 ; extra == 'all'
-  - jsonschema ; extra == 'all'
-  - lmdb ; extra == 'all'
-  - lpips==0.1.4 ; extra == 'all'
-  - matplotlib>=3.6.3 ; extra == 'all'
-  - mlflow>=2.12.2 ; extra == 'all'
+  - numpy>=1.24,<3.0
   - nibabel ; extra == 'all'
   - ninja ; extra == 'all'
-  - nvidia-ml-py ; extra == 'all'
-  - onnx>=1.13.0 ; extra == 'all'
-  - openslide-bin ; extra == 'all'
-  - openslide-python ; extra == 'all'
-  - optuna ; extra == 'all'
-  - pandas ; extra == 'all'
-  - pillow ; extra == 'all'
-  - psutil ; extra == 'all'
-  - pyamg>=5.0.0,<5.3.0 ; extra == 'all'
-  - pydicom ; extra == 'all'
-  - pynrrd ; extra == 'all'
-  - pytorch-ignite==0.4.11 ; extra == 'all'
-  - pyyaml ; extra == 'all'
   - scikit-image>=0.14.2 ; extra == 'all'
+  - scipy>=1.12.0 ; python_full_version >= '3.9' and extra == 'all'
+  - pillow ; extra == 'all'
   - tensorboard ; extra == 'all'
-  - tensorboardx ; extra == 'all'
+  - gdown>=4.7.3 ; extra == 'all'
+  - pytorch-ignite==0.4.11 ; extra == 'all'
   - torchio ; extra == 'all'
   - torchvision ; extra == 'all'
+  - itk>=5.2 ; extra == 'all'
   - tqdm>=4.47.0 ; extra == 'all'
-  - zarr ; extra == 'all'
-  - nni ; sys_platform == 'linux' and 'aarch' not in platform_machine and 'arm' not in platform_machine and extra == 'all'
+  - lmdb ; extra == 'all'
+  - psutil ; extra == 'all'
   - cucim-cu12 ; python_full_version >= '3.9' and python_full_version < '3.11' and sys_platform == 'linux' and extra == 'all'
-  - imagecodecs ; (sys_platform == 'darwin' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')
+  - cucim-cu13 ; python_full_version >= '3.11' and sys_platform == 'linux' and extra == 'all'
+  - openslide-python ; extra == 'all'
+  - openslide-bin ; extra == 'all'
   - tifffile ; (sys_platform == 'darwin' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')
-  - onnxruntime ; python_full_version < '3.11' and extra == 'all'
+  - imagecodecs ; (sys_platform == 'darwin' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')
+  - pandas ; extra == 'all'
+  - einops ; extra == 'all'
   - transformers>=4.36.0,<4.41.0 ; python_full_version < '3.11' and extra == 'all'
-  - scipy>=1.12.0 ; python_full_version >= '3.9' and extra == 'all'
-  - clearml ; extra == 'clearml'
-  - cucim-cu12 ; python_full_version >= '3.9' and python_full_version < '3.11' and sys_platform == 'linux' and extra == 'cucim'
-  - einops ; extra == 'einops'
-  - fire ; extra == 'fire'
-  - gdown>=4.7.3 ; extra == 'gdown'
-  - h5py ; extra == 'h5py'
-  - huggingface-hub ; extra == 'huggingface-hub'
-  - pytorch-ignite==0.4.11 ; extra == 'ignite'
-  - imagecodecs ; (sys_platform == 'darwin' and extra == 'imagecodecs') or (sys_platform == 'linux' and extra == 'imagecodecs')
-  - itk>=5.2 ; extra == 'itk'
-  - jsonschema ; extra == 'jsonschema'
-  - lmdb ; extra == 'lmdb'
-  - lpips==0.1.4 ; extra == 'lpips'
-  - matplotlib>=3.6.3 ; extra == 'matplotlib'
-  - mlflow>=2.12.2 ; extra == 'mlflow'
+  - mlflow>=2.12.2 ; extra == 'all'
+  - clearml>=1.10.0rc0 ; extra == 'all'
+  - matplotlib>=3.6.3 ; extra == 'all'
+  - tensorboardx ; extra == 'all'
+  - pyyaml ; extra == 'all'
+  - fire ; extra == 'all'
+  - jsonschema ; extra == 'all'
+  - pynrrd ; extra == 'all'
+  - pydicom ; extra == 'all'
+  - h5py ; extra == 'all'
+  - nni ; sys_platform == 'linux' and 'aarch' not in platform_machine and 'arm' not in platform_machine and extra == 'all'
+  - optuna ; extra == 'all'
+  - onnx>=1.13.0 ; extra == 'all'
+  - onnxruntime ; python_full_version < '3.11' and extra == 'all'
+  - zarr ; extra == 'all'
+  - lpips==0.1.4 ; extra == 'all'
+  - nvidia-ml-py ; extra == 'all'
+  - huggingface-hub ; extra == 'all'
+  - pyamg>=5.0.0,<5.3.0 ; extra == 'all'
   - nibabel ; extra == 'nibabel'
   - ninja ; extra == 'ninja'
-  - nni ; sys_platform == 'linux' and 'aarch' not in platform_machine and 'arm' not in platform_machine and extra == 'nni'
-  - onnx>=1.13.0 ; extra == 'onnx'
-  - onnxruntime ; python_full_version < '3.11' and extra == 'onnx'
-  - openslide-bin ; extra == 'openslide'
-  - openslide-python ; extra == 'openslide'
-  - optuna ; extra == 'optuna'
-  - packaging ; extra == 'packaging'
-  - pandas ; extra == 'pandas'
-  - pillow!=8.3.0 ; extra == 'pillow'
-  - polygraphy ; extra == 'polygraphy'
-  - psutil ; extra == 'psutil'
-  - pyamg>=5.0.0,<5.3.0 ; extra == 'pyamg'
-  - pydicom ; extra == 'pydicom'
-  - pynrrd ; extra == 'pynrrd'
-  - nvidia-ml-py ; extra == 'pynvml'
-  - pyyaml ; extra == 'pyyaml'
-  - scipy>=1.12.0 ; python_full_version >= '3.9' and extra == 'scipy'
   - scikit-image>=0.14.2 ; extra == 'skimage'
+  - scipy>=1.12.0 ; python_full_version >= '3.9' and extra == 'scipy'
+  - pillow!=8.3.0 ; extra == 'pillow'
   - tensorboard ; extra == 'tensorboard'
-  - tensorboardx ; extra == 'tensorboardx'
-  - tifffile ; (sys_platform == 'darwin' and extra == 'tifffile') or (sys_platform == 'linux' and extra == 'tifffile')
+  - gdown>=4.7.3 ; extra == 'gdown'
+  - pytorch-ignite==0.4.11 ; extra == 'ignite'
   - torchio ; extra == 'torchio'
   - torchvision ; extra == 'torchvision'
+  - itk>=5.2 ; extra == 'itk'
   - tqdm>=4.47.0 ; extra == 'tqdm'
+  - lmdb ; extra == 'lmdb'
+  - psutil ; extra == 'psutil'
+  - cucim-cu12 ; python_full_version >= '3.9' and python_full_version < '3.11' and sys_platform == 'linux' and extra == 'cucim'
+  - cucim-cu13 ; python_full_version >= '3.11' and sys_platform == 'linux' and extra == 'cucim'
+  - openslide-python ; extra == 'openslide'
+  - openslide-bin ; extra == 'openslide'
+  - tifffile ; (sys_platform == 'darwin' and extra == 'tifffile') or (sys_platform == 'linux' and extra == 'tifffile')
+  - imagecodecs ; (sys_platform == 'darwin' and extra == 'imagecodecs') or (sys_platform == 'linux' and extra == 'imagecodecs')
+  - pandas ; extra == 'pandas'
+  - einops ; extra == 'einops'
   - transformers>=4.36.0,<4.41.0 ; python_full_version < '3.11' and extra == 'transformers'
+  - mlflow>=2.12.2 ; extra == 'mlflow'
+  - matplotlib>=3.6.3 ; extra == 'matplotlib'
+  - clearml ; extra == 'clearml'
+  - tensorboardx ; extra == 'tensorboardx'
+  - pyyaml ; extra == 'pyyaml'
+  - fire ; extra == 'fire'
+  - packaging ; extra == 'packaging'
+  - jsonschema ; extra == 'jsonschema'
+  - pynrrd ; extra == 'pynrrd'
+  - pydicom ; extra == 'pydicom'
+  - h5py ; extra == 'h5py'
+  - nni ; sys_platform == 'linux' and 'aarch' not in platform_machine and 'arm' not in platform_machine and extra == 'nni'
+  - optuna ; extra == 'optuna'
+  - onnx>=1.13.0 ; extra == 'onnx'
+  - onnxruntime ; python_full_version < '3.11' and extra == 'onnx'
   - zarr ; extra == 'zarr'
+  - lpips==0.1.4 ; extra == 'lpips'
+  - nvidia-ml-py ; extra == 'pynvml'
+  - polygraphy ; extra == 'polygraphy'
+  - huggingface-hub ; extra == 'huggingface-hub'
+  - pyamg>=5.0.0,<5.3.0 ; extra == 'pyamg'
   requires_python: '>=3.9'
 - pypi: https://files.pythonhosted.org/packages/43/e3/7d92a15f894aa0c9c4b49b8ee9ac9850d6e63b03c9c32c0367a13ae62209/mpmath-1.3.0-py3-none-any.whl
   name: mpmath

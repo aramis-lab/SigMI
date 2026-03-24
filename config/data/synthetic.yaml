@@ -6,10 +6,10 @@ sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?
 # out
 metadata:
   file: ds/synthetic.json
-  force_overwrite: false
+  force_overwrite: true
 cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic
-  force_rebuild: false
+  force_rebuild: true
 
 splits:
   train: 0.8
@@ -41,11 +41,23 @@ modalities:
     code: C2
     enabled: true
 
-spatial_size: [32, 32, 32]
+patch_size: [32, 32, 32]
+
+pixdim_choices:
+  - [0.75, 0.75, 0.75]
+  - [1.0, 1.0, 1.0]
+  - [1.5, 1.5, 1.5]
+  - [2.0, 2.0, 2.0]
+  - [3.0, 3.0, 3.0]
+  - [5.0, 5.0, 5.0]
+  - [8.0, 8.0, 8.0]
+
+train_aug:
+  rand_flip_prob: 0.5
+  rand_rotate90_prob: 0.5
+  rand_rotate90_max_k: 3
 
 limit_samples:
-  # train: ${oc.eval:'${train.train_loader_kwargs.batch_size} * 10'}
-  # val: ${oc.eval:'${train.val_loader_kwargs.batch_size} * 2'}
   train: null
   val: null
   test: null

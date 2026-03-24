@@ -28,8 +28,8 @@ def _sample_pairs(emb_1, emb_2, rg=None):
     pair_emb_2 = emb_2[emb_2_indices]
     labels = torch.cat(
         [
-            torch.ones((batch_size, 1), device=emb_1.device, dtype=emb_1.dtype),
-            torch.zeros((batch_size, 1), device=emb_1.device, dtype=emb_1.dtype),
+            torch.ones((batch_size,), device=emb_1.device, dtype=torch.long),
+            torch.zeros((batch_size,), device=emb_1.device, dtype=torch.long),
         ],
         dim=0,
     )
@@ -78,9 +78,10 @@ class DiscriminatorTrainer(L.LightningModule):
         pair_emb_c1, pair_emb_c2, labels, emb_1_indices, emb_2_indices = _sample_pairs(
             emb_c1, emb_c2, rg=rg
         )
-        probs = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
-        samplewise_bce_loss = F.binary_cross_entropy(probs, labels, reduction="none")
-        bce_loss = samplewise_bce_loss.mean()
+        logits = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
+        samplewise_ce_loss = F.cross_entropy(logits, labels, reduction="none")
+        ce_loss = samplewise_ce_loss.mean()
+        probs = F.softmax(logits, dim=1)[:, 1]
 
         samplewise_info = {
             "indices_1": emb_1_indices.detach().cpu(),
@@ -88,10 +89,10 @@ class DiscriminatorTrainer(L.LightningModule):
             "metrics": {
                 "label": labels.detach().cpu(),
                 "p_paired": probs.detach().cpu(),
-                "bce_loss": samplewise_bce_loss.detach().cpu(),
+                "ce_loss": samplewise_ce_loss.detach().cpu(),
             },
         }
-        return bce_loss, samplewise_info
+        return ce_loss, samplewise_info
 
     def on_validation_epoch_start(self):
         # deterministic pairing within each eval epoch
@@ -108,33 +109,33 @@ class DiscriminatorTrainer(L.LightningModule):
         ), "Batch size must be greater than 1 for discriminator training"
         batch_size = batch["c1"].shape[0]
 
-        bce_loss, _ = self._shared_step(batch)
+        ce_loss, _ = self._shared_step(batch)
 
         self.log(
-            "train/bce_loss",
-            bce_loss,
+            "train/ce_loss",
+            ce_loss,
             on_step=True,
             on_epoch=True,
             logger=True,
             batch_size=batch_size,
         )
 
-        return bce_loss
+        return ce_loss
 
     def validation_step(self, batch, batch_idx):
         batch_size = batch["c1"].shape[0]
-        bce_loss, _ = self._shared_step(batch, rg=self.eval_rg)
+        ce_loss, _ = self._shared_step(batch, rg=self.eval_rg)
 
         self.log(
-            "val/bce_loss",
-            bce_loss,
+            "val/ce_loss",
+            ce_loss,
             on_step=False,
             on_epoch=True,
             prog_bar=True,
             batch_size=batch_size,
         )
 
-        return bce_loss
+        return ce_loss
 
     def on_validation_epoch_end(self):
         if self.trainer.sanity_checking:

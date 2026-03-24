@@ -8,6 +8,8 @@ class Discriminator(nn.Module):
         super().__init__()
 
         emb_dim = cfg.discriminator.embedding_dim
+        mlp_hidden_dim = cfg.discriminator.mlp.hidden_dim
+        mlp_dropout = cfg.discriminator.mlp.dropout
 
         # encoder
         if cfg.discriminator.encoder.type == "densenet121":
@@ -21,10 +23,13 @@ class Discriminator(nn.Module):
 
         # discriminator head
         self.disc_head = nn.Sequential(
-            nn.Linear(in_features=emb_dim * 2, out_features=emb_dim),
-            nn.ReLU(),
-            nn.Linear(in_features=emb_dim, out_features=1),
-            nn.Sigmoid(),
+            nn.Linear(in_features=emb_dim * 2, out_features=mlp_hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Dropout(mlp_dropout),
+            nn.Linear(in_features=mlp_hidden_dim, out_features=mlp_hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Dropout(mlp_dropout),
+            nn.Linear(in_features=mlp_hidden_dim, out_features=2),
         )
 
     def encode(self, imgs):
@@ -37,7 +42,7 @@ class Discriminator(nn.Module):
     def discriminate(self, a, b):
         # a, b: (B, emb_dim)
         x = torch.cat([a, b], dim=-1)  # (B, emb_dim * 2)
-        return self.disc_head(x)  # (B, 1)
+        return self.disc_head(x)  # (B, 2) logits
 
     def forward(self, x):
         raise NotImplementedError("Use encode() and discriminate()")
