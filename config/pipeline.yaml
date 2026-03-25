@@ -2,11 +2,16 @@ defaults:
   - data: synthetic
   - discriminator: default_disc
   - train: default_train
+  - override hydra/launcher: h100_1h_8cpus
   - _self_
 
 device: cuda:0
 
 seed: 42
+
+run:
+  name: ???
+  id: ${run.name}_${now:%Y%m%d_%H%M%S}
 
 wandb:
   entity: nicostellwag-academic
@@ -16,10 +21,6 @@ wandb:
   version: ${run.id}
   mode: offline # compute nodes don't have internet, sync manually
 
-run:
-  name: ???
-  id: ${run.name}_${now:%Y%m%d_%H%M%S}
-
 hydra:
   run:
     dir: outputs/${run.id}
@@ -28,3 +29,12 @@ hydra:
     subdir: ${hydra.job.num}_${run.id}
   job:
     chdir: false
+    env_set:
+      PYTHONPATH: ${hydra.runtime.cwd}:${oc.env:PYTHONPATH,}
+  callbacks:
+    code_snapshot:
+      _target_: utils.hydra_callbacks.CodeSnapshotCallback
+      symlink_dirs:
+        - outputs_multirun
+        - ds
+        - wandb

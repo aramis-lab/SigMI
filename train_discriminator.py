@@ -5,7 +5,7 @@ import lightning as L
 import torch
 import wandb
 from hydra.core.hydra_config import HydraConfig
-from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
+from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint, RichProgressBar
 from lightning.pytorch.loggers import WandbLogger
 from omegaconf import OmegaConf
 
@@ -39,6 +39,9 @@ def get_model(cfg):
 
 
 def get_callbacks(cfg, out_dir):
+    progress_bar = RichProgressBar(
+        leave=True
+    )  # this logs some progress in the submitit stdout files
     checkpoint_callback = ModelCheckpoint(
         **cfg.train.checkpoint,
         dirpath=out_dir / "checkpoints",
@@ -46,7 +49,7 @@ def get_callbacks(cfg, out_dir):
     early_stopping_callback = EarlyStopping(
         **cfg.train.early_stopping,
     )
-    return [checkpoint_callback, early_stopping_callback]
+    return [progress_bar, checkpoint_callback, early_stopping_callback]
 
 
 @hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
@@ -56,6 +59,7 @@ def main(cfg):
 
     wandb_logger = WandbLogger(
         **cfg.wandb,
+        dir=str(output_dir / "wandb"),
         config=OmegaConf.to_container(cfg, resolve=True),
     )
 

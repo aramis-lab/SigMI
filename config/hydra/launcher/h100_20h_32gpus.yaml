@@ -1,0 +1,14 @@
+defaults:
+  - submitit_slurm
+
+_target_: hydra_plugins.hydra_submitit_launcher.submitit_launcher.SlurmLauncher
+account: yll@h100
+constraint: h100
+gres: gpu:1
+qos: qos_gpu_h100-t3
+timeout_min: ${oc.eval:60 * 20}
+cpus_per_task: 32
+additional_parameters:
+  signal: SIGUSR1@90
+submitit_folder: ${hydra.sweep.dir}/submitit/%j
+name: ${run.id}

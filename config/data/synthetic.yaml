@@ -58,6 +58,8 @@ train_aug:
   rand_rotate90_max_k: 3
 
 limit_samples:
-  train: null
-  val: null
+  # train: null
+  # val: null
+  train: 64
+  val: 16
   test: null
