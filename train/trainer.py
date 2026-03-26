@@ -1,3 +1,5 @@
+import logging
+
 import lightning as L
 import torch
 import torch.nn.functional as F
@@ -6,6 +8,8 @@ from torch.utils.data import default_collate
 
 from train.log import log_batch_viz
 from discriminator.model import Discriminator
+
+logger = logging.getLogger(__name__)
 
 
 def _sample_pairs(emb_1, emb_2, rg=None):
@@ -155,11 +159,17 @@ class DiscriminatorTrainer(L.LightningModule):
         if self.trainer.sanity_checking:
             return
 
+        # log some updates to the hydra log
+        metrics_line = " | ".join(
+            [f"{k}: {v.item():.4f}" for k, v in self.trainer.callback_metrics.items()]
+        )
+        logger.info(f"val at step {self.global_step:06d} | {metrics_line}")
+
+        # log a table with some pair vizualizations from a fixed batch
         fixed_batch = {
             "c1": self.fixed_val_batch["c1"].to(self.device),
             "c2": self.fixed_val_batch["c2"].to(self.device),
         }
-
         with torch.no_grad():
             emb_c1, emb_c2 = self.discriminator.encode_multiple(
                 [fixed_batch["c1"], fixed_batch["c2"]]
@@ -168,9 +178,7 @@ class DiscriminatorTrainer(L.LightningModule):
                 emb_c1, emb_c2, rg=self.eval_rg
             )
             pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
-
         pred_label = (pred_p_paired >= 0.5).float()
-
         samplewise_info = {
             "indices_1": indices_1,
             "indices_2": indices_2,
@@ -181,7 +189,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 "is_correct": (pred_label == labels).float(),
             },
         }
-
         log_batch_viz(
             samplewise_info=samplewise_info,
             batch=fixed_batch,

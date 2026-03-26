@@ -2,7 +2,7 @@ defaults:
   - data: synthetic
   - discriminator: default_disc
   - train: default_train
-  - override hydra/launcher: h100_20h_32gpus
+  - override hydra/launcher: h100_20h_32cpus
   - _self_
 
 device: cuda:0

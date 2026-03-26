@@ -41,3 +41,4 @@ Note that while this always uses hydra's multirun mechanism, it can also be used
 **Attention**:
 
 - only code files tracked by git are copied, so any untracked code files have to be `git add`ed.
+  - keep in mind this includes renamed files
