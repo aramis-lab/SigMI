@@ -1,6 +1,6 @@
 train_loader_kwargs:
-  batch_size: 4
-  num_workers: 2
+  batch_size: 64
+  num_workers: 20
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
@@ -12,18 +12,18 @@ matmul_precision: high
 
 val_loader_kwargs:
   batch_size: 4
-  num_workers: 2
+  num_workers: 5
   pin_memory: true
-  persistent_workers: false
+  persistent_workers: true
   # num_workers: 0
   # pin_memory: false
   # persistent_workers: false
   drop_last: true
 
 trainer_kwargs:
-  max_steps: 200
-  val_check_interval: 20
-  log_every_n_steps: 5
+  max_steps: 10000
+  val_check_interval: 100
+  log_every_n_steps: 10
   accelerator: gpu
   devices: 1
 
@@ -45,8 +45,8 @@ early_stopping:
   # this just runs on end of val, no need for every n steps
   monitor: val/bce_loss
   mode: min
-  patience: 5 # number of validation checks without improvement
+  patience: ${oc.eval:(train.trainer_kwargs.max_steps / train.trainer_kwargs.val_check_interval) // 10} # number of validation checks without improvement
 
 fixed_val_logging:
-  n_positive_examples: 4
-  n_negative_examples: 4
+  n_positive_examples: 8
+  n_negative_examples: 8
