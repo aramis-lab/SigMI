@@ -29,8 +29,18 @@ class Discriminator(nn.Module):
             nn.Linear(in_features=mlp_hidden_dim, out_features=mlp_hidden_dim),
             nn.ReLU(inplace=True),
             nn.Dropout(mlp_dropout),
-            nn.Linear(in_features=mlp_hidden_dim, out_features=2),
+            nn.Linear(in_features=mlp_hidden_dim, out_features=1),
+            nn.Sigmoid(),
         )
+
+    def encode_multiple(self, multiple_imgs):
+        # list_of_imgs: sequence of (B, C, H, W, D)
+        all = torch.cat(multiple_imgs, dim=0)  # (B_total, C, H, W, D)
+        all_emb = self.encode(all)  # (B_total, emb_dim)
+        multiple_emb = torch.split(
+            all_emb, [imgs.shape[0] for imgs in multiple_imgs], dim=0
+        )
+        return multiple_emb  # tuple of (B, emb_dim)
 
     def encode(self, imgs):
         """
@@ -42,7 +52,7 @@ class Discriminator(nn.Module):
     def discriminate(self, a, b):
         # a, b: (B, emb_dim)
         x = torch.cat([a, b], dim=-1)  # (B, emb_dim * 2)
-        return self.disc_head(x)  # (B, 2) logits
+        return self.disc_head(x)  # (B, 1) probabilities
 
     def forward(self, x):
         raise NotImplementedError("Use encode() and discriminate()")

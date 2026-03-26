@@ -2,7 +2,7 @@ train_loader_kwargs:
   batch_size: 4
   num_workers: 2
   pin_memory: true
-  persistent_workers: false
+  persistent_workers: true
   # num_workers: 0
   # pin_memory: false
   # persistent_workers: false
@@ -21,11 +21,11 @@ val_loader_kwargs:
   drop_last: true
 
 trainer_kwargs:
-  max_epochs: 20
+  max_steps: 200
+  val_check_interval: 20
+  log_every_n_steps: 5
   accelerator: gpu
   devices: 1
-  check_val_every_n_epoch: 2
-  log_every_n_steps: 1
 
 optimizer:
   type: adam
@@ -34,16 +34,19 @@ optimizer:
     weight_decay: 1e-5
 
 checkpoint:
-  monitor: val/ce_loss
+  every_n_train_steps: ${train.trainer_kwargs.val_check_interval}
+  monitor: val/bce_loss
   mode: min
   save_top_k: 1
   save_last: true
+  filename: "best-val_bce_loss-{step}"
 
 early_stopping:
-  monitor: val/ce_loss
+  # this just runs on end of val, no need for every n steps
+  monitor: val/bce_loss
   mode: min
-  patience: 5 # multiply by check_val_every_n_epoch to get actual number of epochs
+  patience: 5 # number of validation checks without improvement
 
 fixed_val_logging:
-  n_positive_examples: 3
-  n_negative_examples: 3
+  n_positive_examples: 4
+  n_negative_examples: 4

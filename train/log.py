@@ -70,7 +70,7 @@ def _build_pair_figure(volume_1, volume_2, example_idx):
     return fig
 
 
-def log_batch_viz(samplewise_info, batch, key, wandb_run, lightning_global_step):
+def log_batch_viz(samplewise_info, batch, key, wandb_run, global_step):
     c1_batch = batch["c1"].detach().cpu()
     c2_batch = batch["c2"].detach().cpu()
 
@@ -91,8 +91,6 @@ def log_batch_viz(samplewise_info, batch, key, wandb_run, lightning_global_step)
                 for key, value in metrics.items()
             }
         )
-
-    assert len(volume_pairs) == len(sample_metrics), "Pairs and metrics must align"
 
     metric_keys = sorted(
         {metric_key for metrics in sample_metrics for metric_key in metrics.keys()}
@@ -125,4 +123,5 @@ def log_batch_viz(samplewise_info, batch, key, wandb_run, lightning_global_step)
 
         table.add_data(*row)
 
-    wandb_run.log({key: table}, step=lightning_global_step)
+    # how to display in wandb: https://github.com/wandb/wandb/issues/6286#issuecomment-2734616342
+    wandb_run.log({key: table, "trainer/global_step": global_step})

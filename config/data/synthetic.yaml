@@ -6,10 +6,10 @@ sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?
 # out
 metadata:
   file: ds/synthetic.json
-  force_overwrite: true
+  force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic
-  force_rebuild: true
+  force_rebuild: false
 
 splits:
   train: 0.8
@@ -58,8 +58,6 @@ train_aug:
   rand_rotate90_max_k: 3
 
 limit_samples:
-  # train: null
-  # val: null
-  train: 64
-  val: 16
+  train: null
+  val: null
   test: null
