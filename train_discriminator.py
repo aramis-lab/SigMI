@@ -1,15 +1,17 @@
+import shutil
 from pathlib import Path
 
 import hydra
 import lightning as L
-import torch
 import wandb
+import torch
+from torchdata.stateful_dataloader import StatefulDataLoader
 from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint, RichProgressBar
 from lightning.pytorch.loggers import WandbLogger
 from omegaconf import OmegaConf
 
-from data.dataset import get_dataset
+from data.dataset import get_train_ds, get_val_ds, create_metadata
 from discriminator.model import Discriminator
 from train.trainer import DiscriminatorTrainer
 
@@ -19,16 +21,31 @@ OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
 def get_dataloaders(cfg):
-    train_ds = get_dataset(cfg, "train")
-    val_ds = get_dataset(cfg, "val")
-    train_loader = torch.utils.data.DataLoader(
+    # maybe delete cache
+    cache_dir = Path(cfg.data.cache.dir)
+    if cfg.data.cache.force_rebuild:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    # maybe create metadata
+    metadata_path = Path(cfg.data.metadata.file)
+    if cfg.data.metadata.force_overwrite or not metadata_path.exists():
+        create_metadata(cfg, metadata_path)
+
+    # datasets
+    train_ds = get_train_ds(cfg, metadata_path, split="train")
+    val_ds = get_val_ds(cfg, metadata_path, split="val")
+
+    # dataloaders (stateful since we might checkpoint mid epoch)
+    train_loader = StatefulDataLoader(
         train_ds, shuffle=True, **cfg.train.train_loader_kwargs
     )
-    val_loader = torch.utils.data.DataLoader(
+    val_loader = StatefulDataLoader(
         val_ds,
         shuffle=False,
         **cfg.train.val_loader_kwargs,
     )
+
     return train_loader, val_loader
 
 
@@ -52,13 +69,55 @@ def get_callbacks(cfg, out_dir):
     return [progress_bar, checkpoint_callback, early_stopping_callback]
 
 
+def get_checkpoint(cfg, output_dir):
+    # train from scratch if disabled
+    if not cfg.train.resume.enabled:
+        return None
+
+    # if no modifications are needed, just return the old run's checkpoint path
+    cp_path = Path(cfg.train.resume.ckpt_path)
+    if not cfg.train.resume.reinit_earlystopping:
+        return str(cp_path)
+
+    # load old run's checkpoint
+    cp = torch.load(cp_path, map_location="cpu", weights_only=False)
+
+    # scrap early stopping state because they store constant patience param in there for some reason
+    new_es_state = EarlyStopping(
+        **cfg.train.early_stopping,
+    ).state_dict()
+    es_keys = [
+        callback_key
+        for callback_key in cp["callbacks"]
+        if callback_key.startswith("EarlyStopping{")
+    ]
+    assert (
+        len(es_keys) == 1
+    ), "current implementation assumes one early stopping callback"
+    cp["callbacks"][es_keys[0]] = new_es_state
+
+    # store modified checkpoint
+    new_cp_path = output_dir / "checkpoints" / "resume.ckpt"
+    new_cp_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(cp, new_cp_path)
+
+    return str(new_cp_path)
+
+
 @hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
 def main(cfg):
     torch.set_float32_matmul_precision(cfg.train.matmul_precision)
+
     output_dir = Path(HydraConfig.get().runtime.output_dir)
 
+    wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
+    if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
+        wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
+        wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
+        wandb_kwargs["resume"] = "must"
+
     wandb_logger = WandbLogger(
-        **cfg.wandb,
+        **wandb_kwargs,
         dir=str(output_dir / "wandb"),
         config=OmegaConf.to_container(cfg, resolve=True),
     )
@@ -66,6 +125,7 @@ def main(cfg):
     train_loader, val_loader = get_dataloaders(cfg)
     model = get_model(cfg)
     callbacks = get_callbacks(cfg, output_dir)
+    resume_ckpt_path = get_checkpoint(cfg, output_dir)
 
     trainer = L.Trainer(
         **cfg.train.trainer_kwargs,
@@ -77,6 +137,7 @@ def main(cfg):
         model=model,
         train_dataloaders=train_loader,
         val_dataloaders=val_loader,
+        ckpt_path=resume_ckpt_path,
     )
 
     wandb.finish()

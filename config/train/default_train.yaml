@@ -12,7 +12,7 @@ matmul_precision: high
 
 val_loader_kwargs:
   batch_size: 64
-  num_workers: 5
+  num_workers: 10
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
@@ -46,8 +46,14 @@ early_stopping:
   # this just runs on end of val, no need for every n steps
   monitor: val/bce_loss
   mode: min
-  patience: 10
+  patience: 20
 
 fixed_val_logging:
   n_positive_examples: 8
   n_negative_examples: 8
+
+resume:
+  enabled: true
+  ckpt_path: outputs_multirun/repr_reuben_1_20260326_142354/0_repr_reuben_1_20260326_142354/checkpoints/last.ckpt
+  wandb_run_id: null
+  reinit_earlystopping: true

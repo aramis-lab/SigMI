@@ -1,10 +1,10 @@
 import re
 import random
 import json
-import shutil
 from typing import Literal
 from pathlib import Path
 
+import monai
 from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
 from omegaconf import OmegaConf
@@ -12,7 +12,19 @@ from omegaconf import OmegaConf
 from data.augmentation import RandomMultiScalePatchd
 
 
-def _write_metadata(cfg):
+class TransformedDataset(monai.data.Dataset):
+    def __init__(self, data, transform):
+        super().__init__(data)
+        self.transform = transform
+
+    def __getitem__(self, index):
+        return self.transform(self.data[index])
+
+    def __len__(self):
+        return len(self.data)
+
+
+def create_metadata(cfg):
     """
     split samples by category,
     create ds splits per category,
@@ -168,17 +180,10 @@ def _monai_ds_data(
     return samples, image_keys
 
 
-def get_dataset(cfg, split: Literal["train", "val", "test"]):
-    # create and dump metadata
-    metadata_path = Path(cfg.data.metadata.file)
-    if not metadata_path.exists() or cfg.data.metadata.force_overwrite:
-        _write_metadata(cfg)
-
-    cache_dir = Path(cfg.data.cache.dir)
-    if cfg.data.cache.force_rebuild:
-        shutil.rmtree(cache_dir, ignore_errors=True)
-    cache_dir.mkdir(parents=True, exist_ok=True)
-
+def _get_base_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+    """
+    dataset cached with deterministic transforms
+    """
     # turn metadata into monai data format
     with metadata_path.open("r") as f:
         metadata = json.load(f)
@@ -188,11 +193,32 @@ def get_dataset(cfg, split: Literal["train", "val", "test"]):
     if cfg.data.limit_samples[split] and cfg.data.limit_samples[split] > 0:
         ds_data = ds_data[: cfg.data.limit_samples[split]]
 
+    # deterministic transforms
     transforms = [
         mT.LoadImaged(image_keys),
         mT.EnsureChannelFirstd(image_keys),
         mT.EnsureTyped(image_keys, track_meta=True),
         mT.ScaleIntensityd(image_keys),
+    ]
+
+    # cache
+    ds = PersistentDataset(
+        data=ds_data,
+        transform=mT.Compose(transforms),
+        cache_dir=cfg.data.cache.dir,
+        track_meta=True,
+        weights_only=False,
+    )
+
+    return ds, image_keys
+
+
+def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+    """
+    dataset for training a discriminator
+    """
+    base_ds, image_keys = _get_base_ds(cfg, metadata_path, split=split)
+    transforms = [
         RandomMultiScalePatchd(
             keys=image_keys,
             patch_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
@@ -200,34 +226,53 @@ def get_dataset(cfg, split: Literal["train", "val", "test"]):
                 cfg.data.pixdim_choices, resolve=True
             ),
         ),
+        mT.RandFlipd(
+            keys=image_keys,
+            prob=cfg.data.train_aug.rand_flip_prob,
+            spatial_axis=0,
+        ),
+        mT.RandFlipd(
+            keys=image_keys,
+            prob=cfg.data.train_aug.rand_flip_prob,
+            spatial_axis=1,
+        ),
+        mT.RandFlipd(
+            keys=image_keys,
+            prob=cfg.data.train_aug.rand_flip_prob,
+            spatial_axis=2,
+        ),
+        mT.RandRotate90d(
+            keys=image_keys,
+            prob=cfg.data.train_aug.rand_rotate90_prob,
+            max_k=cfg.data.train_aug.rand_rotate90_max_k,
+        ),
+        mT.EnsureTyped(image_keys, track_meta=False),
     ]
+    train_ds = TransformedDataset(base_ds, mT.Compose(transforms))
+    return train_ds
 
-    if split == "train":
-        transforms += [
-            mT.RandFlipd(
-                keys=image_keys, prob=cfg.data.train_aug.rand_flip_prob, spatial_axis=0
-            ),
-            mT.RandFlipd(
-                keys=image_keys, prob=cfg.data.train_aug.rand_flip_prob, spatial_axis=1
-            ),
-            mT.RandFlipd(
-                keys=image_keys, prob=cfg.data.train_aug.rand_flip_prob, spatial_axis=2
-            ),
-            mT.RandRotate90d(
-                keys=image_keys,
-                prob=cfg.data.train_aug.rand_rotate90_prob,
-                max_k=cfg.data.train_aug.rand_rotate90_max_k,
-            ),
-        ]
 
-    transforms += [mT.EnsureTyped(image_keys, track_meta=False)]
+def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+    """
+    dataset for validation during training of a discriminator
+    """
+    base_ds, image_keys = _get_base_ds(cfg, metadata_path, split=split)
+    transforms = [
+        mT.EnsureTyped(image_keys, track_meta=False)
+    ]  # only on full images atm
+    val_ds = TransformedDataset(base_ds, mT.Compose(transforms))
+    return val_ds
 
-    ds = PersistentDataset(
-        data=ds_data,
-        transform=mT.Compose(transforms),
-        cache_dir=cache_dir,
-        track_meta=True,
-        weights_only=False,
-    )
 
-    return ds
+def get_cbr_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+    """
+    dataset for testing mi estimation for content based retrieval
+    """
+    pass  # todo
+
+
+def get_registration_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+    """
+    dataset for testing mi estimation for registration
+    """
+    pass  # todo
