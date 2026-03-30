@@ -6,7 +6,7 @@ account: yll@h100
 constraint: h100
 gres: gpu:1
 qos: qos_gpu_h100-dev
-timeout_min: ${oc.eval:10 * 1}
+timeout_min: ${oc.eval:60 * 2}
 cpus_per_task: 8
 additional_parameters:
   signal: SIGUSR1@90

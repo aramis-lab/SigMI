@@ -1,9 +1,9 @@
 import shutil
+import logging
 from pathlib import Path
 
 import hydra
 import lightning as L
-import wandb
 import torch
 from torchdata.stateful_dataloader import StatefulDataLoader
 from hydra.core.hydra_config import HydraConfig
@@ -14,6 +14,10 @@ from omegaconf import OmegaConf
 from data.dataset import get_train_ds, get_val_ds, create_metadata
 from discriminator.model import Discriminator
 from train.trainer import DiscriminatorTrainer
+from utils.runtime import log_traceback_and_finish_wandb
+
+
+logger = logging.getLogger(__name__)
 
 
 # allow maths in hydra variable resolution
@@ -106,41 +110,43 @@ def get_checkpoint(cfg, output_dir):
 
 @hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
 def main(cfg):
-    torch.set_float32_matmul_precision(cfg.train.matmul_precision)
+    with log_traceback_and_finish_wandb(
+        logger=logger,
+        error_message=f"Training job failed | run_id={cfg.run.id}",
+    ):
+        torch.set_float32_matmul_precision(cfg.train.matmul_precision)
 
-    output_dir = Path(HydraConfig.get().runtime.output_dir)
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
 
-    wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
-    if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
-        wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
-        wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
-        wandb_kwargs["resume"] = "must"
+        wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
+        if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
+            wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
+            wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
+            wandb_kwargs["resume"] = "must"
 
-    wandb_logger = WandbLogger(
-        **wandb_kwargs,
-        dir=str(output_dir / "wandb"),
-        config=OmegaConf.to_container(cfg, resolve=True),
-    )
+        wandb_logger = WandbLogger(
+            **wandb_kwargs,
+            dir=str(output_dir / "wandb"),
+            config=OmegaConf.to_container(cfg, resolve=True),
+        )
 
-    train_loader, val_loader = get_dataloaders(cfg)
-    model = get_model(cfg)
-    callbacks = get_callbacks(cfg, output_dir)
-    resume_ckpt_path = get_checkpoint(cfg, output_dir)
+        train_loader, val_loader = get_dataloaders(cfg)
+        model = get_model(cfg)
+        callbacks = get_callbacks(cfg, output_dir)
+        resume_ckpt_path = get_checkpoint(cfg, output_dir)
 
-    trainer = L.Trainer(
-        **cfg.train.trainer_kwargs,
-        default_root_dir=output_dir,
-        callbacks=callbacks,
-        logger=wandb_logger,
-    )
-    trainer.fit(
-        model=model,
-        train_dataloaders=train_loader,
-        val_dataloaders=val_loader,
-        ckpt_path=resume_ckpt_path,
-    )
-
-    wandb.finish()
+        trainer = L.Trainer(
+            **cfg.train.trainer_kwargs,
+            default_root_dir=output_dir,
+            callbacks=callbacks,
+            logger=wandb_logger,
+        )
+        trainer.fit(
+            model=model,
+            train_dataloaders=train_loader,
+            val_dataloaders=val_loader,
+            ckpt_path=resume_ckpt_path,
+        )
 
 
 if __name__ == "__main__":
