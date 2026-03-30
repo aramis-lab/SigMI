@@ -1,3 +1,4 @@
+import logging
 import re
 import random
 import json
@@ -5,11 +6,14 @@ from typing import Literal
 from pathlib import Path
 
 import monai
+import nibabel as nib
 from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
 from omegaconf import OmegaConf
 
 from data.augmentation import RandomMultiScalePatchd
+
+logger = logging.getLogger(__name__)
 
 
 class TransformedDataset(monai.data.Dataset):
@@ -24,7 +28,21 @@ class TransformedDataset(monai.data.Dataset):
         return len(self.data)
 
 
-def create_metadata(cfg):
+def _update_size_stats(size_stats, spatial_size):
+    if size_stats["min_size"] is None:
+        size_stats["min_size"] = spatial_size.copy()
+        size_stats["max_size"] = spatial_size.copy()
+        return
+
+    size_stats["min_size"] = [
+        min(a, b) for a, b in zip(size_stats["min_size"], spatial_size)
+    ]
+    size_stats["max_size"] = [
+        max(a, b) for a, b in zip(size_stats["max_size"], spatial_size)
+    ]
+
+
+def create_metadata(cfg, metadata_path=None):
     """
     split samples by category,
     create ds splits per category,
@@ -93,6 +111,23 @@ def create_metadata(cfg):
 
     all_samples = list(samples_by_key.values())
 
+    # parse spatial size once per sample and aggregate min/max globally + per category
+    dataset_size_stats = {"min_size": None, "max_size": None}
+    category_size_stats = {
+        category_cfg.name: {"min_size": None, "max_size": None}
+        for category_cfg in cfg.data.categories
+    }
+    for sample in all_samples:
+        relfile = next(iter(sample["modality_relfiles"].values()))
+        spatial_size = list(nib.load(root / relfile).shape)
+        assert (
+            len(spatial_size) == 3
+        ), f"Expected 3D image shape, got {spatial_size} for {relfile}"
+
+        sample["spatial_size"] = spatial_size
+        _update_size_stats(dataset_size_stats, spatial_size)
+        _update_size_stats(category_size_stats[sample["category"]], spatial_size)
+
     # separate by category
     samples_by_category = {}
     for sample in all_samples:
@@ -121,16 +156,23 @@ def create_metadata(cfg):
         }
 
     # write metadata
-    metadata = {"total_n_samples": len(all_samples), "categories": {}}
+    metadata = {
+        "total_n_samples": len(all_samples),
+        "size_stats": dataset_size_stats,
+        "categories": {},
+    }
     for c, splits in splits_per_category.items():
         metadata["categories"][c] = {
             "category_n_samples": len(samples_by_category[c]),
+            "size_stats": category_size_stats[c],
             "splits": {
                 split_name: {"n_samples": len(split_samples), "samples": split_samples}
                 for split_name, split_samples in splits.items()
             },
         }
-    metadata_file = Path(cfg.data.metadata.file)
+    metadata_file = (
+        Path(cfg.data.metadata.file) if metadata_path is None else metadata_path
+    )
     with metadata_file.open("w") as f:
         json.dump(metadata, f, indent=4)
 
@@ -180,13 +222,10 @@ def _monai_ds_data(
     return samples, image_keys
 
 
-def _get_base_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     """
     dataset cached with deterministic transforms
     """
-    # turn metadata into monai data format
-    with metadata_path.open("r") as f:
-        metadata = json.load(f)
     ds_data, image_keys = _monai_ds_data(cfg, metadata, split)
 
     # limit samples if specified
@@ -217,7 +256,11 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     """
     dataset for training a discriminator
     """
-    base_ds, image_keys = _get_base_ds(cfg, metadata_path, split=split)
+    with Path(metadata_path).open("r") as f:
+        metadata = json.load(f)
+
+    base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
+
     transforms = [
         RandomMultiScalePatchd(
             keys=image_keys,
@@ -248,6 +291,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
+
     train_ds = TransformedDataset(base_ds, mT.Compose(transforms))
     return train_ds
 
@@ -256,10 +300,30 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     """
     dataset for validation during training of a discriminator
     """
-    base_ds, image_keys = _get_base_ds(cfg, metadata_path, split=split)
+    with Path(metadata_path).open("r") as f:
+        metadata = json.load(f)
+
+    base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
+
+    spacing = OmegaConf.to_container(
+        cfg.data.pixdim_choices[len(cfg.data.pixdim_choices) // 2], resolve=True
+    )
+    logger.info(f"Val dataset spacing: {spacing} (middle entry of pixdim_choices)")
+
     transforms = [
-        mT.EnsureTyped(image_keys, track_meta=False)
-    ]  # only on full images atm
+        mT.Spacingd(
+            keys=image_keys,
+            pixdim=spacing,
+            mode=("bilinear",) * len(image_keys),
+        ),
+        mT.ResizeWithPadOrCropd(
+            keys=image_keys,
+            spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            lazy=True,
+        ),
+        mT.EnsureTyped(image_keys, track_meta=False),
+    ]
+
     val_ds = TransformedDataset(base_ds, mT.Compose(transforms))
     return val_ds
 
