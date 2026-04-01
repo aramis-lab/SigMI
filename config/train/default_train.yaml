@@ -1,6 +1,6 @@
 train_loader_kwargs:
   batch_size: 64
-  num_workers: 20
+  num_workers: 15
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
@@ -12,7 +12,7 @@ matmul_precision: high
 
 val_loader_kwargs:
   batch_size: 64
-  num_workers: 10
+  num_workers: 15
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
@@ -21,7 +21,7 @@ val_loader_kwargs:
   drop_last: true
 
 trainer_kwargs:
-  max_steps: 10000
+  max_steps: 50000
   check_val_every_n_epoch: null # step based instead of epoch based
   val_check_interval: 100
   log_every_n_steps: 10
@@ -46,14 +46,14 @@ early_stopping:
   # this just runs on end of val, no need for every n steps
   monitor: val/bce_loss
   mode: min
-  patience: 20
+  patience: 50
 
 fixed_val_logging:
   n_positive_examples: 8
   n_negative_examples: 8
 
 resume:
-  enabled: true
-  ckpt_path: outputs_multirun/repr_reuben_1_20260326_142354/0_repr_reuben_1_20260326_142354/checkpoints/last.ckpt
+  enabled: false
+  ckpt_path: outputs_multirun/repr02_evalrandompatch_20260401_155641/0_repr02_evalrandompatch_20260401_155641/checkpoints/last.ckpt
   wandb_run_id: null
-  reinit_earlystopping: true
+  reinit_earlystopping: false

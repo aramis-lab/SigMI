@@ -11,7 +11,7 @@ from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
 from omegaconf import OmegaConf
 
-from data.augmentation import RandomMultiScalePatchd
+from data.augmentation import RandomSpacingd
 
 logger = logging.getLogger(__name__)
 
@@ -237,6 +237,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
         mT.LoadImaged(image_keys),
         mT.EnsureChannelFirstd(image_keys),
         mT.EnsureTyped(image_keys, track_meta=True),
+        mT.Orientationd(image_keys, axcodes="RAS"),
         mT.ScaleIntensityd(image_keys),
     ]
 
@@ -261,13 +262,36 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    transforms = [
-        RandomMultiScalePatchd(
+    # spacing
+    if cfg.data.spacing.mode == "random":
+        logger.info("Train dataset random spacing")
+        spacing_transform = RandomSpacingd(
             keys=image_keys,
-            patch_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
             pixdim_choices=OmegaConf.to_container(
-                cfg.data.pixdim_choices, resolve=True
+                cfg.data.spacing.random_pixdim_choices, resolve=True
             ),
+        )
+    elif cfg.data.spacing.mode == "fixed":
+        spacing = OmegaConf.to_container(cfg.data.spacing.fixed_pixdim, resolve=True)
+        logger.info(f"Train dataset fixed spacing: {spacing}")
+        spacing_transform = mT.Spacingd(
+            keys=image_keys,
+            pixdim=spacing,
+            mode=("bilinear",) * len(image_keys),
+        )
+    else:
+        raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
+
+    transforms = [
+        spacing_transform,
+        mT.RandSpatialCropd(
+            keys=image_keys,
+            roi_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            random_size=False,
+        ),
+        mT.ResizeWithPadOrCropd(
+            keys=image_keys,
+            spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
         ),
         mT.RandFlipd(
             keys=image_keys,
@@ -305,10 +329,19 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    spacing = OmegaConf.to_container(
-        cfg.data.pixdim_choices[len(cfg.data.pixdim_choices) // 2], resolve=True
-    )
-    logger.info(f"Val dataset spacing: {spacing} (middle entry of pixdim_choices)")
+    # spacing
+    if cfg.data.spacing.mode == "random":
+        spacing = OmegaConf.to_container(
+            cfg.data.spacing.random_pixdim_choices[
+                len(cfg.data.spacing.random_pixdim_choices) // 2
+            ],
+            resolve=True,
+        )
+    elif cfg.data.spacing.mode == "fixed":
+        spacing = OmegaConf.to_container(cfg.data.spacing.fixed_pixdim, resolve=True)
+    else:
+        raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
+    logger.info(f"Val dataset spacing: {spacing}")
 
     transforms = [
         mT.Spacingd(

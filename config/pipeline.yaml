@@ -31,6 +31,7 @@ hydra:
     chdir: false
     env_set:
       PYTHONPATH: ${hydra.runtime.cwd}:${oc.env:PYTHONPATH,}
+      HYDRA_FULL_ERROR: "1"
   callbacks:
     code_snapshot:
       _target_: utils.hydra_callbacks.CodeSnapshotCallback

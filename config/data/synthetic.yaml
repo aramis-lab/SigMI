@@ -8,7 +8,7 @@ metadata:
   file: ds/synthetic.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/synthetic
+  dir: ${oc.env:SCRATCH}/cache/synthetic_ras
   force_rebuild: false
 
 splits:
@@ -43,14 +43,17 @@ modalities:
 
 patch_size: [32, 32, 32]
 
-pixdim_choices:
-  - [0.75, 0.75, 0.75]
-  - [1.0, 1.0, 1.0]
-  - [1.5, 1.5, 1.5]
-  - [2.0, 2.0, 2.0]
-  - [3.0, 3.0, 3.0]
-  - [5.0, 5.0, 5.0]
-  - [8.0, 8.0, 8.0]
+spacing:
+  mode: fixed # random | fixed
+  random_pixdim_choices:
+    - [0.75, 0.75, 0.75]
+    - [1.0, 1.0, 1.0]
+    - [1.5, 1.5, 1.5]
+    - [2.0, 2.0, 2.0]
+    - [3.0, 3.0, 3.0]
+    - [5.0, 5.0, 5.0]
+    - [8.0, 8.0, 8.0]
+  fixed_pixdim: [2.0, 2.0, 2.0]
 
 train_aug:
   rand_flip_prob: 0.5
