@@ -32,7 +32,7 @@ class CodeSnapshotCallback:
         self.snapshot_context: helpers.RsyncSnapshot | None = None
 
     def on_multirun_start(self, config: DictConfig, **kwargs) -> None:
-        project_root = Path(config.hydra.runtime.cwd)
+        project_root = Path(config.project_root)
         snapshot_dir = Path(config.hydra.sweep.dir) / "code_snapshot"
 
         log.info("Creating code snapshot in %s", snapshot_dir)

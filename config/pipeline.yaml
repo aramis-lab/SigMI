@@ -9,6 +9,8 @@ device: cuda:0
 
 seed: 42
 
+project_root: /lustre/fswork/projects/rech/yll/uqe36zn/miest
+
 run:
   name: ???
   id: ${run.name}_${now:%Y%m%d_%H%M%S}
@@ -25,17 +27,16 @@ hydra:
   run:
     dir: outputs/${run.id}
   sweep:
-    dir: outputs_multirun/${run.id}
+    dir: ${project_root}/outputs_multirun/${run.id} # absolute for exectuting multiruns from code copy
     subdir: ${hydra.job.num}_${run.id}
   job:
     chdir: false
     env_set:
-      PYTHONPATH: ${hydra.runtime.cwd}:${oc.env:PYTHONPATH,}
+      PYTHONPATH: ${oc.env:PYTHONPATH,}:${hydra.runtime.cwd} # keep snapshot-prepended PYTHONPATH first, then add repo root
       HYDRA_FULL_ERROR: "1"
   callbacks:
     code_snapshot:
       _target_: utils.hydra_callbacks.CodeSnapshotCallback
       symlink_dirs:
-        - outputs_multirun
         - ds
         - wandb
