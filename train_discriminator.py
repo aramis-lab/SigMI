@@ -108,6 +108,26 @@ def get_checkpoint(cfg, output_dir):
     return str(new_cp_path)
 
 
+def get_wandb_logger(cfg, output_dir):
+    wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
+    if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
+        wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
+        wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
+        wandb_kwargs["resume"] = "must"
+    else:
+        job_num = HydraConfig.get().job.num
+        if job_num is not None:
+            wandb_kwargs["name"] = f"{wandb_kwargs['name']}_{job_num}"
+            wandb_kwargs["id"] = f"{wandb_kwargs['id']}_{job_num}"
+            wandb_kwargs["version"] = wandb_kwargs["id"]
+
+    return WandbLogger(
+        **wandb_kwargs,
+        dir=str(output_dir / "wandb"),
+        config=OmegaConf.to_container(cfg, resolve=True),
+    )
+
+
 @hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
 def main(cfg):
     with log_traceback_and_finish_wandb(
@@ -118,18 +138,7 @@ def main(cfg):
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
 
-        wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
-        if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
-            wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
-            wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
-            wandb_kwargs["resume"] = "must"
-
-        wandb_logger = WandbLogger(
-            **wandb_kwargs,
-            dir=str(output_dir / "wandb"),
-            config=OmegaConf.to_container(cfg, resolve=True),
-        )
-
+        wandb_logger = get_wandb_logger(cfg, output_dir)
         train_loader, val_loader = get_dataloaders(cfg)
         model = get_model(cfg)
         callbacks = get_callbacks(cfg, output_dir)
