@@ -1,0 +1,14 @@
+defaults:
+  - cbr: default_cbr
+  - _self_
+
+split: test # val | test
+
+target:
+  run_id: repr02_evalrandompatch_continue_20260401_164910
+  checkpoint_glob: "best*.ckpt" # should match exactly one file
+
+  hydra_multirun_dir: outputs_multirun/${eval.target.run_id}
+  hydra_run_dir: ${eval.target.hydra_multirun_dir}/0_${eval.target.run_id}
+  snapshot_dir: ${eval.target.hydra_multirun_dir}/code_snapshot
+  checkpoint_dir: ${eval.target.hydra_run_dir}/checkpoints

@@ -5,27 +5,16 @@ import json
 from typing import Literal
 from pathlib import Path
 
-import monai
 import nibabel as nib
 from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
 from omegaconf import OmegaConf
+from torch.utils.data import Subset
 
+from data.wrappers import TransformedDataset, RepeatedDataset
 from data.augmentation import RandomSpacingd
 
 logger = logging.getLogger(__name__)
-
-
-class TransformedDataset(monai.data.Dataset):
-    def __init__(self, data, transform):
-        super().__init__(data)
-        self.transform = transform
-
-    def __getitem__(self, index):
-        return self.transform(self.data[index])
-
-    def __len__(self):
-        return len(self.data)
 
 
 def _update_size_stats(size_stats, spatial_size):
@@ -264,7 +253,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     # spacing
     if cfg.data.spacing.mode == "random":
-        logger.info("Train dataset random spacing")
+        logger.info(f"Train dataset random spacing")
         spacing_transform = RandomSpacingd(
             keys=image_keys,
             pixdim_choices=OmegaConf.to_container(
@@ -361,11 +350,47 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     return val_ds
 
 
-def get_cbr_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+def get_cbr_ds(
+    cfg,
+    metadata_path,
+    split: Literal["train", "val", "test"],
+    spacing,
+):
     """
     dataset for testing mi estimation for content based retrieval
     """
-    pass  # todo
+    with Path(metadata_path).open("r") as f:
+        metadata = json.load(f)
+
+    base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
+
+    transforms = [
+        mT.Spacingd(
+            keys=image_keys,
+            pixdim=spacing,
+            mode=("bilinear",) * len(image_keys),
+        ),
+        mT.RandSpatialCropd(
+            keys=image_keys,
+            roi_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            random_size=False,
+        ),
+        mT.ResizeWithPadOrCropd(
+            keys=image_keys,
+            spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+        ),
+        mT.EnsureTyped(image_keys, track_meta=False),
+    ]
+
+    cbr_ds = TransformedDataset(base_ds, mT.Compose(transforms))
+
+    n_samples = cfg.eval.cbr.n_samples
+    if n_samples is not None:
+        n = min(int(n_samples), len(cbr_ds))
+        cbr_ds = Subset(cbr_ds, indices=range(n))
+
+    cbr_ds = RepeatedDataset(cbr_ds, repeats=cfg.eval.cbr.patches_per_sample)
+    return cbr_ds
 
 
 def get_registration_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):

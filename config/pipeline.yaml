@@ -2,6 +2,7 @@ defaults:
   - data: synthetic
   - discriminator: default_disc
   - train: default_train
+  - eval: default_eval
   - override hydra/launcher: h100_20h_32cpus
   - _self_
 

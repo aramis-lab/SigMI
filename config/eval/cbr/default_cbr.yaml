@@ -1,0 +1,21 @@
+spacings:
+  - [0.75, 0.75, 0.75]
+  - [1.0, 1.0, 1.0]
+  - [1.5, 1.5, 1.5]
+  - [2.0, 2.0, 2.0]
+  - [3.0, 3.0, 3.0]
+  - [5.0, 5.0, 5.0]
+  - [8.0, 8.0, 8.0]
+
+n_samples: null # use all samples from split before patch expansion
+patches_per_sample: 1
+
+top_ks: [1, 5, 10]
+
+batch_size_extract: 64
+num_workers: 4
+block_size: 128
+
+log_table_max_queries: 8
+log_pair_images: true
+wandb_tags: ["eval", "cbr"]

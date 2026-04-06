@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
-def get_dataloaders(cfg):
+def _get_dataloaders(cfg):
     # maybe delete cache
     cache_dir = Path(cfg.data.cache.dir)
     if cfg.data.cache.force_rebuild:
@@ -53,13 +53,13 @@ def get_dataloaders(cfg):
     return train_loader, val_loader
 
 
-def get_model(cfg):
+def _get_model(cfg):
     pytorch_module = Discriminator(cfg)
     lightning_module = DiscriminatorTrainer(cfg=cfg, discriminator=pytorch_module)
     return lightning_module
 
 
-def get_callbacks(cfg, out_dir):
+def _get_callbacks(cfg, out_dir):
     progress_bar = RichProgressBar(
         leave=True
     )  # this logs some progress in the submitit stdout files
@@ -73,7 +73,7 @@ def get_callbacks(cfg, out_dir):
     return [progress_bar, checkpoint_callback, early_stopping_callback]
 
 
-def get_checkpoint(cfg, output_dir):
+def _get_checkpoint(cfg, output_dir):
     # train from scratch if disabled
     if not cfg.train.resume.enabled:
         return None
@@ -108,8 +108,9 @@ def get_checkpoint(cfg, output_dir):
     return str(new_cp_path)
 
 
-def get_wandb_logger(cfg, output_dir):
+def _get_wandb_logger(cfg, output_dir):
     wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
+    wandb_kwargs["group"] = cfg.run.id
     if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
         wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
         wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
@@ -138,11 +139,11 @@ def main(cfg):
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
 
-        wandb_logger = get_wandb_logger(cfg, output_dir)
-        train_loader, val_loader = get_dataloaders(cfg)
-        model = get_model(cfg)
-        callbacks = get_callbacks(cfg, output_dir)
-        resume_ckpt_path = get_checkpoint(cfg, output_dir)
+        wandb_logger = _get_wandb_logger(cfg, output_dir)
+        train_loader, val_loader = _get_dataloaders(cfg)
+        model = _get_model(cfg)
+        callbacks = _get_callbacks(cfg, output_dir)
+        resume_ckpt_path = _get_checkpoint(cfg, output_dir)
 
         trainer = L.Trainer(
             **cfg.train.trainer_kwargs,
