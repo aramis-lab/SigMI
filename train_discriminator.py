@@ -108,7 +108,7 @@ def _get_checkpoint(cfg, output_dir):
     return str(new_cp_path)
 
 
-def _get_wandb_logger(cfg, output_dir):
+def _get_wandb_logger(cfg):
     wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
     wandb_kwargs["group"] = cfg.run.id
     if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
@@ -124,7 +124,6 @@ def _get_wandb_logger(cfg, output_dir):
 
     return WandbLogger(
         **wandb_kwargs,
-        dir=str(output_dir / "wandb"),
         config=OmegaConf.to_container(cfg, resolve=True),
     )
 
@@ -139,7 +138,7 @@ def main(cfg):
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
 
-        wandb_logger = _get_wandb_logger(cfg, output_dir)
+        wandb_logger = _get_wandb_logger(cfg)
         train_loader, val_loader = _get_dataloaders(cfg)
         model = _get_model(cfg)
         callbacks = _get_callbacks(cfg, output_dir)

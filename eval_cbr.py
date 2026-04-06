@@ -16,8 +16,10 @@ from utils.runtime import log_traceback_and_finish_wandb
 
 logger = logging.getLogger(__name__)
 
+OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
-def _get_wandb_run(cfg, output_dir: Path):
+
+def _get_wandb_run(cfg):
     wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
     del wandb_kwargs["version"]
 
@@ -32,7 +34,6 @@ def _get_wandb_run(cfg, output_dir: Path):
 
     return wandb.init(
         **wandb_kwargs,
-        dir=str(output_dir / "wandb"),
         config=OmegaConf.to_container(cfg, resolve=True),
     )
 
@@ -69,7 +70,7 @@ def main(cfg):
         if cfg.data.metadata.force_overwrite or not metadata_path.exists():
             create_metadata(cfg, metadata_path)
 
-        wandb_run = _get_wandb_run(cfg, output_dir)
+        wandb_run = _get_wandb_run(cfg)
         model = _get_model(cfg)
 
         run_cbr_eval(
