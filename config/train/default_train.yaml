@@ -44,13 +44,20 @@ checkpoint:
 
 early_stopping:
   # this just runs on end of val, no need for every n steps
-  monitor: val/bce_loss
-  mode: min
-  patience: 50
+  enabled: false
+  kwargs:
+    monitor: val/bce_loss
+    mode: min
+    patience: 50
 
 fixed_val_logging:
   n_positive_examples: 8
   n_negative_examples: 8
+
+batch_sanity:
+  train_interval: 500
+  val_interval: 10
+  max_samples: 4 # logged grid will have max_samples positive and max_samples negative samples
 
 resume:
   enabled: false

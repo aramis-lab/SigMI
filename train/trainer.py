@@ -6,8 +6,13 @@ import torch.nn.functional as F
 from torchmetrics.classification import BinaryAccuracy, BinaryPrecision, BinaryRecall
 from torch.utils.data import default_collate
 
-from train.log import log_batch_viz
+from train.log import (
+    compute_batch_intensity_stats,
+    log_batch_sanity_images,
+    log_batch_viz,
+)
 from discriminator.model import Discriminator
+from train.gradients import discriminator_gradient_norms
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +54,8 @@ class DiscriminatorTrainer(L.LightningModule):
         self.discriminator = discriminator
         self.eval_rg = None
         self.fixed_val_batch = None
+        self.train_batch_iteration = 0
+        self.val_batch_iteration = 0
 
         self.val_accuracy = BinaryAccuracy()
         self.val_precision = BinaryPrecision()
@@ -90,6 +97,43 @@ class DiscriminatorTrainer(L.LightningModule):
         if self.fixed_val_batch is None:
             self._build_fixed_val_batch()
 
+    def _maybe_log_batch_sanity(self, batch, split):
+        if split == "train":
+            self.train_batch_iteration += 1
+            interval = self.cfg.train.batch_sanity.train_interval
+            iteration = self.train_batch_iteration
+        else:
+            self.val_batch_iteration += 1
+            interval = self.cfg.train.batch_sanity.val_interval
+            iteration = self.val_batch_iteration
+
+        if interval <= 0 or iteration % interval != 0:
+            return
+
+        batch_size = batch["c1"].shape[0]
+        intensity_stats = compute_batch_intensity_stats(batch)
+        stats_to_log = {
+            f"batch_sanity/{split}/{stat_name}": stat_value
+            for stat_name, stat_value in intensity_stats.items()
+        }
+        self.log_dict(
+            stats_to_log,
+            on_step=True,
+            on_epoch=False,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+
+        log_batch_sanity_images(
+            batch=batch,
+            key_prefix=f"batch_sanity/{split}",
+            max_samples=self.cfg.train.batch_sanity.max_samples,
+            wandb_run=self.wandb_run,
+            global_step=self.global_step,
+            iteration=iteration,
+        )
+
     def training_step(self, batch, batch_idx):
         batch_size = batch["c1"].shape[0]
 
@@ -109,6 +153,8 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+
+        self._maybe_log_batch_sanity(batch=batch, split="train")
 
         return bce_loss
 
@@ -153,15 +199,23 @@ class DiscriminatorTrainer(L.LightningModule):
             batch_size=batch_size,
         )
 
+        if not self.trainer.sanity_checking:
+            self._maybe_log_batch_sanity(batch=batch, split="val")
+
         return bce_loss
 
     def on_validation_end(self):
         if self.trainer.sanity_checking:
             return
 
-        # log some updates to the hydra log
+        # log only the selected simple metrics to the hydra log
+        simple_metrics = ["train/bce_loss", "val/bce_loss"]
         metrics_line = " | ".join(
-            [f"{k}: {v.item():.4f}" for k, v in self.trainer.callback_metrics.items()]
+            [
+                f"{k}: {self.trainer.callback_metrics[k].item():.4f}"
+                for k in simple_metrics
+                if k in self.trainer.callback_metrics
+            ]
         )
         logger.info(f"val at step {self.global_step:06d} | {metrics_line}")
 
@@ -195,6 +249,16 @@ class DiscriminatorTrainer(L.LightningModule):
             key="val/fixed_batch_viz",
             wandb_run=self.wandb_run,
             global_step=self.global_step,
+        )
+
+    def on_before_optimizer_step(self, optimizer):
+        norms = discriminator_gradient_norms(self.discriminator)
+        self.log_dict(
+            {f"train/{k}": v for k, v in norms.items()},
+            on_step=True,
+            on_epoch=False,
+            prog_bar=False,
+            logger=True,
         )
 
     def configure_optimizers(self):

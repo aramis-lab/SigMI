@@ -67,10 +67,15 @@ def _get_callbacks(cfg, out_dir):
         **cfg.train.checkpoint,
         dirpath=out_dir / "checkpoints",
     )
-    early_stopping_callback = EarlyStopping(
-        **cfg.train.early_stopping,
-    )
-    return [progress_bar, checkpoint_callback, early_stopping_callback]
+    callbacks = [progress_bar, checkpoint_callback]
+
+    if cfg.train.early_stopping.enabled:
+        early_stopping_callback = EarlyStopping(
+            **cfg.train.early_stopping.kwargs,
+        )
+        callbacks.append(early_stopping_callback)
+
+    return callbacks
 
 
 def _get_checkpoint(cfg, output_dir):
@@ -110,17 +115,18 @@ def _get_checkpoint(cfg, output_dir):
 
 def _get_wandb_logger(cfg):
     wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
-    wandb_kwargs["group"] = cfg.run.id
+    wandb_kwargs["group"] = (
+        cfg.run.id
+    )  # we want to set the same in validation runs later
     if cfg.train.resume.enabled and cfg.train.resume.wandb_run_id is not None:
         wandb_kwargs["id"] = cfg.train.resume.wandb_run_id
         wandb_kwargs["version"] = cfg.train.resume.wandb_run_id
         wandb_kwargs["resume"] = "must"
-    else:
+    elif HydraConfig.get().mode.name == "MULTIRUN":
         job_num = HydraConfig.get().job.num
-        if job_num is not None:
-            wandb_kwargs["name"] = f"{wandb_kwargs['name']}_{job_num}"
-            wandb_kwargs["id"] = f"{wandb_kwargs['id']}_{job_num}"
-            wandb_kwargs["version"] = wandb_kwargs["id"]
+        wandb_kwargs["name"] = f"{wandb_kwargs['name']}_{job_num}"
+        wandb_kwargs["id"] = f"{wandb_kwargs['id']}_{job_num}"
+        wandb_kwargs["version"] = wandb_kwargs["id"]
 
     return WandbLogger(
         **wandb_kwargs,

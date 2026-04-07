@@ -16,6 +16,7 @@ batch_size_extract: 64
 num_workers: 4
 block_size: 128
 
-log_table_max_queries: 8
-log_pair_images: true
+retrieved_table_max_samples: 16
+query_table_max_samples: 16
+
 wandb_tags: ["eval", "cbr"]

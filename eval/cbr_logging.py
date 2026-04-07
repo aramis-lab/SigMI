@@ -1,32 +1,80 @@
+import logging
+
 import matplotlib.pyplot as plt
 import wandb
+from tabulate import tabulate
 
 from train.log import _build_pair_figure
 
 
-def log_query_table(wandb_run, table_key: str, per_query, dataset, direction: str):
+logger = logging.getLogger(__name__)
+
+
+def _first_patch_indices(dataset):
+    seen_orig_ids = set()
+    indices = []
+    for idx in range(len(dataset)):
+        sample = dataset[idx]
+        orig_id = str(sample["orig_id"])
+        if orig_id in seen_orig_ids:
+            continue
+        seen_orig_ids.add(orig_id)
+        indices.append(idx)
+    return indices
+
+
+def _limit_indices(indices, max_samples):
+    if max_samples is None:
+        return indices
+    return indices[:max_samples]
+
+
+def log_query_table(
+    wandb_run,
+    table_key: str,
+    per_query_12,
+    per_query_21,
+    dataset,
+    sample_indices,
+):
     columns = [
-        "direction",
         "query_index",
         "sample_id",
         "orig_id",
         "category",
         "patch_id",
-        "positive_rank",
-        "pred_p_paired",
+        "positive_rank_c1_to_c2",
+        "positive_rank_c2_to_c1",
+        "pred_p_paired_gt",
+        "visualization",
     ]
+    per_query_12_by_index = {int(row["query_index"]): row for row in per_query_12}
+    per_query_21_by_index = {int(row["query_index"]): row for row in per_query_21}
+
     table = wandb.Table(columns=columns)
-    for row in per_query:
-        meta = dataset[row["query_index"]]
+    for query_idx in sample_indices:
+        row_12 = per_query_12_by_index[query_idx]
+        row_21 = per_query_21_by_index[query_idx]
+        meta = dataset[query_idx]
+
+        fig = _build_pair_figure(
+            meta["c1"],
+            meta["c2"],
+            example_idx=query_idx,
+        )
+        image = wandb.Image(fig)
+        plt.close(fig)
+
         table_row = [
-            direction,
-            int(row["query_index"]),
+            int(query_idx),
             int(meta["id"]),
             str(meta["orig_id"]),
             str(meta["category"]),
             int(meta["patch_id"]),
-            int(row["positive_rank"]),
-            float(row["pred_p_paired"]),
+            int(row_12["positive_rank"]),
+            int(row_21["positive_rank"]),
+            float(row_12["pred_p_paired"]),
+            image,
         ]
         table.add_data(*table_row)
 
@@ -42,9 +90,8 @@ def log_pair_table(
     query_key: str,
     cand_key: str,
     direction: str,
-    max_top_k: int,
-    max_queries: int,
-    include_images: bool,
+    sample_indices,
+    allowed_candidate_indices,
 ):
     columns = [
         "direction",
@@ -61,37 +108,45 @@ def log_pair_table(
     ]
     table = wandb.Table(columns=columns)
 
-    n_queries = min(max_queries, ranked_indices.shape[0])
-    for query_idx in range(n_queries):
+    for query_idx in sample_indices:
         query_sample = dataset[query_idx]
-        for rank_pos in range(max_top_k):
-            cand_idx = int(ranked_indices[query_idx, rank_pos].item())
-            cand_sample = dataset[cand_idx]
-            score = float(score_matrix[query_idx, cand_idx].item())
+        rank_pos = 0
+        selected_cand_idx = None
+        for cand_idx_t in ranked_indices[query_idx]:
+            cand_idx = int(cand_idx_t.item())
+            if cand_idx not in allowed_candidate_indices:
+                continue
+            rank_pos += 1
+            selected_cand_idx = cand_idx
+            break
 
-            image = None
-            if include_images:
-                fig = _build_pair_figure(
-                    query_sample[query_key],
-                    cand_sample[cand_key],
-                    example_idx=query_idx,
-                )
-                image = wandb.Image(fig)
-                plt.close(fig)
+        if selected_cand_idx is None:
+            continue
 
-            table.add_data(
-                direction,
-                int(query_idx),
-                str(query_sample["orig_id"]),
-                int(query_sample["patch_id"]),
-                int(rank_pos + 1),
-                int(cand_idx),
-                str(cand_sample["orig_id"]),
-                int(cand_sample["patch_id"]),
-                score,
-                float(cand_idx == query_idx),
-                image,
-            )
+        cand_sample = dataset[selected_cand_idx]
+        score = float(score_matrix[query_idx, selected_cand_idx].item())
+
+        fig = _build_pair_figure(
+            query_sample[query_key],
+            cand_sample[cand_key],
+            example_idx=query_idx,
+        )
+        image = wandb.Image(fig)
+        plt.close(fig)
+
+        table.add_data(
+            direction,
+            int(query_idx),
+            str(query_sample["orig_id"]),
+            int(query_sample["patch_id"]),
+            int(rank_pos),
+            int(selected_cand_idx),
+            str(cand_sample["orig_id"]),
+            int(cand_sample["patch_id"]),
+            score,
+            float(selected_cand_idx == query_idx),
+            image,
+        )
 
     wandb_run.log({table_key: table})
 
@@ -109,6 +164,18 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
     metrics_12 = results["c1_to_c2"]
     metrics_21 = results["c2_to_c1"]
     avg_metrics = results["avg"]
+
+    # dataset repeats if multiple patches per sample, we only log sample-wise for one patch per sample
+    first_patch_indices = _first_patch_indices(dataset)
+    query_metric_indices = _limit_indices(
+        first_patch_indices,
+        cfg.eval.cbr.query_table_max_samples,
+    )
+    pair_table_indices = _limit_indices(
+        first_patch_indices,
+        cfg.eval.cbr.retrieved_table_max_samples,
+    )
+    pair_candidate_indices = set(pair_table_indices)
 
     log_scalars = {
         f"eval_cbr/{spacing_name}/num_queries": avg_metrics["num_queries"],
@@ -128,20 +195,13 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
 
     log_query_table(
         wandb_run=wandb_run,
-        table_key=f"eval_cbr/{spacing_name}/query_metrics_c1_to_c2",
-        per_query=per_query_12,
+        table_key=f"eval_cbr/{spacing_name}/query_metrics",
+        per_query_12=per_query_12,
+        per_query_21=per_query_21,
         dataset=dataset,
-        direction="c1_to_c2",
-    )
-    log_query_table(
-        wandb_run=wandb_run,
-        table_key=f"eval_cbr/{spacing_name}/query_metrics_c2_to_c1",
-        per_query=per_query_21,
-        dataset=dataset,
-        direction="c2_to_c1",
+        sample_indices=query_metric_indices,
     )
 
-    max_top_k = min(max(cfg.eval.cbr.top_ks), pred_p_paired_12.shape[1])
     log_pair_table(
         wandb_run=wandb_run,
         table_key=f"eval_cbr/{spacing_name}/retrieved_pairs_c1_to_c2",
@@ -151,9 +211,8 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
         query_key="c1",
         cand_key="c2",
         direction="c1_to_c2",
-        max_top_k=max_top_k,
-        max_queries=cfg.eval.cbr.log_table_max_queries,
-        include_images=cfg.eval.cbr.log_pair_images,
+        sample_indices=pair_table_indices,
+        allowed_candidate_indices=pair_candidate_indices,
     )
     log_pair_table(
         wandb_run=wandb_run,
@@ -164,9 +223,8 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
         query_key="c2",
         cand_key="c1",
         direction="c2_to_c1",
-        max_top_k=max_top_k,
-        max_queries=cfg.eval.cbr.log_table_max_queries,
-        include_images=cfg.eval.cbr.log_pair_images,
+        sample_indices=pair_table_indices,
+        allowed_candidate_indices=pair_candidate_indices,
     )
 
     return results
@@ -183,3 +241,41 @@ def log_summary(cfg, all_results, wandb_run):
             "mean_rank"
         ]
     wandb_run.log(summary_log)
+
+    columns = ["spacing", "num_queries", "mean_rank"] + [
+        f"recall@{top_k}" for top_k in cfg.eval.cbr.top_ks
+    ]
+    table = wandb.Table(columns=columns)
+    terminal_rows = []
+
+    for spacing_name, results in all_results.items():
+        avg_metrics = results["avg"]
+        row = [
+            spacing_name,
+            int(avg_metrics["num_queries"]),
+            float(avg_metrics["mean_rank"]),
+        ]
+        row.extend(
+            float(avg_metrics[f"recall@{top_k}"]) for top_k in cfg.eval.cbr.top_ks
+        )
+
+        table.add_data(*row)
+        terminal_rows.append(
+            [
+                str(row[0]),
+                int(row[1]),
+                f"{row[2]:.6f}",
+                *[f"{value:.6f}" for value in row[3:]],
+            ]
+        )
+
+    wandb_run.log({"eval_cbr_summary/avg_table": table})
+
+    terminal_table = tabulate(
+        terminal_rows,
+        headers=columns,
+        tablefmt="rounded_outline",
+        stralign="right",
+        numalign="right",
+    )
+    logger.log(logging.INFO, f"CBR averaged summary table:\n{terminal_table}")

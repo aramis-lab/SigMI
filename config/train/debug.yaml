@@ -38,13 +38,20 @@ checkpoint:
 
 early_stopping:
   # this just runs on end of val, no need for every n steps
-  monitor: val/bce_loss
-  mode: min
-  patience: 50
+  enabled: false
+  kwargs:
+    monitor: val/bce_loss
+    mode: min
+    patience: 50
 
 fixed_val_logging:
   n_positive_examples: 2
   n_negative_examples: 2
+
+batch_sanity:
+  train_interval: 5
+  val_interval: 2
+  max_samples: 2
 
 resume:
   enabled: false
