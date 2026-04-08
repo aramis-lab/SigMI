@@ -261,6 +261,12 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
         )
 
+        if self.cfg.train.gradient_clipping.enabled:
+            torch.nn.utils.clip_grad_norm_(
+                self.discriminator.parameters(),
+                max_norm=self.cfg.train.gradient_clipping.total_l2,
+            )
+
     def configure_optimizers(self):
         if self.cfg.train.optimizer.type == "adam":
             return torch.optim.Adam(

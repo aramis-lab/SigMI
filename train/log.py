@@ -107,6 +107,7 @@ def _build_slice_grid_figure(volumes, title):
 
 def _build_pair_grid_figure(pairs, pair_types, title):
     n_rows = len(pairs)
+    label_fontsize = 15
     fig, axes = plt.subplots(n_rows, 6, figsize=(18, 2.8 * n_rows))
     if n_rows == 1:
         axes = axes[None, :]
@@ -117,16 +118,16 @@ def _build_pair_grid_figure(pairs, pair_types, title):
         "Axial (mid Superior-Inferior)",
     ]
     col_titles = [
-        "c1 sagittal",
-        "c1 coronal",
-        "c1 axial",
-        "c2 sagittal",
-        "c2 coronal",
-        "c2 axial",
+        "c1 x",
+        "c1 y",
+        "c1 z",
+        "c2 x",
+        "c2 y",
+        "c2 z",
     ]
 
     for col_idx, title_text in enumerate(col_titles):
-        axes[0, col_idx].set_title(title_text, fontsize=10)
+        axes[0, col_idx].set_title(title_text, fontsize=label_fontsize)
 
     for row_idx, ((volume_1, volume_2), pair_type) in enumerate(zip(pairs, pair_types)):
         slices_1 = _mid_slices(_to_3d_numpy(volume_1))
@@ -149,7 +150,7 @@ def _build_pair_grid_figure(pairs, pair_types, title):
             rotation=90,
             va="center",
             ha="center",
-            fontsize=9,
+            fontsize=label_fontsize,
             fontweight="bold",
         )
 
@@ -219,7 +220,7 @@ def log_batch_sanity_images(
         (c1_batch[idx], c2_batch[negative_indices[idx]]) for idx in range(n_pairs)
     ]
     pairs = positive_pairs + negative_pairs
-    pair_types = ["positive"] * n_pairs + ["negative"] * n_pairs
+    pair_types = ["1"] * n_pairs + ["0"] * n_pairs
 
     pair_fig = _build_pair_grid_figure(
         pairs,

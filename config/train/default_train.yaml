@@ -1,6 +1,6 @@
 train_loader_kwargs:
-  batch_size: 64
-  num_workers: 15
+  batch_size: 16
+  num_workers: 16
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
@@ -11,8 +11,8 @@ train_loader_kwargs:
 matmul_precision: high
 
 val_loader_kwargs:
-  batch_size: 64
-  num_workers: 15
+  batch_size: 8
+  num_workers: 8
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
@@ -34,6 +34,10 @@ optimizer:
     lr: 1e-4
     weight_decay: 1e-5
 
+gradient_clipping:
+  enabled: false
+  total_l2: 5.0
+
 checkpoint:
   every_n_train_steps: ${train.trainer_kwargs.val_check_interval}
   monitor: val/bce_loss
@@ -54,10 +58,11 @@ fixed_val_logging:
   n_positive_examples: 8
   n_negative_examples: 8
 
+# log raw batch data every few iterations
 batch_sanity:
   train_interval: 500
   val_interval: 10
-  max_samples: 4 # logged grid will have max_samples positive and max_samples negative samples
+  max_samples: 8 # logged grid will have max_samples positive and max_samples negative samples
 
 resume:
   enabled: false
