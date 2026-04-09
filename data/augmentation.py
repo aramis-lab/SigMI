@@ -19,22 +19,21 @@ class RandomSpacingd(RandomizableTransform, MapTransform, LazyTransform):
         LazyTransform.__init__(self, lazy=lazy)
 
         self.pixdim_choices = list(pixdim_choices)
-        self._pixdim = None
+        self.spacing_transform = None
 
-    def randomize(self):
+    def randomize(self, lazy=None):
         idx = self.R.randint(len(self.pixdim_choices))
-        self._pixdim = self.pixdim_choices[idx]
+        self.spacing_transform = Spacingd(
+            keys=self.keys,
+            pixdim=self.pixdim_choices[idx],
+            mode=("bilinear",) * len(self.keys),
+            lazy=self.lazy if lazy is None else lazy,
+        )
 
     def __call__(self, data, lazy=None):
         d = dict(data)
-        self.randomize()
+        self.randomize(lazy=lazy)
 
-        d = Spacingd(
-            keys=self.keys,
-            pixdim=self._pixdim,
-            mode=("bilinear",) * len(self.keys),
-            lazy=self.lazy if lazy is None else lazy,
-        )(d)
+        d = self.spacing_transform(d)
 
-        d["random_spacing"] = self._pixdim
         return d

@@ -12,7 +12,7 @@ from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
 from data.wrappers import RepeatedDataset
-from data.batch_transform import BatchTransformDataset, AddDerangementPartnersBd
+from data.batch_transform import BatchTransformDataset, AddRandomDerangementIndexB
 from data.augmentation import RandomSpacingd
 
 logger = logging.getLogger(__name__)
@@ -252,7 +252,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    batch = [AddDerangementPartnersBd(key="neg_idx")]
+    batch = [AddRandomDerangementIndexB(key="neg_idx")]
 
     # spacing
     if cfg.data.spacing.mode == "random":
@@ -346,7 +346,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
     logger.info(f"Val dataset spacing: {spacing}")
 
-    batch = [AddDerangementPartnersBd(key="neg_idx")]
+    batch = [AddRandomDerangementIndexB(key="neg_idx")]
 
     post = [
         mT.Spacingd(
