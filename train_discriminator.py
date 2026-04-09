@@ -9,6 +9,7 @@ from torchdata.stateful_dataloader import StatefulDataLoader
 from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint, RichProgressBar
 from lightning.pytorch.loggers import WandbLogger
+from lightning.pytorch.profilers import AdvancedProfiler
 from omegaconf import OmegaConf
 
 from data.dataset import get_train_ds, get_val_ds, create_metadata
@@ -60,15 +61,24 @@ def _get_model(cfg):
 
 
 def _get_callbacks(cfg, out_dir):
-    progress_bar = RichProgressBar(
-        leave=True
-    )  # this logs some progress in the submitit stdout files
-    checkpoint_callback = ModelCheckpoint(
-        **cfg.train.checkpoint,
-        dirpath=out_dir / "checkpoints",
-    )
-    callbacks = [progress_bar, checkpoint_callback]
+    callbacks = []
 
+    # log some progress to stdout slurm files
+    progress_bar = RichProgressBar(leave=True)
+    callbacks.append(progress_bar)
+
+    # checkpointing
+    checkpoint_callbacks = [
+        ModelCheckpoint(
+            **kwargs,
+            every_n_train_steps=cfg.train.trainer_kwargs.val_check_interval,
+            dirpath=out_dir / "checkpoints",
+        )
+        for kwargs in cfg.train.checkpoint.kwargs_list
+    ]
+    callbacks += checkpoint_callbacks
+
+    # early stopping
     if cfg.train.early_stopping.enabled:
         early_stopping_callback = EarlyStopping(
             **cfg.train.early_stopping.kwargs,
@@ -134,6 +144,13 @@ def _get_wandb_logger(cfg):
     )
 
 
+def _get_profiler(cfg, output_dir):
+    if not cfg.train.profiler.cprofiler:
+        return None
+
+    return AdvancedProfiler(dirpath=output_dir / "profiler", filename="cprofile")
+
+
 @hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
 def main(cfg):
     with log_traceback_and_finish_wandb(
@@ -149,12 +166,14 @@ def main(cfg):
         model = _get_model(cfg)
         callbacks = _get_callbacks(cfg, output_dir)
         resume_ckpt_path = _get_checkpoint(cfg, output_dir)
+        profiler = _get_profiler(cfg, output_dir)
 
         trainer = L.Trainer(
             **cfg.train.trainer_kwargs,
             default_root_dir=output_dir,
             callbacks=callbacks,
             logger=wandb_logger,
+            profiler=profiler,
         )
         trainer.fit(
             model=model,

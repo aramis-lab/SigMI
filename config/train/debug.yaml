@@ -1,5 +1,5 @@
 train_loader_kwargs:
-  batch_size: 16
+  batch_size: 8
   num_workers: 0
   pin_memory: false
   persistent_workers: false
@@ -8,14 +8,14 @@ train_loader_kwargs:
 matmul_precision: high
 
 val_loader_kwargs:
-  batch_size: 16
+  batch_size: 8
   num_workers: 0
   pin_memory: false
   persistent_workers: false
   drop_last: true
 
 trainer_kwargs:
-  max_steps: 100
+  max_steps: 20
   check_val_every_n_epoch: null # step based instead of epoch based
   val_check_interval: 10
   log_every_n_steps: 2
@@ -33,12 +33,27 @@ gradient_clipping:
   total_l2: 1.0
 
 checkpoint:
-  every_n_train_steps: ${train.trainer_kwargs.val_check_interval}
-  monitor: val/bce_loss
-  mode: min
-  save_top_k: 1
-  save_last: true
-  filename: "best-val_bce_loss-{step}"
+  kwargs_list: # all run with val step interval
+    - monitor: step
+      mode: max
+      save_top_k: 1
+      filename: "last-{step}"
+    - monitor: val/bce_loss
+      mode: min
+      save_top_k: 1
+      filename: "best-val_bce_loss-{step}"
+    - monitor: val/accuracy
+      mode: max
+      save_top_k: 1
+      filename: "best-val_accuracy-{step}"
+    - monitor: val/recall
+      mode: max
+      save_top_k: 1
+      filename: "best-val_recall-{step}"
+    - monitor: val/precision
+      mode: max
+      save_top_k: 1
+      filename: "best-val_precision-{step}"
 
 early_stopping:
   # this just runs on end of val, no need for every n steps
@@ -62,3 +77,6 @@ resume:
   ckpt_path: outputs_multirun/repr02_evalrandompatch_20260401_155641/0_repr02_evalrandompatch_20260401_155641/checkpoints/last.ckpt
   wandb_run_id: null
   reinit_earlystopping: false
+
+profiler:
+  cprofiler: true

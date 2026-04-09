@@ -277,30 +277,36 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             keys=image_keys,
             roi_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
             random_size=False,
+            lazy=True,
         ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
             spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
             prob=cfg.data.train_aug.rand_flip_prob,
             spatial_axis=0,
+            lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
             prob=cfg.data.train_aug.rand_flip_prob,
             spatial_axis=1,
+            lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
             prob=cfg.data.train_aug.rand_flip_prob,
             spatial_axis=2,
+            lazy=True,
         ),
         mT.RandRotate90d(
             keys=image_keys,
             prob=cfg.data.train_aug.rand_rotate90_prob,
             max_k=cfg.data.train_aug.rand_rotate90_max_k,
+            lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
@@ -337,6 +343,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             keys=image_keys,
             pixdim=spacing,
             mode=("bilinear",) * len(image_keys),
+            lazy=True,
         ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
@@ -369,15 +376,18 @@ def get_cbr_ds(
             keys=image_keys,
             pixdim=spacing,
             mode=("bilinear",) * len(image_keys),
+            lazy=True,
         ),
         mT.RandSpatialCropd(
             keys=image_keys,
             roi_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
             random_size=False,
+            lazy=True,
         ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
             spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
     ]

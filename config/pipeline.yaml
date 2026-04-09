@@ -33,7 +33,7 @@ hydra:
   job:
     chdir: false
     env_set:
-      PYTHONPATH: ${oc.env:PYTHONPATH,}:${hydra.runtime.cwd} # keep snapshot-prepended PYTHONPATH first, then add repo root
+      PYTHONPATH: ${oc.env:PYTHONPATH,''}:${hydra.runtime.cwd} # keep snapshot-prepended PYTHONPATH first, then add repo root
       HYDRA_FULL_ERROR: "1"
   callbacks:
     code_snapshot:
