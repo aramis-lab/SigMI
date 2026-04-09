@@ -11,7 +11,8 @@ import monai.transforms as mT
 from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
-from data.wrappers import TransformedDataset, RepeatedDataset
+from data.wrappers import RepeatedDataset
+from data.batch_transform import BatchTransformDataset, AddDerangementPartnersBd
 from data.augmentation import RandomSpacingd
 
 logger = logging.getLogger(__name__)
@@ -251,6 +252,8 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
+    batch = [AddDerangementPartnersBd(key="neg_idx")]
+
     # spacing
     if cfg.data.spacing.mode == "random":
         logger.info(f"Train dataset random spacing")
@@ -271,7 +274,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     else:
         raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
 
-    transforms = [
+    post = [
         spacing_transform,
         mT.RandSpatialCropd(
             keys=image_keys,
@@ -311,7 +314,12 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
 
-    train_ds = TransformedDataset(base_ds, mT.Compose(transforms))
+    train_ds = BatchTransformDataset(
+        base_dataset=base_ds,
+        pre_transform=None,
+        batch_transform=mT.Compose(batch, map_items=False),
+        post_transform=mT.Compose(post),
+    )
     return train_ds
 
 
@@ -338,7 +346,9 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
     logger.info(f"Val dataset spacing: {spacing}")
 
-    transforms = [
+    batch = [AddDerangementPartnersBd(key="neg_idx")]
+
+    post = [
         mT.Spacingd(
             keys=image_keys,
             pixdim=spacing,
@@ -353,7 +363,12 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
 
-    val_ds = TransformedDataset(base_ds, mT.Compose(transforms))
+    val_ds = BatchTransformDataset(
+        base_dataset=base_ds,
+        pre_transform=None,
+        batch_transform=mT.Compose(batch, map_items=False),
+        post_transform=mT.Compose(post),
+    )
     return val_ds
 
 
@@ -371,7 +386,7 @@ def get_cbr_ds(
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    transforms = [
+    post = [
         mT.Spacingd(
             keys=image_keys,
             pixdim=spacing,
@@ -392,7 +407,12 @@ def get_cbr_ds(
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
 
-    cbr_ds = TransformedDataset(base_ds, mT.Compose(transforms))
+    cbr_ds = BatchTransformDataset(
+        base_dataset=base_ds,
+        pre_transform=None,
+        batch_transform=None,
+        post_transform=mT.Compose(post),
+    )
 
     n_samples = cfg.eval.cbr.n_samples
     if n_samples is not None:

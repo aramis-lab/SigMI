@@ -215,7 +215,10 @@ def log_batch_sanity_images(
         n_pairs = min(max_samples, batch_size)
 
     positive_pairs = [(c1_batch[idx], c2_batch[idx]) for idx in range(n_pairs)]
-    negative_indices = [(idx + 1) % batch_size for idx in range(n_pairs)]
+    if "neg_idx" in batch:
+        negative_indices = batch["neg_idx"].detach().cpu().tolist()[:n_pairs]
+    else:
+        negative_indices = [(idx + 1) % batch_size for idx in range(n_pairs)]
     negative_pairs = [
         (c1_batch[idx], c2_batch[negative_indices[idx]]) for idx in range(n_pairs)
     ]

@@ -43,11 +43,15 @@ def _get_dataloaders(cfg):
 
     # dataloaders (stateful since we might checkpoint mid epoch)
     train_loader = StatefulDataLoader(
-        train_ds, shuffle=True, **cfg.train.train_loader_kwargs
+        train_ds,
+        shuffle=True,
+        collate_fn=train_ds.get_collate_fn(),
+        **cfg.train.train_loader_kwargs,
     )
     val_loader = StatefulDataLoader(
         val_ds,
         shuffle=False,
+        collate_fn=val_ds.get_collate_fn(),
         **cfg.train.val_loader_kwargs,
     )
 
