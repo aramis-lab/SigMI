@@ -63,14 +63,10 @@ early_stopping:
     mode: min
     patience: 50
 
-fixed_val_logging:
-  n_positive_examples: 2
-  n_negative_examples: 2
-
-batch_sanity:
+batch_viz:
   train_interval: 5
   val_interval: 2
-  max_samples: 2
+  max_samples: 4
 
 resume:
   enabled: false

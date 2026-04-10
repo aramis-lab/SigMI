@@ -6,8 +6,6 @@ import torch.nn.functional as F
 from torchmetrics.classification import BinaryAccuracy, BinaryPrecision, BinaryRecall
 
 from train.log import (
-    compute_batch_intensity_stats,
-    log_batch_sanity_images,
     log_batch_viz,
 )
 from discriminator.model import Discriminator
@@ -55,67 +53,51 @@ class DiscriminatorTrainer(L.LightningModule):
 
         assert cfg.train.train_loader_kwargs.batch_size > 1, "batch size must be > 1"
 
-    def _build_fixed_val_batch(self):
-        val_dataloaders = self.trainer.val_dataloaders
-        val_loader = (
-            val_dataloaders[0] if isinstance(val_dataloaders, list) else val_dataloaders
-        )
-        assert val_loader is not None, "Validation DataLoader is required"
-        val_dataset = val_loader.dataset
-
-        n_positive = self.cfg.train.fixed_val_logging.n_positive_examples
-        n_negative = self.cfg.train.fixed_val_logging.n_negative_examples
-        assert (
-            n_positive == n_negative
-        ), "Fixed validation logging expects equal positive and negative example counts"
-        assert (
-            len(val_dataset) >= n_positive
-        ), "Validation set is too small for fixed logging examples"
-
-        sample_indices = torch.arange(n_positive)
-        fixed_samples = [val_dataset[int(sample_idx)] for sample_idx in sample_indices]
-        fixed_batch = val_dataset.get_collate_fn()(fixed_samples)
-        return fixed_batch
-
     @property
     def wandb_run(self):
         return self.logger.experiment
 
-    def _maybe_log_batch_sanity(self, batch, split):
+    def _maybe_log_batch_viz(
+        self,
+        batch,
+        split,
+        labels,
+        pred_p_paired,
+        indices_1,
+        indices_2,
+    ):
         if split == "train":
             self.train_batch_iteration += 1
-            interval = self.cfg.train.batch_sanity.train_interval
+            interval = self.cfg.train.batch_viz.train_interval
             iteration = self.train_batch_iteration
         else:
             self.val_batch_iteration += 1
-            interval = self.cfg.train.batch_sanity.val_interval
+            interval = self.cfg.train.batch_viz.val_interval
             iteration = self.val_batch_iteration
 
         if interval <= 0 or iteration % interval != 0:
             return
 
-        batch_size = batch["c1"].shape[0]
-        intensity_stats = compute_batch_intensity_stats(batch)
-        stats_to_log = {
-            f"batch_sanity/{split}/{stat_name}": stat_value
-            for stat_name, stat_value in intensity_stats.items()
+        pred_label = (pred_p_paired >= 0.5).float()
+        samplewise_info = {
+            "indices_1": indices_1,
+            "indices_2": indices_2,
+            "metrics": {
+                "label": labels,
+                "pred_p_paired": pred_p_paired,
+                "pred_label": pred_label,
+                "is_correct": (pred_label == labels).float(),
+            },
         }
-        self.log_dict(
-            stats_to_log,
-            on_step=True,
-            on_epoch=False,
-            prog_bar=False,
-            logger=True,
-            batch_size=batch_size,
-        )
 
-        log_batch_sanity_images(
+        log_batch_viz(
+            samplewise_info=samplewise_info,
             batch=batch,
-            key_prefix=f"batch_sanity/{split}",
-            max_samples=self.cfg.train.batch_sanity.max_samples,
+            key_prefix=f"{split}/batch_viz",
             wandb_run=self.wandb_run,
             global_step=self.global_step,
             iteration=iteration,
+            max_samples=self.cfg.train.batch_viz.max_samples,
         )
 
     def training_step(self, batch, batch_idx):
@@ -126,7 +108,9 @@ class DiscriminatorTrainer(L.LightningModule):
         neg_idx = batch["neg_idx"]
 
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
-        pair_emb_c1, pair_emb_c2, labels, _, _ = _build_pairs(emb_c1, emb_c2, neg_idx)
+        pair_emb_c1, pair_emb_c2, labels, indices_1, indices_2 = _build_pairs(
+            emb_c1, emb_c2, neg_idx
+        )
         pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
         bce_loss = F.binary_cross_entropy(pred_p_paired, labels)
 
@@ -139,7 +123,14 @@ class DiscriminatorTrainer(L.LightningModule):
             batch_size=batch_size,
         )
 
-        self._maybe_log_batch_sanity(batch=batch, split="train")
+        self._maybe_log_batch_viz(
+            batch=batch,
+            split="train",
+            labels=labels,
+            pred_p_paired=pred_p_paired,
+            indices_1=indices_1,
+            indices_2=indices_2,
+        )
 
         return bce_loss
 
@@ -151,7 +142,9 @@ class DiscriminatorTrainer(L.LightningModule):
         neg_idx = batch["neg_idx"]
 
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
-        pair_emb_c1, pair_emb_c2, labels, _, _ = _build_pairs(emb_c1, emb_c2, neg_idx)
+        pair_emb_c1, pair_emb_c2, labels, indices_1, indices_2 = _build_pairs(
+            emb_c1, emb_c2, neg_idx
+        )
         pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
         bce_loss = F.binary_cross_entropy(pred_p_paired, labels)
 
@@ -184,7 +177,14 @@ class DiscriminatorTrainer(L.LightningModule):
         )
 
         if not self.trainer.sanity_checking:
-            self._maybe_log_batch_sanity(batch=batch, split="val")
+            self._maybe_log_batch_viz(
+                batch=batch,
+                split="val",
+                labels=labels,
+                pred_p_paired=pred_p_paired,
+                indices_1=indices_1,
+                indices_2=indices_2,
+            )
 
         return bce_loss
 
@@ -202,40 +202,6 @@ class DiscriminatorTrainer(L.LightningModule):
             ]
         )
         logger.info(f"val at step {self.global_step:06d} | {metrics_line}")
-
-        # log a table with some pair vizualizations from a fixed batch
-        fixed_val_batch = self._build_fixed_val_batch()
-        fixed_batch = {
-            "c1": fixed_val_batch["c1"].to(self.device),
-            "c2": fixed_val_batch["c2"].to(self.device),
-        }
-        fixed_neg_idx = fixed_val_batch["neg_idx"].to(self.device)
-        with torch.no_grad():
-            emb_c1, emb_c2 = self.discriminator.encode_multiple(
-                [fixed_batch["c1"], fixed_batch["c2"]]
-            )
-            pair_emb_c1, pair_emb_c2, labels, indices_1, indices_2 = _build_pairs(
-                emb_c1, emb_c2, fixed_neg_idx
-            )
-            pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
-        pred_label = (pred_p_paired >= 0.5).float()
-        samplewise_info = {
-            "indices_1": indices_1,
-            "indices_2": indices_2,
-            "metrics": {
-                "label": labels,
-                "pred_p_paired": pred_p_paired,
-                "pred_label": pred_label,
-                "is_correct": (pred_label == labels).float(),
-            },
-        }
-        log_batch_viz(
-            samplewise_info=samplewise_info,
-            batch=fixed_batch,
-            key="val/fixed_batch_viz",
-            wandb_run=self.wandb_run,
-            global_step=self.global_step,
-        )
 
     def on_before_optimizer_step(self, optimizer):
         norms = discriminator_gradient_norms(self.discriminator)

@@ -1,3 +1,7 @@
+defaults:
+  - processing: derange_const
+  - _self_
+
 # in
 root_dir: ds/synthetic
 sample_glob_pattern: "*_Sim_Suj_*.nii.gz"
@@ -40,25 +44,6 @@ modalities:
   - name: c2
     code: C2
     enabled: true
-
-patch_size: [32, 32, 32]
-
-spacing:
-  mode: fixed # random | fixed
-  random_pixdim_choices:
-    - [0.75, 0.75, 0.75]
-    - [1.0, 1.0, 1.0]
-    - [1.5, 1.5, 1.5]
-    - [2.0, 2.0, 2.0]
-    - [3.0, 3.0, 3.0]
-    - [5.0, 5.0, 5.0]
-    - [8.0, 8.0, 8.0]
-  fixed_pixdim: [2.0, 2.0, 2.0]
-
-train_aug:
-  rand_flip_prob: 0.5
-  rand_rotate90_prob: 0.5
-  rand_rotate90_max_k: 3
 
 limit_samples:
   train: null

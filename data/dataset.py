@@ -12,8 +12,14 @@ from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
 from data.wrappers import RepeatedDataset
-from data.batch_transform import BatchTransformDataset, AddRandomDerangementIndexB
-from data.augmentation import RandomSpacingd
+from data.batch_transform import BatchTransformDataset
+from data.transforms import (
+    AddRandomDerangementIndexB,
+    AddRandomPartnerIndexB,
+    SpacingB,
+    RandomSpacingB,
+    RandomSpacingPartneredB,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -247,68 +253,104 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     """
     dataset for training a discriminator
     """
+
     with Path(metadata_path).open("r") as f:
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    batch = [AddRandomDerangementIndexB(key="neg_idx")]
-
-    # spacing
-    if cfg.data.spacing.mode == "random":
-        logger.info(f"Train dataset random spacing")
-        spacing_transform = RandomSpacingd(
-            keys=image_keys,
-            pixdim_choices=OmegaConf.to_container(
-                cfg.data.spacing.random_pixdim_choices, resolve=True
-            ),
-        )
-    elif cfg.data.spacing.mode == "fixed":
-        spacing = OmegaConf.to_container(cfg.data.spacing.fixed_pixdim, resolve=True)
-        logger.info(f"Train dataset fixed spacing: {spacing}")
-        spacing_transform = mT.Spacingd(
-            keys=image_keys,
-            pixdim=spacing,
-            mode=("bilinear",) * len(image_keys),
-        )
+    # pair negative samples
+    if cfg.data.processing.pairing.mode == "derange":
+        add_neg_idx = AddRandomDerangementIndexB(key="neg_idx")
+    elif cfg.data.processing.pairing.mode == "partner":
+        add_neg_idx = AddRandomPartnerIndexB(key="neg_idx")
     else:
-        raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
+        raise ValueError(
+            f"Unsupported pairing mode: {cfg.data.processing.pairing.mode}"
+        )
 
+    # respacing
+    if cfg.data.processing.spacing.mode == "const":
+        spacing = SpacingB(
+            keys=image_keys,
+            pixdim=OmegaConf.to_container(
+                cfg.data.processing.spacing.const.pixdim, resolve=True
+            ),
+            spacing_key="spacing",
+            lazy=True,
+        )
+    elif cfg.data.processing.spacing.mode == "disc":
+        if cfg.data.processing.spacing.disc.partners_equal:
+            assert (
+                cfg.data.processing.pairing.mode == "partner"
+            ), "partners_equal requires partner pairing mode"
+            spacing = RandomSpacingPartneredB(
+                keys=image_keys,
+                partner_key="neg_idx",
+                pixdim_choices=OmegaConf.to_container(
+                    cfg.data.processing.spacing.disc.pixdims, resolve=True
+                ),
+                spacing_key="spacing",
+                lazy=True,
+            )
+        else:
+            spacing = RandomSpacingB(
+                keys=image_keys,
+                pixdim_choices=OmegaConf.to_container(
+                    cfg.data.processing.spacing.disc.pixdims, resolve=True
+                ),
+                spacing_key="spacing",
+                lazy=True,
+            )
+    elif cfg.data.processing.spacing.mode == "cont":
+        raise NotImplementedError("Cont spacing not implemented yet")
+    else:
+        raise ValueError(
+            f"Unsupported spacing mode: {cfg.data.processing.spacing.mode}"
+        )
+
+    # batch transform list
+    batch = [add_neg_idx, spacing]
+
+    # post batch sample transform list
     post = [
-        spacing_transform,
         mT.RandSpatialCropd(
             keys=image_keys,
-            roi_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            roi_size=OmegaConf.to_container(
+                cfg.data.processing.patch_size, resolve=True
+            ),
             random_size=False,
             lazy=True,
         ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
-            spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            spatial_size=OmegaConf.to_container(
+                cfg.data.processing.patch_size, resolve=True
+            ),
             lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
-            prob=cfg.data.train_aug.rand_flip_prob,
+            prob=cfg.data.processing.train_aug.rand_flip_prob,
             spatial_axis=0,
             lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
-            prob=cfg.data.train_aug.rand_flip_prob,
+            prob=cfg.data.processing.train_aug.rand_flip_prob,
             spatial_axis=1,
             lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
-            prob=cfg.data.train_aug.rand_flip_prob,
+            prob=cfg.data.processing.train_aug.rand_flip_prob,
             spatial_axis=2,
             lazy=True,
         ),
         mT.RandRotate90d(
             keys=image_keys,
-            prob=cfg.data.train_aug.rand_rotate90_prob,
-            max_k=cfg.data.train_aug.rand_rotate90_max_k,
+            prob=cfg.data.processing.train_aug.rand_rotate90_prob,
+            max_k=cfg.data.processing.train_aug.rand_rotate90_max_k,
             lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
@@ -332,32 +374,68 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    # spacing
-    if cfg.data.spacing.mode == "random":
-        spacing = OmegaConf.to_container(
-            cfg.data.spacing.random_pixdim_choices[
-                len(cfg.data.spacing.random_pixdim_choices) // 2
-            ],
-            resolve=True,
-        )
-    elif cfg.data.spacing.mode == "fixed":
-        spacing = OmegaConf.to_container(cfg.data.spacing.fixed_pixdim, resolve=True)
-    else:
-        raise ValueError(f"Unsupported spacing mode: {cfg.data.spacing.mode}")
-    logger.info(f"Val dataset spacing: {spacing}")
+    # todo pairing and spacing equal to train for now
+    # it might make more sense to always eval on fixed spacings
+    # though, so don't pull out as functions for now
 
-    batch = [AddRandomDerangementIndexB(key="neg_idx")]
+    # pair negative samples
+    if cfg.data.processing.pairing.mode == "derange":
+        add_neg_idx = AddRandomDerangementIndexB(key="neg_idx")
+    elif cfg.data.processing.pairing.mode == "partner":
+        add_neg_idx = AddRandomPartnerIndexB(key="neg_idx")
+    else:
+        raise ValueError(
+            f"Unsupported pairing mode: {cfg.data.processing.pairing.mode}"
+        )
+
+    # respacing
+    if cfg.data.processing.spacing.mode == "const":
+        spacing = SpacingB(
+            keys=image_keys,
+            pixdim=OmegaConf.to_container(
+                cfg.data.processing.spacing.const.pixdim, resolve=True
+            ),
+            spacing_key="spacing",
+            lazy=True,
+        )
+    elif cfg.data.processing.spacing.mode == "disc":
+        if cfg.data.processing.spacing.disc.partners_equal:
+            assert (
+                cfg.data.processing.pairing.mode == "partner"
+            ), "partners_equal requires partner pairing mode"
+            spacing = RandomSpacingPartneredB(
+                keys=image_keys,
+                partner_key="neg_idx",
+                pixdim_choices=OmegaConf.to_container(
+                    cfg.data.processing.spacing.disc.pixdims, resolve=True
+                ),
+                spacing_key="spacing",
+                lazy=True,
+            )
+        else:
+            spacing = RandomSpacingB(
+                keys=image_keys,
+                pixdim_choices=OmegaConf.to_container(
+                    cfg.data.processing.spacing.disc.pixdims, resolve=True
+                ),
+                spacing_key="spacing",
+                lazy=True,
+            )
+    elif cfg.data.processing.spacing.mode == "cont":
+        raise NotImplementedError("Cont spacing not implemented yet")
+    else:
+        raise ValueError(
+            f"Unsupported spacing mode: {cfg.data.processing.spacing.mode}"
+        )
+
+    batch = [add_neg_idx, spacing]
 
     post = [
-        mT.Spacingd(
-            keys=image_keys,
-            pixdim=spacing,
-            mode=("bilinear",) * len(image_keys),
-            lazy=True,
-        ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
-            spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            spatial_size=OmegaConf.to_container(
+                cfg.data.processing.patch_size, resolve=True
+            ),
             lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
@@ -386,7 +464,7 @@ def get_cbr_ds(
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    post = [
+    pre = [
         mT.Spacingd(
             keys=image_keys,
             pixdim=spacing,
@@ -395,13 +473,17 @@ def get_cbr_ds(
         ),
         mT.RandSpatialCropd(
             keys=image_keys,
-            roi_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            roi_size=OmegaConf.to_container(
+                cfg.data.processing.patch_size, resolve=True
+            ),
             random_size=False,
             lazy=True,
         ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
-            spatial_size=OmegaConf.to_container(cfg.data.patch_size, resolve=True),
+            spatial_size=OmegaConf.to_container(
+                cfg.data.processing.patch_size, resolve=True
+            ),
             lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
@@ -409,9 +491,9 @@ def get_cbr_ds(
 
     cbr_ds = BatchTransformDataset(
         base_dataset=base_ds,
-        pre_transform=None,
+        pre_transform=mT.Compose(pre),
         batch_transform=None,
-        post_transform=mT.Compose(post),
+        post_transform=None,
     )
 
     n_samples = cfg.eval.cbr.n_samples

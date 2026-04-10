@@ -1,0 +1,29 @@
+pairing:
+  mode: derange # derange | partner
+
+spacing:
+  mode: const # const | disc | cont
+  const:
+    pixdim: [2.0, 2.0, 2.0]
+  disc:
+    pixdims:
+      - [0.75, 0.75, 0.75]
+      - [1.0, 1.0, 1.0]
+      - [1.5, 1.5, 1.5]
+      - [2.0, 2.0, 2.0]
+      - [3.0, 3.0, 3.0]
+      - [5.0, 5.0, 5.0]
+      - [8.0, 8.0, 8.0]
+    partners_equal: false
+  cont:
+    pixdim_min: [0.75, 0.75, 0.75]
+    pixdim_max: [8.0, 8.0, 8.0]
+    partners_equal: false
+    isotropic: true
+
+patch_size: [32, 32, 32]
+
+train_aug:
+  rand_flip_prob: 0.5
+  rand_rotate90_prob: 0.5
+  rand_rotate90_max_k: 3

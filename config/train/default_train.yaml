@@ -69,15 +69,11 @@ early_stopping:
     mode: min
     patience: 50
 
-fixed_val_logging:
-  n_positive_examples: 8
-  n_negative_examples: 8
-
-# log raw batch data every few iterations
-batch_sanity:
+# log raw batch data and predictions every few iterations
+batch_viz:
   train_interval: 500
   val_interval: 10
-  max_samples: 8 # logged grid will have max_samples positive and max_samples negative samples
+  max_samples: 8
 
 resume:
   enabled: false
