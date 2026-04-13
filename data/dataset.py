@@ -11,6 +11,7 @@ import monai.transforms as mT
 from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
+from monai_npy.dataset import NpyPersistentDataset
 from data.wrappers import RepeatedDataset
 from data.batch_transform import BatchTransformDataset
 from data.transforms import (
@@ -238,7 +239,8 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     ]
 
     # cache
-    ds = PersistentDataset(
+    ds_cls = NpyPersistentDataset if cfg.data.memmap_backend else PersistentDataset
+    ds = ds_cls(
         data=ds_data,
         transform=mT.Compose(transforms),
         cache_dir=cfg.data.cache.dir,
@@ -361,6 +363,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False),
         post_transform=mT.Compose(post),
+        scipy_backend=cfg.data.memmap_backend,
     )
     return train_ds
 
@@ -446,6 +449,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False),
         post_transform=mT.Compose(post),
+        scipy_backend=cfg.data.memmap_backend,
     )
     return val_ds
 

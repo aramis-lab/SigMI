@@ -1,9 +1,11 @@
 AGENTS.md
+CLAUDE.md
 run.sh
 job.sh
 shell.sh
 dev.ipynb
 
+.claude/
 .vscode/
 .pixi/
 outputs/

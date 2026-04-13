@@ -1,13 +1,17 @@
+from contextlib import nullcontext
 from functools import partial
 
 from torch.utils.data import Dataset, default_collate
 
+from monai_npy.backend import ScipyLazyBackend
 
-def collate(batch_list, batch_transform, post_transform):
-    if batch_transform is not None:
-        batch_list = batch_transform(batch_list)
-    if post_transform is not None:
-        batch_list = [post_transform(sample) for sample in batch_list]
+
+def collate(batch_list, batch_transform, post_transform, memmap_backend):
+    with ScipyLazyBackend() if memmap_backend else nullcontext():
+        if batch_transform is not None:
+            batch_list = batch_transform(batch_list)
+        if post_transform is not None:
+            batch_list = [post_transform(sample) for sample in batch_list]
     return default_collate(batch_list)
 
 
@@ -18,17 +22,20 @@ class BatchTransformDataset(Dataset):
         pre_transform,
         batch_transform,
         post_transform,
+        memmap_backend: bool = False,
     ):
         self.base_dataset = base_dataset
 
         self.pre_transform = pre_transform
         self.batch_transform = batch_transform
         self.post_transform = post_transform
+        self.memmap_backend = memmap_backend
 
     def __getitem__(self, index):
         sample = self.base_dataset[index]
         if self.pre_transform is not None:
-            sample = self.pre_transform(sample)
+            with ScipyLazyBackend() if self.memmap_backend else nullcontext():
+                sample = self.pre_transform(sample)
         return sample
 
     def __len__(self):
@@ -39,4 +46,5 @@ class BatchTransformDataset(Dataset):
             collate,
             batch_transform=self.batch_transform,
             post_transform=self.post_transform,
+            memmap_backend=self.memmap_backend,
         )
