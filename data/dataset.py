@@ -239,7 +239,11 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     ]
 
     # cache
-    ds_cls = NpyPersistentDataset if cfg.data.memmap_backend else PersistentDataset
+    ds_cls = (
+        NpyPersistentDataset
+        if cfg.data.processing.memmap_backend
+        else PersistentDataset
+    )
     ds = ds_cls(
         data=ds_data,
         transform=mT.Compose(transforms),
@@ -363,7 +367,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False),
         post_transform=mT.Compose(post),
-        scipy_backend=cfg.data.memmap_backend,
+        memmap_backend=cfg.data.processing.memmap_backend,
     )
     return train_ds
 
@@ -449,7 +453,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False),
         post_transform=mT.Compose(post),
-        scipy_backend=cfg.data.memmap_backend,
+        memmap_backend=cfg.data.processing.memmap_backend,
     )
     return val_ds
 

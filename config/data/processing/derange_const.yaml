@@ -1,3 +1,5 @@
+memmap_backend: true
+
 pairing:
   mode: derange # derange | partner
 

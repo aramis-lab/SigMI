@@ -15,8 +15,6 @@ cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic_ras
   force_rebuild: false
 
-memmap_backend: true
-
 splits:
   train: 0.8
   val: 0.1
