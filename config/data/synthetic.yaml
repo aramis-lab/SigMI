@@ -15,6 +15,11 @@ cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic_ras
   force_rebuild: false
 
+memmap_backend:
+  enabled: true
+  # 0 = nearest-neighbour (faster, no spline prefilter); 1 = linear (default)
+  scipy_interp_order: 1
+
 splits:
   train: 0.8
   val: 0.1

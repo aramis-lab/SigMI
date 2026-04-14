@@ -77,6 +77,8 @@ def scipy_resample(
     data: torch.Tensor,
     matrix: torch.Tensor,
     kwargs: dict | None = None,
+    *,
+    _fallback_order: int = 1,
 ) -> torch.Tensor:
     """
     scipy-based replacement for ``monai.transforms.lazy.utils.resample``.
@@ -140,7 +142,7 @@ def scipy_resample(
     if isinstance(interp_mode, int):
         order = interp_mode
     else:
-        order = _MODE_TO_ORDER.get(str(interp_mode), 1)
+        order = _MODE_TO_ORDER.get(str(interp_mode), _fallback_order)
 
     scipy_pad = _PAD_TO_SCIPY.get(str(padding_mode), "nearest")
     cval = 0.0 if scipy_pad == "constant" else 0.0
@@ -198,17 +200,31 @@ class ScipyLazyBackend:
     Usage::
 
         dataset = NpyPersistentDataset(...)
-        with ScipyLazyBackend():
+        with ScipyLazyBackend(interp_order=0):
             batch = collate_fn([dataset[i] for i in batch_indices])
+
+    Args:
+        interp_order: scipy interpolation order used as fallback when the
+            transform's own interp mode is not found in ``_MODE_TO_ORDER``.
+            0 = nearest-neighbour (faster, no prefilter); 1 = linear (default).
 
     Thread safety: modifies a module-level function in
     ``monai.transforms.lazy.functional``; do not use concurrently from multiple
     threads with different backends.
     """
 
+    def __init__(self, interp_order: int = 1) -> None:
+        self.interp_order = interp_order
+        _order = interp_order
+
+        def _bound(data, matrix, kwargs=None):
+            return scipy_resample(data, matrix, kwargs, _fallback_order=_order)
+
+        self._bound_resample = _bound
+
     def __enter__(self) -> "ScipyLazyBackend":
         self._original = _lazy_functional.resample
-        _lazy_functional.resample = scipy_resample
+        _lazy_functional.resample = self._bound_resample
         return self
 
     def __exit__(self, *_) -> None:
@@ -216,7 +232,7 @@ class ScipyLazyBackend:
 
 
 @contextmanager
-def scipy_lazy_backend():
+def scipy_lazy_backend(interp_order: int = 1):
     """Functional alias for ``ScipyLazyBackend`` as a context manager."""
-    with ScipyLazyBackend():
+    with ScipyLazyBackend(interp_order=interp_order):
         yield

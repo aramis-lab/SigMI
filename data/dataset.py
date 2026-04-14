@@ -240,11 +240,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     ]
 
     # cache
-    ds_cls = (
-        NpyPersistentDataset
-        if cfg.data.processing.memmap_backend
-        else PersistentDataset
-    )
+    ds_cls = NpyPersistentDataset if cfg.data.memmap_backend.enabled else PersistentDataset
     ds = ds_cls(
         data=ds_data,
         transform=mT.Compose(transforms),
@@ -383,9 +379,10 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     train_ds = BatchTransformDataset(
         base_dataset=base_ds,
         pre_transform=None,
-        batch_transform=mT.Compose(batch, map_items=False),
-        post_transform=mT.Compose(post),
-        memmap_backend=cfg.data.processing.memmap_backend,
+        batch_transform=mT.Compose(batch, map_items=False, lazy=None),
+        post_transform=mT.Compose(post, lazy=None),
+        memmap_backend=cfg.data.memmap_backend.enabled,
+        scipy_interp_order=cfg.data.memmap_backend.scipy_interp_order,
     )
     return train_ds
 
@@ -483,9 +480,10 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     val_ds = BatchTransformDataset(
         base_dataset=base_ds,
         pre_transform=None,
-        batch_transform=mT.Compose(batch, map_items=False),
-        post_transform=mT.Compose(post),
-        memmap_backend=cfg.data.processing.memmap_backend,
+        batch_transform=mT.Compose(batch, map_items=False, lazy=None),
+        post_transform=mT.Compose(post, lazy=None),
+        memmap_backend=cfg.data.memmap_backend.enabled,
+        scipy_interp_order=cfg.data.memmap_backend.scipy_interp_order,
     )
     return val_ds
 
