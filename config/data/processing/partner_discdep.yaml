@@ -2,6 +2,7 @@ memmap_backend: true
 
 pairing:
   mode: partner # derange | partner
+  within_volume: false
 
 spacing:
   mode: disc # const | disc | cont

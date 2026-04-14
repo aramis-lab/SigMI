@@ -1,5 +1,5 @@
 train_loader_kwargs:
-  batch_size: 64
+  batch_size: 64 # the model always effectively sees twice that (neg samples), this is divided by patches_per_volume in code
   num_workers: 8
   pin_memory: true
   persistent_workers: true

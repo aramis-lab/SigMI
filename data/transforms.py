@@ -7,56 +7,124 @@ from monai.transforms import (
 )
 
 
+class DuplicateSamplesB:
+    def __init__(self, repeats: int, key: str):
+        assert repeats >= 1, "repeats must be >= 1"
+        self.repeats = repeats
+        self.key = key
+
+    def __call__(self, batch_list):
+        if self.repeats == 1:
+            return batch_list
+
+        return [
+            {**sample, self.key: patch_idx}
+            for sample in batch_list
+            for patch_idx in range(self.repeats)
+        ]
+
+
 class AddRandomDerangementIndexB(RandomizableTransform):
-    def __init__(self, key):
+    def __init__(self, key, group_key=None):
         """
         add entry to each sample such that
-        key -> index of a different sample
+        key -> index of a different sample.
+        when group_key is set, derange within each group
         """
         RandomizableTransform.__init__(self)
         self.key = key
-        self.deranged_indices = None
+        self.group_key = group_key
 
-    def randomize(self, batch_size):
-        assert batch_size > 1, "derangement requires batch size > 1"
-        indices = torch.arange(batch_size)
+    def random_derangement_indices(self, indices):
+        n = len(indices)
+        assert n > 1, "derangement requires batch size > 1"
+
+        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
+        local_indices = torch.arange(n)
         while True:
-            deranged_indices = torch.as_tensor(self.R.permutation(batch_size))
-            if not torch.any(indices == deranged_indices):
-                self.deranged_indices = deranged_indices
-                return
+            perm = torch.as_tensor(self.R.permutation(n))
+            if not torch.any(local_indices == perm):
+                return indices_tensor[perm]
 
     def __call__(self, batch_list):
         batch_size = len(batch_list)
-        self.randomize(batch_size)
 
-        for i in range(batch_size):
-            batch_list[i][self.key] = self.deranged_indices[i].item()
+        if self.group_key is None:
+            deranged_indices = self.random_derangement_indices(
+                indices=list(range(batch_size))
+            )
+            for i in range(batch_size):
+                batch_list[i][self.key] = deranged_indices[i].item()
+            return batch_list
+
+        # group batch indices by configured group key
+        groups = {}
+        for i, sample in enumerate(batch_list):
+            groups.setdefault(sample[self.group_key], []).append(i)
+
+        for group_indices in groups.values():
+            n = len(group_indices)
+            assert n > 1, f"grouped derangement requires group size > 1, got {n}"
+            group_deranged_indices = self.random_derangement_indices(
+                indices=group_indices
+            )
+            for local_i, global_i in enumerate(group_indices):
+                batch_list[global_i][self.key] = group_deranged_indices[local_i].item()
+
         return batch_list
 
 
 class AddRandomPartnerIndexB(RandomizableTransform):
-    def __init__(self, key):
+    def __init__(self, key, group_key=None):
         """
         add entry to each sample such that
         key -> index of a partnered sample
-        (a points to b => b points to a)
+        (a points to b => b points to a).
+        when group_key is set, partner within each group
         """
         RandomizableTransform.__init__(self)
         self.key = key
-        self.pairs = None
+        self.group_key = group_key
 
-    def randomize(self, batch_size):
-        assert batch_size % 2 == 0, "pairing requires even batch size"
-        indices = torch.as_tensor(self.R.permutation(batch_size))
-        self.pairs = indices.view(-1, 2)
+    def random_partner_indices(self, indices):
+        n = len(indices)
+        assert n % 2 == 0, "pairing requires even batch size"
+
+        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
+        perm = torch.as_tensor(self.R.permutation(n))
+        partners = torch.empty(n, dtype=torch.long)
+
+        for i in range(0, n, 2):
+            a_pos = perm[i].item()
+            b_pos = perm[i + 1].item()
+            partners[a_pos] = indices_tensor[b_pos]
+            partners[b_pos] = indices_tensor[a_pos]
+
+        return partners
 
     def __call__(self, batch_list):
         batch_size = len(batch_list)
-        self.randomize(batch_size)
-        for pair in self.pairs:
-            batch_list[pair[0]][self.key] = pair[1].item()
-            batch_list[pair[1]][self.key] = pair[0].item()
+
+        if self.group_key is None:
+            partner_indices = self.random_partner_indices(
+                indices=list(range(batch_size))
+            )
+            for i in range(batch_size):
+                batch_list[i][self.key] = partner_indices[i].item()
+            return batch_list
+
+        # group batch indices by configured group key
+        groups = {}
+        for i, sample in enumerate(batch_list):
+            groups.setdefault(sample[self.group_key], []).append(i)
+
+        for group_indices in groups.values():
+            n = len(group_indices)
+            assert n % 2 == 0, f"grouped partnering requires even group size, got {n}"
+            group_partner_indices = self.random_partner_indices(indices=group_indices)
+            for local_i, global_i in enumerate(group_indices):
+                batch_list[global_i][self.key] = group_partner_indices[local_i].item()
+
         return batch_list
 
 

@@ -24,6 +24,14 @@ class BatchTransformDataset(Dataset):
         post_transform,
         memmap_backend: bool = False,
     ):
+        """
+        pre: applied in base dataset __getitem__ (per sample)
+        batch: applied in collate_fn (on list of samples in batch)
+        post: applied in collate_fn after batch transform (per sample)
+
+        note that each dataloader worker will hold a batch list of samples after
+        pre in RAM, so try to patch full scans in pre or use the memmap backend
+        """
         self.base_dataset = base_dataset
 
         self.pre_transform = pre_transform

@@ -49,3 +49,5 @@ limit_samples:
   train: null
   val: null
   test: null
+
+patches_per_volume: 1

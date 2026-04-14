@@ -41,18 +41,37 @@ def _get_dataloaders(cfg):
     train_ds = get_train_ds(cfg, metadata_path, split="train")
     val_ds = get_val_ds(cfg, metadata_path, split="val")
 
+    # When patches_per_volume > 1, batch transforms expand each scan into
+    # patches_per_volume copies, so the DataLoader must draw batch_size // patches_per_volume
+    # scans to keep the model batch size equal to batch_size.
+    ppv = cfg.data.patches_per_volume
+    train_loader_kwargs = OmegaConf.to_container(
+        cfg.train.train_loader_kwargs, resolve=True
+    )
+    val_loader_kwargs = OmegaConf.to_container(
+        cfg.train.val_loader_kwargs, resolve=True
+    )
+    assert (
+        train_loader_kwargs["batch_size"] % ppv == 0
+    ), f"train batch_size must be divisible by patches_per_volume ({ppv})"
+    assert (
+        val_loader_kwargs["batch_size"] % ppv == 0
+    ), f"val batch_size must be divisible by patches_per_volume ({ppv})"
+    train_loader_kwargs["batch_size"] //= ppv
+    val_loader_kwargs["batch_size"] //= ppv
+
     # dataloaders (stateful since we might checkpoint mid epoch)
     train_loader = StatefulDataLoader(
         train_ds,
         shuffle=True,
         collate_fn=train_ds.get_collate_fn(),
-        **cfg.train.train_loader_kwargs,
+        **train_loader_kwargs,
     )
     val_loader = StatefulDataLoader(
         val_ds,
         shuffle=False,
         collate_fn=val_ds.get_collate_fn(),
-        **cfg.train.val_loader_kwargs,
+        **val_loader_kwargs,
     )
 
     return train_loader, val_loader
