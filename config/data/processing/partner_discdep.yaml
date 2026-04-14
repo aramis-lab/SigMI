@@ -1,8 +1,10 @@
-memmap_backend: true
-
 pairing:
   mode: partner # derange | partner
-  within_volume: false
+  within_volume: true
+
+backend:
+  memmap_dataset: true
+  scipy_lazy: true
 
 spacing:
   mode: disc # const | disc | cont

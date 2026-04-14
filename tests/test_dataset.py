@@ -15,14 +15,19 @@ import pytest
 import torch
 import monai.transforms as mT
 from monai.data import MetaTensor, PersistentDataset
+from omegaconf import OmegaConf
 
 from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
+from data.batch_transform import BatchTransformDataset
+from data.dataset import get_train_ds, get_val_ds, get_cbr_ds
+from data.wrappers import RepeatedDataset
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_data(n=4, rng=None):
     """Build a small dataset with two image modalities and an int id."""
@@ -31,8 +36,12 @@ def _make_data(n=4, rng=None):
     for i in range(n):
         samples.append(
             {
-                "c1": make_metatensor((1, 40, 40, 30), spacing=(1.0, 1.0, 1.0), rng=rng),
-                "c2": make_metatensor((1, 40, 40, 30), spacing=(1.0, 1.0, 1.0), rng=rng),
+                "c1": make_metatensor(
+                    (1, 40, 40, 30), spacing=(1.0, 1.0, 1.0), rng=rng
+                ),
+                "c2": make_metatensor(
+                    (1, 40, 40, 30), spacing=(1.0, 1.0, 1.0), rng=rng
+                ),
                 "id": i,
                 "label": f"sample_{i}",
             }
@@ -42,14 +51,16 @@ def _make_data(n=4, rng=None):
 
 def _identity_transform():
     """A trivial deterministic transform: just ensure consistent float32 type."""
-    return mT.Compose([mT.EnsureTyped(["c1", "c2"], dtype=torch.float32, track_meta=True)])
+    return mT.Compose(
+        [mT.EnsureTyped(["c1", "c2"], dtype=torch.float32, track_meta=True)]
+    )
 
 
 def _spacing_transform():
     """A deterministic spatial transform: resample both channels to 2mm."""
     return mT.Compose(
         [
-            mT.Spacingd(["c1", "c2"], pixdim=[2.0, 2.0, 2.0], mode="bilinear"),
+            mT.Spacingd(["c1", "c2"], pixdim=[2.0, 2.0, 2.0], mode="trilinear"),
             mT.EnsureTyped(["c1", "c2"], dtype=torch.float32, track_meta=True),
         ]
     )
@@ -59,17 +70,24 @@ def _spacing_transform():
 # Tests
 # ---------------------------------------------------------------------------
 
+
 class TestNpyCacheLayout:
     def test_sentinel_written_on_first_access(self, tmp_path, rng):
         data = _make_data(n=2, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         _ = ds[0]
         sentinels = list(tmp_path.glob("*.meta.pt"))
-        assert len(sentinels) == 1, "expected exactly one .meta.pt sentinel after one access"
+        assert (
+            len(sentinels) == 1
+        ), "expected exactly one .meta.pt sentinel after one access"
 
     def test_npy_files_written_for_each_tensor_key(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         _ = ds[0]
         npy_files = list(tmp_path.glob("*.npy"))
         # one .npy per tensor key (c1, c2)
@@ -78,7 +96,9 @@ class TestNpyCacheLayout:
     def test_all_samples_cached(self, tmp_path, rng):
         n = 3
         data = _make_data(n=n, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         for i in range(n):
             _ = ds[i]
         sentinels = list(tmp_path.glob("*.meta.pt"))
@@ -96,8 +116,20 @@ class TestNpyCacheValues:
         npy_dir.mkdir()
         pt_dir.mkdir()
 
-        npy_ds = NpyPersistentDataset(data, transform=transform, cache_dir=npy_dir, track_meta=True, weights_only=False)
-        pt_ds = PersistentDataset(data, transform=transform, cache_dir=pt_dir, track_meta=True, weights_only=False)
+        npy_ds = NpyPersistentDataset(
+            data,
+            transform=transform,
+            cache_dir=npy_dir,
+            track_meta=True,
+            weights_only=False,
+        )
+        pt_ds = PersistentDataset(
+            data,
+            transform=transform,
+            cache_dir=pt_dir,
+            track_meta=True,
+            weights_only=False,
+        )
 
         for i in range(len(data)):
             npy_item = npy_ds[i]
@@ -117,8 +149,20 @@ class TestNpyCacheValues:
         npy_dir.mkdir(exist_ok=True)
         pt_dir.mkdir(exist_ok=True)
 
-        npy_ds = NpyPersistentDataset(data, transform=transform, cache_dir=npy_dir, track_meta=True, weights_only=False)
-        pt_ds = PersistentDataset(data, transform=transform, cache_dir=pt_dir, track_meta=True, weights_only=False)
+        npy_ds = NpyPersistentDataset(
+            data,
+            transform=transform,
+            cache_dir=npy_dir,
+            track_meta=True,
+            weights_only=False,
+        )
+        pt_ds = PersistentDataset(
+            data,
+            transform=transform,
+            cache_dir=pt_dir,
+            track_meta=True,
+            weights_only=False,
+        )
 
         npy_item = npy_ds[0]
         pt_item = pt_ds[0]
@@ -127,7 +171,9 @@ class TestNpyCacheValues:
 
     def test_non_tensor_metadata_preserved(self, tmp_path, rng):
         data = _make_data(n=2, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         _ = ds[0]  # populate cache
         item = ds[0]  # load from cache
         assert item["id"] == 0
@@ -136,7 +182,13 @@ class TestNpyCacheValues:
     def test_values_identical_on_second_access(self, tmp_path, rng):
         """Second access (from cache) must be byte-identical to first access (computed)."""
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_spacing_transform(), cache_dir=tmp_path, track_meta=True, weights_only=False)
+        ds = NpyPersistentDataset(
+            data,
+            transform=_spacing_transform(),
+            cache_dir=tmp_path,
+            track_meta=True,
+            weights_only=False,
+        )
         first = ds[0]["c1"].as_tensor().clone()
         second = ds[0]["c1"].as_tensor()
         torch.testing.assert_close(first, second)
@@ -154,7 +206,9 @@ class TestMemmap:
         import monai_npy.dataset as npy_ds_module
 
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         _ = ds[0]  # write cache
 
         captured_mmaps: dict[str, np.ndarray] = {}
@@ -177,9 +231,9 @@ class TestMemmap:
             npy_files = list(tmp_path.glob(f"*__{key}.npy"))
             assert len(npy_files) == 1
             captured = captured_mmaps[str(npy_files[0])]
-            assert np.shares_memory(tensor_np, captured), (
-                f"{key}: tensor does not share memory with the memmap opened in _load_sample"
-            )
+            assert np.shares_memory(
+                tensor_np, captured
+            ), f"{key}: tensor does not share memory with the memmap opened in _load_sample"
 
     def test_memmap_does_not_load_full_volume_on_access(self, tmp_path, rng):
         """
@@ -187,8 +241,11 @@ class TestMemmap:
         We verify indirectly: the returned object is a numpy memmap (not a plain array).
         """
         import psutil, os
+
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         _ = ds[0]  # write cache
 
         proc = psutil.Process()
@@ -208,7 +265,9 @@ class TestMemmap:
 class TestCorruptCache:
     def test_corrupt_sentinel_triggers_recompute(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(data, transform=_identity_transform(), cache_dir=tmp_path)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
         _ = ds[0]
 
         # corrupt the sentinel
@@ -217,8 +276,123 @@ class TestCorruptCache:
 
         # should warn but not raise
         import warnings
+
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             item = ds[0]
         assert any("Failed to load" in str(warning.message) for warning in w)
         assert "c1" in item
+
+
+def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
+    return OmegaConf.create(
+        {
+            "seed": 0,
+            "data": {
+                "root_dir": ".",
+                "processing": {
+                    "backend": {
+                        "memmap_dataset": memmap_dataset,
+                        "scipy_lazy": scipy_lazy,
+                    },
+                    "pairing": {
+                        "mode": "derange",
+                        "within_volume": False,
+                    },
+                    "spacing": {
+                        "mode": "const",
+                        "const": {"pixdim": [2.0, 2.0, 2.0]},
+                        "disc": {
+                            "partners_equal": False,
+                            "pixdims": [[1.0, 1.0, 1.0]],
+                        },
+                    },
+                    "patch_size": [8, 8, 8],
+                    "train_aug": {
+                        "rand_flip_prob": 0.0,
+                        "rand_rotate90_prob": 0.0,
+                        "rand_rotate90_max_k": 3,
+                    },
+                },
+                "patches_per_volume": 2,
+            },
+            "eval": {
+                "cbr": {
+                    "n_samples": None,
+                    "patches_per_sample": 1,
+                }
+            },
+        }
+    )
+
+
+def _write_dummy_metadata(tmp_path):
+    metadata_path = tmp_path / "metadata.json"
+    metadata_path.write_text('{"categories": {}}')
+    return metadata_path
+
+
+def _stub_base_ds(monkeypatch):
+    base = [
+        {"c1": make_metatensor((1, 16, 16, 16)), "c2": make_metatensor((1, 16, 16, 16))}
+    ]
+    monkeypatch.setattr(
+        "data.dataset._get_base_ds",
+        lambda cfg, metadata, split: (base, ["c1", "c2"]),
+    )
+
+
+@pytest.mark.parametrize("memmap_dataset", [False, True])
+@pytest.mark.parametrize("scipy_lazy", [False, True])
+def test_train_ds_backend_and_compose_lazy_policy(
+    tmp_path, monkeypatch, memmap_dataset, scipy_lazy
+):
+    cfg = _minimal_cfg(memmap_dataset=memmap_dataset, scipy_lazy=scipy_lazy)
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(cfg=cfg, metadata_path=metadata_path, split="train")
+
+    assert isinstance(ds, BatchTransformDataset)
+    assert ds.scipy_lazy is scipy_lazy
+    assert ds.batch_transform.lazy is None
+    assert ds.post_transform.lazy is None
+
+
+@pytest.mark.parametrize("memmap_dataset", [False, True])
+@pytest.mark.parametrize("scipy_lazy", [False, True])
+def test_val_ds_backend_and_compose_lazy_policy(
+    tmp_path, monkeypatch, memmap_dataset, scipy_lazy
+):
+    cfg = _minimal_cfg(memmap_dataset=memmap_dataset, scipy_lazy=scipy_lazy)
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_val_ds(cfg=cfg, metadata_path=metadata_path, split="val")
+
+    assert isinstance(ds, BatchTransformDataset)
+    assert ds.scipy_lazy is scipy_lazy
+    assert ds.batch_transform.lazy is None
+    assert ds.post_transform.lazy is None
+
+
+@pytest.mark.parametrize("memmap_dataset", [False, True])
+@pytest.mark.parametrize("scipy_lazy", [False, True])
+def test_cbr_ds_backend_and_compose_lazy_policy(
+    tmp_path, monkeypatch, memmap_dataset, scipy_lazy
+):
+    cfg = _minimal_cfg(memmap_dataset=memmap_dataset, scipy_lazy=scipy_lazy)
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_cbr_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="test",
+        spacing=[2.0, 2.0, 2.0],
+    )
+
+    assert isinstance(ds, RepeatedDataset)
+    assert isinstance(ds.base_dataset, BatchTransformDataset)
+    assert ds.base_dataset.scipy_lazy is scipy_lazy
+    assert ds.base_dataset.pre_transform.lazy is None

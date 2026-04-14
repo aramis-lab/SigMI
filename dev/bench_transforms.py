@@ -1,17 +1,19 @@
 """
 dev/bench_transforms.py
 
-Benchmark three data-loading pipelines over the synthetic dataset subset:
+Benchmark data-loading pipelines over the synthetic dataset subset:
 
-  Exp 1  Baseline  — PersistentDataset (.pt cache), eager Spacingd + crop
-  Exp 2  Lazy      — PersistentDataset (.pt cache), MONAI lazy (fused resampling)
-  Exp 3  Memmap    — NpyPersistentDataset (.npy cache) + lazy + ScipyLazyBackend
+    Exp 1  Base       — eager execution, PersistentDataset (.pt cache), torch backend
+        Exp 2-13 Lazy grid — all combinations of:
+            dataset: PersistentDataset (.pt cache) vs NpyPersistentDataset (.npy cache)
+            backend: torch vs scipy
+            order target: 0 vs 1 vs 3
+            mode strings: nearest vs trilinear vs bicubic
 
-All three share batch_size=4, num_workers=0 (required for cProfile).
+All experiments share batch_size=4, num_workers=0 (required for cProfile).
 Metrics per experiment:
-  - Wall time per batch (mean ± std, N_BATCHES after N_WARMUP warm-up batches)
-  - Peak RSS delta per batch (process RSS after − before each batch call)
-  - cProfile top-N functions by cumulative time
+    - Two profiled runs (run 1 and run 2), each over N_BATCHES
+    - Wall time per batch (mean ± std) and cProfile top-N by cumulative time
 
 Usage:
     pixi run python dev/bench_transforms.py
@@ -27,7 +29,6 @@ import time
 from contextlib import nullcontext
 from pathlib import Path
 
-import psutil
 import torch
 import monai.transforms as mT
 from monai.data.dataset import PersistentDataset
@@ -43,9 +44,8 @@ from monai_npy.backend import ScipyLazyBackend
 # ── Settings ──────────────────────────────────────────────────────────────────
 DS_ROOT = REPO_ROOT / "ds" / "synthetic"
 CACHE_PT = REPO_ROOT / "dev" / "cache_pt"  # shared by exp 1 + 2
-CACHE_NPY = REPO_ROOT / "dev" / "cache_npy"  # exp 3
+CACHE_NPY = REPO_ROOT / "dev" / "cache_npy"
 BATCH_SIZE = 4
-N_WARMUP = 1
 N_BATCHES = 5
 IMAGE_KEYS = ["c1", "c2"]
 PIXDIM = [2.0, 2.0, 2.0]
@@ -110,16 +110,14 @@ def eager_post_transform():
             mT.Spacingd(
                 IMAGE_KEYS, pixdim=PIXDIM, mode=("bilinear", "bilinear"), lazy=False
             ),
-            mT.RandSpatialCropd(
-                IMAGE_KEYS, roi_size=CROP_SIZE, random_size=False, lazy=False
-            ),
+            mT.CenterSpatialCropd(IMAGE_KEYS, roi_size=CROP_SIZE, lazy=False),
             mT.ResizeWithPadOrCropd(IMAGE_KEYS, spatial_size=CROP_SIZE, lazy=False),
             mT.EnsureTyped(IMAGE_KEYS, track_meta=False),
         ]
     )
 
 
-def lazy_post_transform():
+def lazy_post_transform(spacing_mode: str = "bilinear"):
     """MONAI lazy: ops queue up, single interpolation call at EnsureTyped.
 
     Compose(lazy=None) lets each transform use its own lazy property so that
@@ -130,11 +128,9 @@ def lazy_post_transform():
     return mT.Compose(
         [
             mT.Spacingd(
-                IMAGE_KEYS, pixdim=PIXDIM, mode=("bilinear", "bilinear"), lazy=True
+                IMAGE_KEYS, pixdim=PIXDIM, mode=(spacing_mode, spacing_mode), lazy=True
             ),
-            mT.RandSpatialCropd(
-                IMAGE_KEYS, roi_size=CROP_SIZE, random_size=False, lazy=True
-            ),
+            mT.CenterSpatialCropd(IMAGE_KEYS, roi_size=CROP_SIZE, lazy=True),
             mT.ResizeWithPadOrCropd(IMAGE_KEYS, spatial_size=CROP_SIZE, lazy=True),
             mT.EnsureTyped(IMAGE_KEYS, track_meta=False),
         ],
@@ -145,40 +141,21 @@ def lazy_post_transform():
 # ── Collate functions ─────────────────────────────────────────────────────────
 
 
-def make_collate(post_transform, use_scipy: bool, interp_order: int = 1):
+def make_collate(post_transform, use_scipy: bool):
     """Returns a collate_fn that applies post_transform per sample, optionally under ScipyLazyBackend."""
 
     def _collate(batch_list):
-        ctx = (
-            ScipyLazyBackend(interp_order=interp_order) if use_scipy else nullcontext()
-        )
-        with ctx:
+        if use_scipy:
+            with ScipyLazyBackend():
+                batch_list = [post_transform(s) for s in batch_list]
+        else:
             batch_list = [post_transform(s) for s in batch_list]
         return default_collate(batch_list)
 
     return _collate
 
 
-# ── Memory helper ─────────────────────────────────────────────────────────────
-
-_proc = psutil.Process()
-
-
-def rss_mb() -> float:
-    return _proc.memory_info().rss / 1024**2
-
-
 # ── Benchmark runner ──────────────────────────────────────────────────────────
-
-
-def warm_cache(dataset: Dataset) -> None:
-    """Touch every item to ensure the PersistentDataset cache is fully populated."""
-    print(f"  Pre-warming cache ({len(dataset)} items)...", end="", flush=True)
-    for i in range(len(dataset)):
-        _ = dataset[i]
-        if (i + 1) % 4 == 0:
-            print(f" {i+1}", end="", flush=True)
-    print(" done")
 
 
 def _infinite(loader: DataLoader):
@@ -195,47 +172,34 @@ def run_experiment(name: str, loader: DataLoader) -> None:
 
     it = _infinite(loader)
 
-    # warm-up: prime caches and JIT paths
-    print(f"  Warming up ({N_WARMUP} batch(es))...", end="", flush=True)
-    for _ in range(N_WARMUP):
-        next(it)
-    print(" done")
+    for run_idx in (1, 2):
+        times: list[float] = []
+        profiler = cProfile.Profile()
 
-    times: list[float] = []
-    rss_deltas: list[float] = []
-    profiler = cProfile.Profile()
+        profiler.enable()
+        for _ in range(N_BATCHES):
+            t0 = time.perf_counter()
+            next(it)
+            t1 = time.perf_counter()
+            times.append(t1 - t0)
+        profiler.disable()
 
-    profiler.enable()
-    for _ in range(N_BATCHES):
-        rss0 = rss_mb()
-        t0 = time.perf_counter()
-        next(it)
-        t1 = time.perf_counter()
-        rss1 = rss_mb()
-        times.append(t1 - t0)
-        rss_deltas.append(rss1 - rss0)
-    profiler.disable()
+        mean_t = statistics.mean(times)
+        std_t = statistics.stdev(times) if len(times) > 1 else 0.0
 
-    mean_t = statistics.mean(times)
-    std_t = statistics.stdev(times) if len(times) > 1 else 0.0
-    mean_r = statistics.mean(rss_deltas)
-    std_r = statistics.stdev(rss_deltas) if len(rss_deltas) > 1 else 0.0
+        print(f"\n  Run {run_idx} batch times (s) : {[f'{t:.3f}' for t in times]}")
+        print(f"  Run {run_idx} mean ± std (s)  : {mean_t:.3f} ± {std_t:.3f}")
 
-    print(f"\n  Batch times (s) : {[f'{t:.3f}' for t in times]}")
-    print(f"  Mean ± std (s)  : {mean_t:.3f} ± {std_t:.3f}")
-    print(f"  RSS delta (MB)  : {[f'{r:+.1f}' for r in rss_deltas]}")
-    print(f"  Mean ± std (MB) : {mean_r:+.1f} ± {std_r:.1f}")
-
-    stream = io.StringIO()
-    pstats.Stats(profiler, stream=stream).sort_stats("cumulative").print_stats(
-        PROFILE_TOP
-    )
-    lines = stream.getvalue().splitlines()
-    # skip boilerplate header lines, print from the column-header line onward
-    start = next((i for i, l in enumerate(lines) if "ncalls" in l), 5)
-    print(f"\n  -- cProfile top {PROFILE_TOP} by cumulative time --")
-    for line in lines[start:]:
-        print(f"  {line}")
+        stream = io.StringIO()
+        pstats.Stats(profiler, stream=stream).sort_stats("cumulative").print_stats(
+            PROFILE_TOP
+        )
+        lines = stream.getvalue().splitlines()
+        # skip boilerplate header lines, print from the column-header line onward
+        start = next((i for i, l in enumerate(lines) if "ncalls" in l), 5)
+        print(f"\n  -- Run {run_idx} cProfile top {PROFILE_TOP} by cumulative time --")
+        for line in lines[start:]:
+            print(f"  {line}")
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -247,14 +211,12 @@ def main():
     # Build caches once (warm them so timings are not dominated by cache misses)
     print("\nBuilding base cache (PersistentDataset / .pt)…")
     base_pt = make_base_cache(data, CACHE_PT, PersistentDataset)
-    warm_cache(base_pt)
 
     print("\nBuilding base cache (NpyPersistentDataset / .npy)…")
     base_npy = make_base_cache(data, CACHE_NPY, NpyPersistentDataset)
-    warm_cache(base_npy)
 
-    # ── Exp 1: Baseline (eager, PersistentDataset) ────────────────────────────
-    loader_1 = DataLoader(
+    # ── Exp 1: Base eager torch benchmark ──────────────────────────────────────
+    base_loader = DataLoader(
         base_pt,
         batch_size=BATCH_SIZE,
         num_workers=0,
@@ -262,46 +224,46 @@ def main():
         drop_last=True,
         collate_fn=make_collate(eager_post_transform(), use_scipy=False),
     )
-    run_experiment("Exp 1 — Baseline (eager, PersistentDataset .pt cache)", loader_1)
-
-    # ── Exp 2: MONAI lazy (PersistentDataset) ─────────────────────────────────
-    loader_2 = DataLoader(
-        base_pt,
-        batch_size=BATCH_SIZE,
-        num_workers=0,
-        shuffle=True,
-        drop_last=True,
-        collate_fn=make_collate(lazy_post_transform(), use_scipy=False),
-    )
-    run_experiment("Exp 2 — MONAI lazy (PersistentDataset .pt cache)", loader_2)
-
-    # ── Exp 3: Lazy + scipy order=1 (NpyPersistentDataset) ────────────────────
-    loader_3 = DataLoader(
-        base_npy,
-        batch_size=BATCH_SIZE,
-        num_workers=0,
-        shuffle=True,
-        drop_last=True,
-        collate_fn=make_collate(lazy_post_transform(), use_scipy=True, interp_order=1),
-    )
     run_experiment(
-        "Exp 3 — Lazy + ScipyLazyBackend order=1 (NpyPersistentDataset .npy cache)",
-        loader_3,
+        "Exp 1 — Base eager (PersistentDataset .pt cache, torch backend)",
+        base_loader,
     )
 
-    # ── Exp 4: Lazy + scipy order=0 (NpyPersistentDataset) ────────────────────
-    loader_4 = DataLoader(
-        base_npy,
-        batch_size=BATCH_SIZE,
-        num_workers=0,
-        shuffle=True,
-        drop_last=True,
-        collate_fn=make_collate(lazy_post_transform(), use_scipy=True, interp_order=0),
-    )
-    run_experiment(
-        "Exp 4 — Lazy + ScipyLazyBackend order=0 (NpyPersistentDataset .npy cache)",
-        loader_4,
-    )
+    # ── Exp 2-13: Lazy matrix over dataset × backend × mode ───────────────────
+    lazy_datasets = [
+        ("PersistentDataset .pt cache", base_pt),
+        ("NpyPersistentDataset .npy cache", base_npy),
+    ]
+    lazy_backends = [
+        ("torch backend", False),
+        ("scipy backend", True),
+    ]
+    lazy_modes = [
+        ("order=0", "nearest"),
+        ("order=1", "trilinear"),
+        ("order=3", "bicubic"),
+    ]
+
+    exp_id = 2
+    for dataset_name, dataset_obj in lazy_datasets:
+        for backend_name, use_scipy in lazy_backends:
+            for order_label, spacing_mode in lazy_modes:
+                loader = DataLoader(
+                    dataset_obj,
+                    batch_size=BATCH_SIZE,
+                    num_workers=0,
+                    shuffle=True,
+                    drop_last=True,
+                    collate_fn=make_collate(
+                        lazy_post_transform(spacing_mode=spacing_mode),
+                        use_scipy=use_scipy,
+                    ),
+                )
+                run_experiment(
+                    f"Exp {exp_id} — Lazy ({dataset_name}, {backend_name}, {order_label}, mode={spacing_mode})",
+                    loader,
+                )
+                exp_id += 1
 
     print("\nDone.")
 

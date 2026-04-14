@@ -6,8 +6,8 @@ from torch.utils.data import Dataset, default_collate
 from monai_npy.backend import ScipyLazyBackend
 
 
-def collate(batch_list, batch_transform, post_transform, memmap_backend, scipy_interp_order: int = 1):
-    with ScipyLazyBackend(interp_order=scipy_interp_order) if memmap_backend else nullcontext():
+def collate(batch_list, batch_transform, post_transform, scipy_lazy):
+    with ScipyLazyBackend() if scipy_lazy else nullcontext():
         if batch_transform is not None:
             batch_list = batch_transform(batch_list)
         if post_transform is not None:
@@ -22,8 +22,7 @@ class BatchTransformDataset(Dataset):
         pre_transform,
         batch_transform,
         post_transform,
-        memmap_backend: bool = False,
-        scipy_interp_order: int = 1,
+        scipy_lazy: bool = False,
     ):
         """
         pre: applied in base dataset __getitem__ (per sample)
@@ -38,13 +37,12 @@ class BatchTransformDataset(Dataset):
         self.pre_transform = pre_transform
         self.batch_transform = batch_transform
         self.post_transform = post_transform
-        self.memmap_backend = memmap_backend
-        self.scipy_interp_order = scipy_interp_order
+        self.scipy_lazy = scipy_lazy
 
     def __getitem__(self, index):
         sample = self.base_dataset[index]
         if self.pre_transform is not None:
-            with ScipyLazyBackend(interp_order=self.scipy_interp_order) if self.memmap_backend else nullcontext():
+            with ScipyLazyBackend() if self.scipy_lazy else nullcontext():
                 sample = self.pre_transform(sample)
         return sample
 
@@ -56,6 +54,5 @@ class BatchTransformDataset(Dataset):
             collate,
             batch_transform=self.batch_transform,
             post_transform=self.post_transform,
-            memmap_backend=self.memmap_backend,
-            scipy_interp_order=self.scipy_interp_order,
+            scipy_lazy=self.scipy_lazy,
         )

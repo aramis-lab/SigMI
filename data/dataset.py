@@ -240,14 +240,22 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     ]
 
     # cache
-    ds_cls = NpyPersistentDataset if cfg.data.memmap_backend.enabled else PersistentDataset
-    ds = ds_cls(
-        data=ds_data,
-        transform=mT.Compose(transforms),
-        cache_dir=cfg.data.cache.dir,
-        track_meta=True,
-        weights_only=False,
-    )
+    if cfg.data.processing.backend.memmap_dataset:
+        ds = NpyPersistentDataset(
+            data=ds_data,
+            transform=mT.Compose(transforms),
+            cache_dir=cfg.data.cache.dir,
+            track_meta=True,
+            weights_only=False,
+        )
+    else:
+        ds = PersistentDataset(
+            data=ds_data,
+            transform=mT.Compose(transforms),
+            cache_dir=cfg.data.cache.dir,
+            track_meta=True,
+            weights_only=False,
+        )
 
     return ds, image_keys
 
@@ -381,8 +389,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False, lazy=None),
         post_transform=mT.Compose(post, lazy=None),
-        memmap_backend=cfg.data.memmap_backend.enabled,
-        scipy_interp_order=cfg.data.memmap_backend.scipy_interp_order,
+        scipy_lazy=cfg.data.processing.backend.scipy_lazy,
     )
     return train_ds
 
@@ -482,8 +489,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False, lazy=None),
         post_transform=mT.Compose(post, lazy=None),
-        memmap_backend=cfg.data.memmap_backend.enabled,
-        scipy_interp_order=cfg.data.memmap_backend.scipy_interp_order,
+        scipy_lazy=cfg.data.processing.backend.scipy_lazy,
     )
     return val_ds
 
@@ -506,7 +512,7 @@ def get_cbr_ds(
         mT.Spacingd(
             keys=image_keys,
             pixdim=spacing,
-            mode=("bilinear",) * len(image_keys),
+            mode=("trilinear",) * len(image_keys),
             lazy=True,
         ),
         mT.RandSpatialCropd(
@@ -529,9 +535,10 @@ def get_cbr_ds(
 
     cbr_ds = BatchTransformDataset(
         base_dataset=base_ds,
-        pre_transform=mT.Compose(pre),
+        pre_transform=mT.Compose(pre, lazy=None),
         batch_transform=None,
         post_transform=None,
+        scipy_lazy=cfg.data.processing.backend.scipy_lazy,
     )
 
     n_samples = cfg.eval.cbr.n_samples

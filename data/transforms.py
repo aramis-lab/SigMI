@@ -145,7 +145,7 @@ class SpacingB(MapTransform, LazyTransform):
         self.spacing_transform = Spacingd(
             keys=self.keys,
             pixdim=self.pixdim,
-            mode=("bilinear",) * len(self.keys),
+            mode=("trilinear",) * len(self.keys),
         )
 
     def __call__(self, batch_list, lazy=None):
@@ -188,7 +188,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
                 Spacingd(
                     keys=self.keys,
                     pixdim=pixdim,
-                    mode=("bilinear",) * len(self.keys),
+                    mode=("trilinear",) * len(self.keys),
                     lazy=self.lazy if lazy is None else lazy,
                 )
             )
@@ -240,7 +240,7 @@ class RandomSpacingPartneredB(RandomizableTransform, MapTransform, LazyTransform
             self.spacing_transforms[leader_idx] = Spacingd(
                 keys=self.keys,
                 pixdim=pixdim,
-                mode=("bilinear",) * len(self.keys),
+                mode=("trilinear",) * len(self.keys),
                 lazy=self.lazy if lazy is None else lazy,
             )
             self.spacing_values[leader_idx] = pixdim
