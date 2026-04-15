@@ -6,8 +6,6 @@ platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 
 [tasks]
-wandb-sync-online = { cmd = "wandb beta sync --live wandb/latest-run" }
-wandb-sync-offline = { cmd = "wandb sync --sync-all --clean" }          # don't run while runs are active!
 
 [dependencies]
 python = "==3.12"
