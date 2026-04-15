@@ -46,6 +46,7 @@ def _get_model(cfg):
     checkpoint_paths = list(checkpoint_root.glob(cfg.eval.target.checkpoint_glob))
     assert len(checkpoint_paths) == 1, "checkpoint glob should result in one match"
     checkpoint_path = checkpoint_paths[0]
+    logger.info(f"Using checkpoint: {checkpoint_path}")
     model = load_discriminator_from_snapshot(
         snapshot_path=Path(cfg.eval.target.snapshot_dir),
         checkpoint_path=checkpoint_path,
