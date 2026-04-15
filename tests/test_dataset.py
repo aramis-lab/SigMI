@@ -8,6 +8,8 @@ Verifies that:
   4. Tensor values are numerically identical to the original PersistentDataset output.
   5. Non-tensor metadata (ids, strings) round-trips correctly.
   6. Corrupt/partial cache entries are detected and recomputed.
+  7. Eligible MetaTensors ([1,D,H,W] C-contiguous) carry _npy_path/_npy_header_size in
+     their meta so ScipyLazyBackend can perform targeted partial reads.
 """
 
 import numpy as np
@@ -259,6 +261,87 @@ class TestMemmap:
         assert delta_bytes < 5 * full_vol_bytes * 2, (  # *2 for both channels
             f"Loading from npy cache increased RSS by {delta_bytes/1024:.0f} KB, "
             f"suggesting full volumes were loaded"
+        )
+
+
+class TestPartialReadMetadata:
+    """
+    Verify that _load_sample stores _npy_path and _npy_header_size in mt.meta
+    for eligible volumes, and omits them for non-eligible ones.
+
+    Eligible: C-contiguous, ndim==4, shape[0]==1 (single-channel 3-D volume).
+    Non-eligible: multi-channel (shape[0] > 1).
+    """
+
+    def test_eligible_tensor_has_npy_path(self, tmp_path, rng):
+        data = _make_data(n=1, rng=rng)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
+        _ = ds[0]  # write cache
+        item = ds[0]  # load from cache
+        for key in ("c1", "c2"):
+            mt = item[key]
+            assert "_npy_path" in mt.meta, f"{key}: missing _npy_path in meta"
+
+    def test_eligible_tensor_has_npy_header_size(self, tmp_path, rng):
+        data = _make_data(n=1, rng=rng)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
+        _ = ds[0]
+        item = ds[0]
+        for key in ("c1", "c2"):
+            mt = item[key]
+            assert "_npy_header_size" in mt.meta, f"{key}: missing _npy_header_size in meta"
+
+    def test_npy_path_points_to_existing_file(self, tmp_path, rng):
+        data = _make_data(n=1, rng=rng)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
+        _ = ds[0]
+        item = ds[0]
+        from pathlib import Path
+
+        for key in ("c1", "c2"):
+            p = Path(item[key].meta["_npy_path"])
+            assert p.is_file(), f"{key}: _npy_path {p} does not point to an existing file"
+            assert p.suffix == ".npy"
+
+    def test_header_size_plus_data_size_equals_file_size(self, tmp_path, rng):
+        """header_size = file_size − array_nbytes must hold."""
+        data = _make_data(n=1, rng=rng)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
+        _ = ds[0]
+        item = ds[0]
+        from pathlib import Path
+
+        for key in ("c1", "c2"):
+            mt = item[key]
+            p = Path(mt.meta["_npy_path"])
+            header_size = mt.meta["_npy_header_size"]
+            array_nbytes = mt.as_tensor().numel() * 4  # float32 = 4 bytes
+            assert p.stat().st_size == header_size + array_nbytes, (
+                f"{key}: file_size != header_size + array_nbytes"
+            )
+
+    def test_non_eligible_multichannel_has_no_npy_meta(self, tmp_path, rng):
+        """Multi-channel tensors (shape[0] > 1) must not receive _npy_path."""
+        from monai.data import MetaTensor as _MT
+
+        # Build a sample with a 2-channel MetaTensor
+        arr = rng.random((2, 20, 20, 16), dtype=np.float32)
+        mt = _MT(torch.from_numpy(arr), affine=torch.eye(4, dtype=torch.float64))
+        samples = [{"c1": mt, "id": 0}]
+        transform = mT.EnsureTyped(["c1"], dtype=torch.float32, track_meta=True)
+        ds = NpyPersistentDataset(samples, transform=transform, cache_dir=tmp_path)
+        _ = ds[0]
+        item = ds[0]
+        assert "_npy_path" not in item["c1"].meta, (
+            "multi-channel tensor should not have _npy_path"
         )
 
 

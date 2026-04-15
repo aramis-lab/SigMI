@@ -3,17 +3,48 @@ dev/bench_transforms.py
 
 Benchmark data-loading pipelines over the synthetic dataset subset:
 
-    Exp 1  Base       — eager execution, PersistentDataset (.pt cache), torch backend
-        Exp 2-13 Lazy grid — all combinations of:
-            dataset: PersistentDataset (.pt cache) vs NpyPersistentDataset (.npy cache)
-            backend: torch vs scipy
-            order target: 0 vs 1 vs 3
-            mode strings: nearest vs trilinear vs bicubic
+    Exp 1      Base — eager execution, PersistentDataset (.pt cache), torch backend
+    Exp 2-13   Lazy grid — all combinations of:
+                   dataset : PersistentDataset (.pt cache)
+                             vs NpyPersistentDataset (.npy cache)
+                   backend : torch vs scipy
+                   order   : 0 (nearest) / 1 (trilinear) / 3 (bicubic)
 
 All experiments share batch_size=4, num_workers=0 (required for cProfile).
 Metrics per experiment:
-    - Two profiled runs (run 1 and run 2), each over N_BATCHES
+    - Two profiled runs (Run 1 and Run 2), each over N_BATCHES
     - Wall time per batch (mean ± std) and cProfile top-N by cumulative time
+
+Cold vs warm distinction
+------------------------
+Run 1 reflects cold-cache conditions — the OS page cache does not yet hold the
+files that will be accessed.  On Lustre (Jean Zay $SCRATCH) these reads land on
+the network filesystem with no local caching, so Run 1 times are representative
+of *real training* where the 537 GB working set never fits in the 512 GB node RAM.
+
+Run 2 is a warm-cache run: the kernel has cached the pages touched during Run 1.
+It measures CPU / transform overhead only and is NOT representative of training
+throughput with a cold filesystem.
+
+When comparing backends in training, use Run 1 numbers.  Run 2 numbers are useful
+only for profiling pure compute cost (no I/O).
+
+Partial-read optimisation (npy + scipy)
+----------------------------------------
+NpyPersistentDataset stores each volume as a C-contiguous float32 .npy file and
+records the byte offset of the raw data in mt.meta['_npy_header_size'].
+ScipyLazyBackend intercepts the interpolation step and — when _npy_path is
+present — computes the exact source bounding box required by the output patch and
+reads only that z-slab from disk in one contiguous seek+read call (one Lustre RPC).
+
+Expected improvement over .pt + torch (Run 1, cold Lustre):
+  - .pt cache: always reads the full 150–300 MB pickle → ~40K–75K 4 KB RPCs each
+  - .npy + torch (no scipy): same page-fault storm (mmap still touches all pages)
+  - .npy + scipy (partial read): reads only the needed z-slab → typically 3–25%
+    of the volume → 4–30× fewer bytes, one sequential RPC per sample
+
+On a warm page cache (Run 2) the three npy/pt variants have similar performance
+because no actual I/O occurs.
 
 Usage:
     pixi run python dev/bench_transforms.py
@@ -173,6 +204,8 @@ def run_experiment(name: str, loader: DataLoader) -> None:
     it = _infinite(loader)
 
     for run_idx in (1, 2):
+        # Run 1 = cold (Lustre page cache empty) — representative of real training.
+        # Run 2 = warm (pages cached from Run 1) — measures CPU / transform cost only.
         times: list[float] = []
         profiler = cProfile.Profile()
 
@@ -235,8 +268,8 @@ def main():
         ("NpyPersistentDataset .npy cache", base_npy),
     ]
     lazy_backends = [
-        ("torch backend", False),
         ("scipy backend", True),
+        ("torch backend", False),
     ]
     lazy_modes = [
         ("order=0", "nearest"),

@@ -3,14 +3,30 @@ ScipyLazyBackend: context manager that replaces MONAI's ``resample()`` (the
 function called at the end of ``apply_pending``) with a scipy-based version.
 
 The scipy version calls ``scipy.ndimage.affine_transform`` directly on the
-underlying numpy array of the input MetaTensor.  When that tensor is backed by
-a numpy memmap (as produced by NpyPersistentDataset), the OS page-fault
-mechanism ensures that only the voxels actually needed for the output patch are
-read from disk.
+underlying numpy array of the input MetaTensor.
+
+Partial-read optimisation (Lustre / network FS)
+------------------------------------------------
+Full medical volumes are 150–300 MB but each training step only uses a 32³
+patch.  Reading the whole file just to extract that patch wastes 50–150× the
+needed I/O.  On Lustre, mmap page-faults are especially costly: each 4 KB OS
+page triggers a separate network RPC, turning one potential large sequential
+read into tens of thousands of tiny ones.
+
+The fix: at the moment of interpolation the pull affine and output shape are
+both known, so we can compute the *exact bounding box* in source space that
+the output patch requires.  For a C-contiguous [1, D, H, W] array the z-slab
+[z₀:z₁, :, :] is a single contiguous byte range in the file — one ``read()``
+call, one Lustre RPC.  We then sub-slice y and x in memory and pass the small
+sub-array to scipy, adjusting the affine offset accordingly.
+
+If ``mt.meta['_npy_path']`` is present (set by NpyPersistentDataset._load_sample
+for eligible tensors), the partial-read path is taken.  For all other tensors
+the original MONAI fallback is used.
 
 Key design choices:
-    - interpolation order is taken from MONAI's interp mode (e.g. bilinear,
-        nearest) passed via LazyAttr.INTERP_MODE.
+  - interpolation order is taken from MONAI's interp mode (e.g. bilinear,
+      nearest) passed via LazyAttr.INTERP_MODE.
   - mode="nearest" border handling: matches MONAI's "border" padding default.
   - Falls back to MONAI's original resample() for non-affine inputs
     (e.g. displacement fields) and for the simple crop/pad fast path.
@@ -76,20 +92,89 @@ def _infer_mode_from_pending(pending: list | None):
     return None
 
 
-def _to_numpy_array(data: torch.Tensor) -> np.ndarray:
+def _compute_source_bbox(
+    mat: np.ndarray,
+    off: np.ndarray,
+    output_shape: tuple,
+    source_spatial_shape: tuple,
+    padding: int = 2,
+) -> tuple[np.ndarray, np.ndarray]:
     """
-    Return a numpy view of data's underlying storage (zero-copy on CPU).
+    Return the tight AABB in source voxel space covering every output voxel.
 
-    For memmap-backed tensors (created via torch.from_numpy(memmap)) this
-    returns the original memmap array, so scipy only pages in the needed voxels.
+    Maps the 2ⁿ corners of the output box through the pull affine
+    (source = mat @ output + off), takes the axis-aligned bounding box of
+    the resulting parallelotope, pads by ``padding`` voxels for the
+    interpolation kernel, and clamps to ``[0, source_spatial_shape]``.
+
+    Args:
+        mat: (ndim, ndim) linear part of the pull affine.
+        off: (ndim,) translation part of the pull affine.
+        output_shape: spatial output shape, e.g. (32, 32, 32).
+        source_spatial_shape: spatial source shape (without channel), e.g. (D, H, W).
+        padding: extra voxels added on each side for interpolation support.
+
+    Returns:
+        lo, hi — each a (ndim,) int array, lo inclusive, hi exclusive,
+        clamped to [0, source_spatial_shape].
     """
-    if isinstance(data, MetaTensor):
-        t = data.as_tensor()
-    else:
-        t = data
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)
-        return t.detach().cpu().numpy()
+    ndim = len(output_shape)
+    # 2^ndim corners of the output box
+    corners = np.array(list(np.ndindex(*(2,) * ndim)), dtype=np.float64)
+    corners *= np.array([max(s - 1, 0) for s in output_shape], dtype=np.float64)
+    # pull map: source = mat @ output_corner + off
+    src_corners = corners @ mat.T + off  # (2^ndim, ndim)
+
+    lo = np.floor(src_corners.min(axis=0)).astype(int) - padding
+    hi = np.ceil(src_corners.max(axis=0)).astype(int) + padding + 1  # exclusive
+
+    lo = np.maximum(lo, 0)
+    hi = np.minimum(hi, np.array(source_spatial_shape, dtype=int))
+    return lo, hi
+
+
+def _read_npy_zslab(
+    npy_path: str,
+    header_size: int,
+    source_shape: tuple,
+    lo: np.ndarray,
+    hi: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Read a sub-volume from a C-contiguous [1, D, H, W] float32 .npy file using
+    a single contiguous ``read()`` call covering the z-slab, then sub-slice y
+    and x in memory.
+
+    The z-slab [lo[0]:hi[0], :, :] is a contiguous byte range in the file
+    (C-order, single channel), so it maps to exactly one Lustre RPC.
+    The y and x sub-slices are applied in memory at negligible cost.
+
+    Args:
+        npy_path: path to the .npy file.
+        header_size: byte offset where the raw array data begins
+            (= file_size − array_nbytes, stored by _load_sample).
+        source_shape: full array shape including channel, (1, D, H, W).
+        lo: (3,) int array [z0, y0, x0], inclusive lower bound of the bbox.
+        hi: (3,) int array [z1, y1, x1], exclusive upper bound of the bbox.
+
+    Returns:
+        sub   — float32 ndarray of shape [1, z1-z0, y1-y0, x1-x0], C-contiguous.
+        origin — float64 array [z0, y0, x0], the bbox origin in source coordinates,
+                 used to adjust the scipy affine offset.
+    """
+    _, D, H, W = source_shape
+    z0, y0, x0 = int(lo[0]), int(lo[1]), int(lo[2])
+    z1, y1, x1 = int(hi[0]), int(hi[1]), int(hi[2])
+
+    bytes_per_z = H * W * np.dtype(np.float32).itemsize
+    with open(npy_path, "rb") as f:
+        f.seek(header_size + z0 * bytes_per_z)
+        raw = f.read((z1 - z0) * bytes_per_z)
+
+    zslab = np.frombuffer(raw, dtype=np.float32).reshape(z1 - z0, H, W)
+    # sub-slice y and x in memory; copy to make writable for scipy
+    sub = zslab[:, y0:y1, x0:x1].copy()
+    return sub[np.newaxis], np.array([z0, y0, x0], dtype=np.float64)
 
 
 def scipy_resample(
@@ -101,8 +186,13 @@ def scipy_resample(
     scipy-based replacement for ``monai.transforms.lazy.utils.resample``.
 
     Applies the composed affine transform (spacing + crop + flip + ...) in a
-    single ``scipy.ndimage.affine_transform`` call per channel, operating
-    directly on the numpy array underlying the input tensor (memmap-friendly).
+    single ``scipy.ndimage.affine_transform`` call per channel.
+
+    When the input MetaTensor carries ``_npy_path`` / ``_npy_header_size`` in
+    its meta (set by NpyPersistentDataset for eligible volumes), the source
+    bounding box is computed from the pull affine and only the needed z-slab
+    is read from disk in one contiguous I/O call.  This avoids reading the
+    full 150–300 MB volume for a 32³ patch.
 
     Falls back to the original MONAI resample for:
       - non-affine (DDF) transforms
@@ -180,33 +270,44 @@ def scipy_resample(
     scipy_matrix_np = matrix_np[: spatial_rank + 1, : spatial_rank + 1]
     scipy_mat, scipy_off = matrix_to_scipy(scipy_matrix_np)
 
-    # get underlying numpy array (memmap if available)
-    arr = _to_numpy_array(data)  # shape: (C, *spatial)
-    n_channels = arr.shape[0]
+    # ── Partial-read path ────────────────────────────────────────────────────
+    # If the MetaTensor was loaded by NpyPersistentDataset with a [1,D,H,W]
+    # C-contiguous layout, compute the source bounding box and read just the
+    # needed z-slab (one contiguous Lustre RPC) instead of paging the full vol.
+    npy_path = None
+    if isinstance(data, MetaTensor):
+        npy_path = data.meta.get("_npy_path", None)
+        header_size = data.meta.get("_npy_header_size", None)
 
+    if npy_path is not None and spatial_rank == 3:
+        src_spatial = tuple(int(s) for s in data.shape[1:])  # (D, H, W)
+        lo, hi = _compute_source_bbox(scipy_mat, scipy_off, output_shape, src_spatial)
+        arr, origin = _read_npy_zslab(npy_path, int(header_size), data.shape, lo, hi)
+        adjusted_off = scipy_off - origin
+    else:
+        # fallback: access the full tensor (page-faults on Lustre for mmap'd data)
+        arr = _to_numpy_array(data)
+        adjusted_off = scipy_off
+
+    n_channels = arr.shape[0]
     result_channels = []
     for c in range(n_channels):
         out_c = scipy.ndimage.affine_transform(
             arr[c],
             matrix=scipy_mat,
-            offset=scipy_off,
+            offset=adjusted_off,
             output_shape=output_shape,
             order=order,
             mode=scipy_pad,
             cval=cval,
-            prefilter=(order > 1),  # prefilter=True needed for order>=2 accuracy,
-            # but loads full volume; order=1 doesn't need it
+            prefilter=(order > 1),
         )
         result_channels.append(out_c)
 
     result_arr = np.stack(result_channels, axis=0).astype(np.float32)
-    result_tensor = torch.from_numpy(
-        result_arr.copy()
-    )  # copy: output is a fresh tensor, not memmap
+    result_tensor = torch.from_numpy(result_arr.copy())
 
     # compute updated affine: dst_affine = src_affine @ matrix (pull convention)
-    # Use to_affine_nd to normalise dimensions (src_affine may be 3x3 for 2D data
-    # while matrix is always 4x4 in MONAI's convention).
     if isinstance(data, MetaTensor):
         from monai.data import to_affine_nd
 
@@ -222,10 +323,25 @@ def scipy_resample(
     return result_tensor
 
 
+def _to_numpy_array(data: torch.Tensor) -> np.ndarray:
+    """
+    Return a numpy view of data's underlying storage (zero-copy on CPU).
+    Triggers page faults for mmap-backed tensors — use only as a fallback
+    when the partial-read path is unavailable.
+    """
+    if isinstance(data, MetaTensor):
+        t = data.as_tensor()
+    else:
+        t = data
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        return t.detach().cpu().numpy()
+
+
 class ScipyLazyBackend:
     """
     Context manager that installs ``scipy_resample`` as the backend for all
-    MONAI lazy transform materialization within the ``with`` block.
+    MONAI lazy transform materialisation within the ``with`` block.
 
     Usage::
 

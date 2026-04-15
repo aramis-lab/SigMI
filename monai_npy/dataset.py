@@ -1,16 +1,26 @@
 """
 NpyPersistentDataset: drop-in replacement for monai.data.PersistentDataset that
-stores each cached sample's array data as memory-mappable .npy files instead of
-a single torch-pickled .pt file.
+stores each cached sample's array data as .npy files instead of a single
+torch-pickled .pt file.
 
 Layout on disk for a sample with hash H and image keys ["c1", "c2"]:
-  {cache_dir}/H__c1.npy      — float32 array, C-contiguous
+  {cache_dir}/H__c1.npy      — float32 array, C-contiguous, shape [1, D, H, W]
   {cache_dir}/H__c2.npy
   {cache_dir}/H.meta.pt      — torch-pickled dict with MetaTensor metadata and
                                 all non-tensor values; written last (acts as sentinel)
 
-On load, .npy files are opened with mmap_mode='r' and wrapped in MetaTensor via
-torch.from_numpy(), giving memmap-backed tensors that only page in voxels on demand.
+On load, each .npy file is opened with mmap_mode='r': this creates a virtual
+address-space mapping (zero physical RAM until accessed) so that full-volume
+tensors can be passed through the lazy transform pipeline without any disk I/O.
+Actual data is read only when the lazy transforms are materialised at collate
+time — and only for the crop region that is actually needed.  The ScipyLazyBackend
+in monai_npy.backend intercepts that moment and performs one contiguous Lustre
+read covering just the needed z-slab, avoiding the page-fault storm that would
+otherwise occur with mmap on a network filesystem.
+
+The offset to the start of the raw data inside each .npy file is stored in
+mt.meta['_npy_header_size'] (computed as file_size − array_nbytes) and the
+path in mt.meta['_npy_path'] so the backend can perform the targeted read.
 """
 
 from __future__ import annotations
@@ -98,8 +108,12 @@ def _save_sample(base: Path, item: dict) -> None:
 
 def _load_sample(base: Path) -> dict:
     """
-    Load a cached sample.  Array data is mmap-loaded; MetaTensor metadata is
-    restored from the .meta.pt sidecar.  Returns MetaTensors backed by memmaps.
+    Load a cached sample.
+
+    Array data is opened with mmap_mode='r' (virtual mapping, zero physical RAM).
+    For MetaTensors with the standard [1, D, H, W] C-contiguous layout the path
+    and data offset are stored in mt.meta so ScipyLazyBackend can later perform
+    one targeted z-slab read instead of triggering page faults.
     """
     meta: dict = torch.load(base.parent / (base.name + _SENTINEL_SUFFIX), weights_only=False)
 
@@ -118,9 +132,9 @@ def _load_sample(base: Path) -> dict:
 
         with warnings.catch_warnings():
             # torch.from_numpy warns about non-writable arrays from read-only memmaps;
-            # that's intentional here — we only read from these tensors.
+            # that is intentional — transforms only read from these tensors.
             warnings.simplefilter("ignore", UserWarning)
-            mmap = np.load(npy_path, mmap_mode="r")
+            mmap = np.load(npy_path, mmap_mode="r")  # virtual mapping, no I/O yet
             tensor = torch.from_numpy(mmap)
 
         is_metatensor = meta.get(f"{key}{_KEY_SEP}is_metatensor", False)
@@ -129,6 +143,12 @@ def _load_sample(base: Path) -> dict:
             applied = meta.get(f"{key}{_KEY_SEP}applied", [])
             mt = MetaTensor(tensor, affine=affine)
             mt.applied_operations = applied
+            # Store file location for ScipyLazyBackend's targeted partial read.
+            # Only valid for C-contiguous single-channel volumes [1, D, H, W].
+            if mmap.flags["C_CONTIGUOUS"] and mmap.ndim == 4 and mmap.shape[0] == 1:
+                mt.meta["_npy_path"] = str(npy_path)
+                # header_size = file_size − data_size (no header parsing needed)
+                mt.meta["_npy_header_size"] = npy_path.stat().st_size - mmap.nbytes
             item[key] = mt
         else:
             item[key] = tensor
