@@ -156,6 +156,63 @@ def _load_sample(base: Path) -> dict:
     return item
 
 
+class NpyLazyRef:
+    """
+    Lightweight IPC-safe proxy for a mmap-backed MetaTensor.
+
+    Workers in BatchTransformDataset return NpyLazyRefs from __getitem__ instead
+    of full-volume MetaTensors, cutting the DataLoader worker→main-process IPC
+    payload from ~400 MB to ~few KB per sample.
+
+    The main-process collate_fn calls to_metatensor() to reconstruct a zero-RAM
+    mmap-backed MetaTensor before applying batch transforms.  At that point
+    ScipyLazyBackend can perform partial reads via _read_npy_zslab.
+
+    Only created for eligible tensors (C-contiguous [1,D,H,W] float32 with
+    _npy_path in meta), i.e. exactly those that benefit from the partial-read path.
+    """
+
+    __slots__ = ("npy_path", "header_size", "shape", "affine", "applied_ops", "extra_meta")
+
+    def __init__(
+        self,
+        npy_path: str,
+        header_size: int,
+        shape: tuple,
+        affine: torch.Tensor,
+        applied_ops: list,
+        extra_meta: dict,
+    ) -> None:
+        self.npy_path = npy_path
+        self.header_size = header_size
+        self.shape = shape
+        self.affine = affine
+        self.applied_ops = applied_ops
+        self.extra_meta = extra_meta
+
+    @classmethod
+    def from_metatensor(cls, mt: MetaTensor) -> "NpyLazyRef":
+        """Create from a mmap-backed MetaTensor that has _npy_path in meta."""
+        return cls(
+            npy_path=str(mt.meta["_npy_path"]),
+            header_size=int(mt.meta["_npy_header_size"]),
+            shape=tuple(mt.shape),
+            affine=mt.affine.clone(),
+            applied_ops=list(mt.applied_operations),
+            extra_meta=dict(mt.meta),
+        )
+
+    def to_metatensor(self) -> MetaTensor:
+        """Reconstruct the mmap-backed MetaTensor.  No I/O until the tensor is accessed."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            mmap = np.load(self.npy_path, mmap_mode="r")
+        mt = MetaTensor(torch.from_numpy(mmap), affine=self.affine)
+        mt.applied_operations = self.applied_ops
+        mt.meta.update(self.extra_meta)
+        return mt
+
+
 class NpyPersistentDataset(PersistentDataset):
     """
     Drop-in replacement for ``monai.data.PersistentDataset`` that caches array

@@ -25,12 +25,15 @@ import monai.transforms.lazy.functional as _lazy_functional
 from monai.data import MetaTensor
 from monai.transforms.lazy.functional import apply_pending
 
+from monai.data import PersistentDataset
+
 from monai_npy.backend import (
     ScipyLazyBackend,
     scipy_resample,
     _compute_source_bbox,
     _read_npy_zslab,
 )
+from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
 
 
@@ -608,3 +611,227 @@ class TestPartialReadPath:
             result, _ = apply_pending(sample["img"])
 
         assert result.shape == (1, 16, 16, 12)
+
+
+# ---------------------------------------------------------------------------
+# Comprehensive numerical correctness: scipy vs MONAI/torch
+#
+# These tests document and verify the known acceptable tolerance (atol=1e-2)
+# between scipy.ndimage.affine_transform and torch.nn.functional.grid_sample.
+# Both implement linear interpolation but with different coordinate conventions
+# and border handling — this is an inherent algorithmic difference, not a bug.
+#
+# Key questions verified:
+#   1. The difference never exceeds 1e-2 across all 7 discrete training spacings.
+#   2. Composed (fused) transforms stay within the same tolerance.
+#   3. The NpyPersistentDataset partial-read path does not introduce additional
+#      error beyond the baseline scipy/torch difference.
+#   4. Partial reads are numerically identical to full-volume scipy (same algo,
+#      different data extent) to float32 precision.
+# ---------------------------------------------------------------------------
+
+
+class TestComprehensiveNumericalCorrectness:
+    """
+    Scipy vs MONAI-torch allclose across the full range of training-relevant
+    transform configurations.
+
+    atol=1e-2 is the expected and acceptable tolerance between the two backends:
+    scipy uses pixel-center coordinates; torch grid_sample uses align_corners=False
+    with range-based normalization.  Neither is more "correct" — they differ in
+    boundary interpretation by up to ~1% of the value range.
+    """
+
+    ATL = 1e-2
+
+    # The 7 discrete spacings used in the partner_discdep training config
+    TRAINING_PIXDIMS = [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0]
+
+    @pytest.mark.parametrize("pixdim", [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0])
+    def test_all_training_spacings_allclose(self, rng, pixdim):
+        """
+        Scipy and torch must agree within 1e-2 at every discrete spacing used
+        in training.  Source volume at 1mm isotropic, output crop 16³.
+        """
+        img = make_metatensor((1, 64, 64, 48), spacing=(1.0, 1.0, 1.0), rng=rng)
+        tfs = [
+            mT.Spacingd(KEYS, pixdim=[pixdim] * 3, mode="trilinear", lazy=True),
+            mT.RandSpatialCropd(KEYS, roi_size=[16, 16, 12], random_size=False, lazy=True),
+        ]
+        tfs[1].set_random_state(seed=0)
+        torch_out = _apply(tfs, img.clone(), use_scipy=False)
+
+        tfs[1].set_random_state(seed=0)
+        scipy_out = _apply(tfs, img.clone(), use_scipy=True)
+
+        assert torch_out.shape == scipy_out.shape, f"shape mismatch at pixdim={pixdim}"
+        assert _close(torch_out, scipy_out, atol=self.ATL, rtol=self.ATL), (
+            f"values not allclose (atol={self.ATL}) at pixdim={pixdim}; "
+            f"max diff = {(torch_out.float() - scipy_out.float()).abs().max().item():.6f}"
+        )
+
+    def test_full_augmentation_chain_allclose(self, rng):
+        """
+        Full training post-transform chain (spacing + crop + pad + flip + rotate90)
+        must stay within atol=1e-2.
+        """
+        img = make_metatensor((1, 64, 64, 48), spacing=(1.0, 1.0, 1.0), rng=rng)
+        tfs = [
+            mT.Spacingd(KEYS, pixdim=[2.0, 2.0, 2.0], mode="trilinear", lazy=True),
+            mT.RandSpatialCropd(KEYS, roi_size=[14, 14, 10], random_size=False, lazy=True),
+            mT.ResizeWithPadOrCropd(KEYS, spatial_size=[16, 16, 12], lazy=True),
+            mT.RandFlipd(KEYS, prob=1.0, spatial_axis=0, lazy=True),
+            mT.RandFlipd(KEYS, prob=1.0, spatial_axis=1, lazy=True),
+            mT.RandRotate90d(KEYS, prob=1.0, max_k=1, lazy=True),
+        ]
+        for seed, tf in enumerate(tfs):
+            if hasattr(tf, "set_random_state"):
+                tf.set_random_state(seed=seed)
+        torch_out = _apply(tfs, img.clone(), use_scipy=False)
+
+        for seed, tf in enumerate(tfs):
+            if hasattr(tf, "set_random_state"):
+                tf.set_random_state(seed=seed)
+        scipy_out = _apply(tfs, img.clone(), use_scipy=True)
+
+        assert torch_out.shape == scipy_out.shape
+        assert _close(torch_out, scipy_out, atol=self.ATL, rtol=self.ATL), (
+            f"max diff = {(torch_out.float() - scipy_out.float()).abs().max().item():.6f}"
+        )
+
+    @pytest.mark.parametrize("pixdim", [0.75, 1.0, 2.0, 5.0])
+    def test_border_crop_allclose(self, rng, pixdim):
+        """
+        Crop at the volume boundary (offset = 0 → patch anchored at origin) must
+        stay within tolerance.  Border voxels are where scipy and torch differ most.
+        """
+        img = make_metatensor((1, 64, 64, 48), spacing=(1.0, 1.0, 1.0), rng=rng)
+        tfs = [
+            mT.Spacingd(KEYS, pixdim=[pixdim] * 3, mode="trilinear", lazy=True),
+            # Anchor crop at origin: set seed so random offset is minimal
+            mT.RandSpatialCropd(KEYS, roi_size=[8, 8, 8], random_size=False, lazy=True),
+        ]
+        tfs[1].set_random_state(seed=999)
+        torch_out = _apply(tfs, img.clone(), use_scipy=False)
+
+        tfs[1].set_random_state(seed=999)
+        scipy_out = _apply(tfs, img.clone(), use_scipy=True)
+
+        assert torch_out.shape == scipy_out.shape
+        assert _close(torch_out, scipy_out, atol=self.ATL, rtol=self.ATL)
+
+    def test_npy_cache_scipy_matches_pt_cache_torch(self, tmp_path, rng):
+        """
+        Full pipeline allclose: NpyPersistentDataset + ScipyLazyBackend ≈
+        PersistentDataset + torch backend.
+
+        This is the end-to-end test that exercises:
+          cache write → mmap load → lazy Spacingd + Cropd → apply_pending
+        """
+        raw_data = [
+            {
+                "c1": make_metatensor((1, 40, 40, 30), spacing=(1.0, 1.0, 1.0), rng=rng),
+                "c2": make_metatensor((1, 40, 40, 30), spacing=(1.0, 1.0, 1.0), rng=rng),
+                "id": 0,
+            }
+        ]
+        base_tf = mT.Compose(
+            [mT.EnsureTyped(["c1", "c2"], dtype=torch.float32, track_meta=True)]
+        )
+
+        npy_dir = tmp_path / "npy"
+        pt_dir = tmp_path / "pt"
+        npy_dir.mkdir()
+        pt_dir.mkdir()
+
+        npy_ds = NpyPersistentDataset(raw_data, transform=base_tf, cache_dir=npy_dir, track_meta=True, weights_only=False)
+        pt_ds = PersistentDataset(raw_data, transform=base_tf, cache_dir=pt_dir, track_meta=True, weights_only=False)
+
+        npy_item = npy_ds[0]
+        pt_item = pt_ds[0]
+
+        for key in ("c1", "c2"):
+            tfs = [
+                mT.Spacingd([key], pixdim=[2.0, 2.0, 2.0], mode="trilinear", lazy=True),
+                mT.RandSpatialCropd([key], roi_size=[16, 16, 12], random_size=False, lazy=True),
+            ]
+            tfs[1].set_random_state(seed=3)
+
+            npy_sample = {key: npy_item[key]}
+            for tf in tfs:
+                npy_sample = tf(npy_sample)
+            with ScipyLazyBackend():
+                npy_out, _ = apply_pending(npy_sample[key])
+
+            tfs[1].set_random_state(seed=3)
+            pt_sample = {key: pt_item[key]}
+            for tf in tfs:
+                pt_sample = tf(pt_sample)
+            pt_out, _ = apply_pending(pt_sample[key])
+
+            torch.testing.assert_close(
+                npy_out.as_tensor().float(),
+                pt_out.as_tensor().float(),
+                atol=self.ATL,
+                rtol=self.ATL,
+                msg=f"npy+scipy vs pt+torch disagreement for key={key}",
+            )
+
+    @pytest.mark.parametrize("pixdim", [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0])
+    def test_partial_read_identical_to_full_volume_scipy(self, tmp_path, rng, pixdim):
+        """
+        The partial-read path (z-slab, via _npy_path in meta) must produce values
+        numerically identical to the full-volume scipy path at every training spacing.
+
+        This is a tighter test (atol=1e-5) because both paths use the same scipy
+        algorithm — any difference would indicate a bug in bbox computation or
+        offset adjustment.
+        """
+        arr = rng.random((1, 40, 40, 30), dtype=np.float32)
+        npy_path = tmp_path / f"vol_{pixdim}.npy"
+        np.save(npy_path, arr)
+        header_size = npy_path.stat().st_size - arr.nbytes
+
+        affine = torch.eye(4, dtype=torch.float64)
+
+        # MetaTensor with partial-read metadata
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            mmap = np.load(npy_path, mmap_mode="r")
+
+        mt_partial = MetaTensor(torch.from_numpy(mmap.copy()), affine=affine)
+        mt_partial.meta["_npy_path"] = str(npy_path)
+        mt_partial.meta["_npy_header_size"] = header_size
+
+        # MetaTensor without — forces full fallback path
+        mt_full = MetaTensor(torch.from_numpy(mmap.copy()), affine=affine)
+
+        tfs = [
+            mT.Spacingd(KEYS, pixdim=[pixdim] * 3, mode="trilinear", lazy=True),
+            mT.RandSpatialCropd(KEYS, roi_size=[16, 16, 12], random_size=False, lazy=True),
+        ]
+        tfs[1].set_random_state(seed=5)
+        sample_p = {"img": mt_partial}
+        for tf in tfs:
+            sample_p = tf(sample_p)
+
+        tfs[1].set_random_state(seed=5)
+        sample_f = {"img": mt_full}
+        for tf in tfs:
+            sample_f = tf(sample_f)
+
+        with ScipyLazyBackend():
+            out_partial, _ = apply_pending(sample_p["img"])
+        with ScipyLazyBackend():
+            out_full, _ = apply_pending(sample_f["img"])
+
+        assert out_partial.shape == out_full.shape, (
+            f"shape mismatch at pixdim={pixdim}: partial {out_partial.shape} vs full {out_full.shape}"
+        )
+        torch.testing.assert_close(
+            out_partial.as_tensor().float(),
+            out_full.as_tensor().float(),
+            atol=1e-5,
+            rtol=1e-5,
+            msg=f"partial-read path diverges from full-volume path at pixdim={pixdim}",
+        )

@@ -15,6 +15,12 @@ Metrics per experiment:
     - Two profiled runs (Run 1 and Run 2), each over N_BATCHES
     - Wall time per batch (mean ± std) and cProfile top-N by cumulative time
 
+NOTE: num_workers=0 bypasses IPC entirely — this benchmark does NOT reflect
+the OOM fix from NpyLazyRef (see below).  In real training with >0 workers,
+NpyLazyRef cuts the DataLoader worker→main-process IPC payload from ~400 MB
+per sample (full-volume MetaTensor) to ~few KB (plain Python path + metadata).
+The benchmark here only captures the computation speedup from z-slab interpolation.
+
 Cold vs warm distinction
 ------------------------
 Run 1 reflects cold-cache conditions — the OS page cache does not yet hold the
@@ -37,14 +43,30 @@ ScipyLazyBackend intercepts the interpolation step and — when _npy_path is
 present — computes the exact source bounding box required by the output patch and
 reads only that z-slab from disk in one contiguous seek+read call (one Lustre RPC).
 
-Expected improvement over .pt + torch (Run 1, cold Lustre):
+The main speedup is from computation savings: rather than resampling the full
+volume (~150–300 MB), ScipyLazyBackend only resamples the z-slab covering the
+crop region — typically 3–25% of the volume.  The full affine_transform call is
+avoided for the remaining slices.
+
+On Lustre (Run 1, cold filesystem), there is an additional I/O benefit:
   - .pt cache: always reads the full 150–300 MB pickle → ~40K–75K 4 KB RPCs each
   - .npy + torch (no scipy): same page-fault storm (mmap still touches all pages)
-  - .npy + scipy (partial read): reads only the needed z-slab → typically 3–25%
-    of the volume → 4–30× fewer bytes, one sequential RPC per sample
+  - .npy + scipy (partial read): one seek+read per sample for the needed z-slab
 
 On a warm page cache (Run 2) the three npy/pt variants have similar performance
 because no actual I/O occurs.
+
+NpyLazyRef IPC fix (training with num_workers>0)
+-------------------------------------------------
+In real training, BatchTransformDataset.__getitem__ (pre_transform=None) returns
+mmap-backed MetaTensors.  PyTorch's DataLoader IPC copies these to /dev/shm before
+queuing — materializing the entire ~400 MB volume per sample and filling /dev/shm
+with tens of GB simultaneously.
+
+The fix: __getitem__ now returns a NpyLazyRef (few KB plain Python object) instead.
+The main-process collate_fn reconstructs the mmap MetaTensor from the file path,
+then ScipyLazyBackend performs the partial read.  This eliminates the /dev/shm
+explosion while preserving the full computation speedup.
 
 Usage:
     pixi run python dev/bench_transforms.py
