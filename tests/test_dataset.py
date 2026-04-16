@@ -21,9 +21,9 @@ import monai.transforms as mT
 from monai.data import MetaTensor, PersistentDataset
 from omegaconf import OmegaConf
 
-from monai_npy.dataset import NpyPersistentDataset, NpyLazyRef
+from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
-from data.batch_transform import BatchTransformDataset, collate
+from data.batch_transform import BatchTransformDataset, SampleTransformDataset
 from data.dataset import get_train_ds, get_val_ds, get_cbr_ds
 from data.wrappers import RepeatedDataset
 
@@ -369,251 +369,6 @@ class TestCorruptCache:
         assert "c1" in item
 
 
-class TestNpyLazyRef:
-    """
-    Tests for NpyLazyRef: lightweight IPC proxy for mmap-backed MetaTensors.
-    """
-
-    def _make_cached_mt(self, tmp_path, rng):
-        """Write one sample to a NpyPersistentDataset cache and load it back."""
-        data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
-            data, transform=_identity_transform(), cache_dir=tmp_path
-        )
-        _ = ds[0]  # write cache
-        return ds[0]["c1"]  # load from cache — mmap-backed MetaTensor with _npy_path
-
-    def test_from_metatensor_preserves_npy_path(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        assert ref.npy_path == str(mt.meta["_npy_path"])
-
-    def test_from_metatensor_preserves_shape(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        assert ref.shape == tuple(mt.shape)
-
-    def test_from_metatensor_preserves_header_size(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        assert ref.header_size == int(mt.meta["_npy_header_size"])
-
-    def test_from_metatensor_preserves_affine(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        torch.testing.assert_close(ref.affine, mt.affine)
-
-    def test_to_metatensor_returns_metatensor(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        reconstructed = ref.to_metatensor()
-        assert isinstance(reconstructed, MetaTensor)
-
-    def test_to_metatensor_has_npy_path_in_meta(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        reconstructed = ref.to_metatensor()
-        assert "_npy_path" in reconstructed.meta
-        assert reconstructed.meta["_npy_path"] == ref.npy_path
-
-    def test_to_metatensor_values_match_original(self, tmp_path, rng):
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        reconstructed = ref.to_metatensor()
-        torch.testing.assert_close(
-            reconstructed.as_tensor().float(),
-            mt.as_tensor().float(),
-            atol=0.0,
-            rtol=0.0,
-        )
-
-    def test_to_metatensor_is_mmap_backed(self, tmp_path, rng):
-        """Reconstructed tensor must share memory with the .npy file (mmap-backed)."""
-        from unittest.mock import patch
-        import monai_npy.dataset as _ds_mod
-
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-
-        captured = {}
-        original_load = _ds_mod.np.load
-
-        def capturing_load(path, *args, **kwargs):
-            result = original_load(path, *args, **kwargs)
-            if kwargs.get("mmap_mode"):
-                captured["mmap"] = result
-            return result
-
-        with patch.object(_ds_mod.np, "load", side_effect=capturing_load):
-            reconstructed = ref.to_metatensor()
-
-        assert "mmap" in captured, "to_metatensor did not open the file with mmap_mode"
-        assert np.shares_memory(
-            reconstructed.as_tensor().numpy(), captured["mmap"]
-        ), "reconstructed tensor is not mmap-backed"
-
-    def test_pickle_size_is_small(self, tmp_path, rng):
-        """Pickled NpyLazyRef must be much smaller than the full volume."""
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        pickled = pickle.dumps(ref)
-        full_vol_bytes = mt.as_tensor().numel() * 4
-        assert len(pickled) < 100 * 1024, (
-            f"NpyLazyRef pickled to {len(pickled)} bytes; expected < 100 KB "
-            f"(full volume is {full_vol_bytes // 1024} KB)"
-        )
-
-    def test_pickle_roundtrip_values(self, tmp_path, rng):
-        """Unpickling a NpyLazyRef and calling to_metatensor must give original values."""
-        mt = self._make_cached_mt(tmp_path, rng)
-        ref = NpyLazyRef.from_metatensor(mt)
-        ref2 = pickle.loads(pickle.dumps(ref))
-        reconstructed = ref2.to_metatensor()
-        torch.testing.assert_close(
-            reconstructed.as_tensor().float(),
-            mt.as_tensor().float(),
-            atol=0.0,
-            rtol=0.0,
-        )
-
-
-class TestBatchTransformDatasetIPC:
-    """
-    Verifies the NpyLazyRef IPC contract in BatchTransformDataset:
-      - __getitem__ returns NpyLazyRefs (not MetaTensors) when pre_transform=None
-      - collate correctly unwraps NpyLazyRefs to mmap MetaTensors before transforms
-      - end-to-end collate output shape and values are correct
-    """
-
-    def _make_btds(self, tmp_path, rng):
-        """BatchTransformDataset backed by a small NpyPersistentDataset cache."""
-        data = _make_data(n=4, rng=rng)
-        base_ds = NpyPersistentDataset(
-            data, transform=_identity_transform(), cache_dir=tmp_path
-        )
-        # Write cache for all samples
-        for i in range(len(data)):
-            _ = base_ds[i]
-
-        post = mT.Compose(
-            [
-                mT.Spacingd(["c1", "c2"], pixdim=[2.0, 2.0, 2.0], mode="trilinear", lazy=True),
-                mT.RandSpatialCropd(
-                    ["c1", "c2"], roi_size=[8, 8, 8], random_size=False, lazy=True
-                ),
-                mT.EnsureTyped(["c1", "c2"], track_meta=False),
-            ],
-            lazy=None,
-        )
-        return BatchTransformDataset(
-            base_dataset=base_ds,
-            pre_transform=None,
-            batch_transform=None,
-            post_transform=post,
-            scipy_lazy=True,
-        )
-
-    def test_getitem_returns_lazy_refs_for_eligible_keys(self, tmp_path, rng):
-        ds = self._make_btds(tmp_path, rng)
-        item = ds[0]
-        assert isinstance(item["c1"], NpyLazyRef), "c1 should be a NpyLazyRef"
-        assert isinstance(item["c2"], NpyLazyRef), "c2 should be a NpyLazyRef"
-
-    def test_getitem_passes_through_non_tensor_fields(self, tmp_path, rng):
-        ds = self._make_btds(tmp_path, rng)
-        item = ds[0]
-        assert item["id"] == 0
-        assert item["label"] == "sample_0"
-
-    def test_getitem_with_pre_transform_returns_metatensor(self, tmp_path, rng):
-        """When pre_transform is set, workers apply it and return processed tensors."""
-        data = _make_data(n=2, rng=rng)
-        base_ds = NpyPersistentDataset(
-            data, transform=_identity_transform(), cache_dir=tmp_path
-        )
-        for i in range(len(data)):
-            _ = base_ds[i]
-        pre = mT.Compose(
-            [mT.EnsureTyped(["c1", "c2"], dtype=torch.float32, track_meta=True)]
-        )
-        ds = BatchTransformDataset(
-            base_dataset=base_ds,
-            pre_transform=pre,
-            batch_transform=None,
-            post_transform=None,
-            scipy_lazy=True,
-        )
-        item = ds[0]
-        assert isinstance(item["c1"], MetaTensor), (
-            "With pre_transform set, worker should return a MetaTensor, not NpyLazyRef"
-        )
-
-    def test_collate_unwraps_lazy_refs_and_produces_correct_shape(self, tmp_path, rng):
-        ds = self._make_btds(tmp_path, rng)
-        batch_list = [ds[i] for i in range(4)]
-        # All c1/c2 values should be NpyLazyRefs at this point
-        assert all(isinstance(s["c1"], NpyLazyRef) for s in batch_list)
-
-        collate_fn = ds.get_collate_fn()
-        batch = collate_fn(batch_list)
-
-        assert batch["c1"].shape == (4, 1, 8, 8, 8), f"unexpected c1 shape: {batch['c1'].shape}"
-        assert batch["c2"].shape == (4, 1, 8, 8, 8), f"unexpected c2 shape: {batch['c2'].shape}"
-
-    def test_collate_lazy_ref_output_matches_metatensor_output(self, tmp_path, rng):
-        """
-        Collate with NpyLazyRefs (the IPC path) must produce values identical to
-        collate when given plain MetaTensors directly (the no-IPC reference path).
-        Both use the same ScipyLazyBackend, same transforms, same random seed.
-        """
-        data = _make_data(n=4, rng=rng)
-        base_ds = NpyPersistentDataset(
-            data, transform=_identity_transform(), cache_dir=tmp_path
-        )
-        for i in range(len(data)):
-            _ = base_ds[i]
-
-        post = mT.Compose(
-            [
-                mT.Spacingd(["c1", "c2"], pixdim=[2.0, 2.0, 2.0], mode="trilinear", lazy=True),
-                mT.RandSpatialCropd(
-                    ["c1", "c2"], roi_size=[8, 8, 8], random_size=False, lazy=True
-                ),
-                mT.EnsureTyped(["c1", "c2"], track_meta=False),
-            ],
-            lazy=None,
-        )
-        post.set_random_state(seed=77)
-
-        # Path A: NpyLazyRefs (what workers would send)
-        ds_lazy = BatchTransformDataset(
-            base_dataset=base_ds,
-            pre_transform=None,
-            batch_transform=None,
-            post_transform=post,
-            scipy_lazy=True,
-        )
-        batch_lazy = [ds_lazy[i] for i in range(4)]
-        assert all(isinstance(s["c1"], NpyLazyRef) for s in batch_lazy)
-
-        post.set_random_state(seed=77)
-        batch_out_lazy = ds_lazy.get_collate_fn()(batch_lazy)
-
-        # Path B: plain MetaTensors (bypass wrapping)
-        batch_mt = [{
-            k: v.to_metatensor() if isinstance(v, NpyLazyRef) else v
-            for k, v in s.items()
-        } for s in batch_lazy]
-
-        post.set_random_state(seed=77)
-        batch_out_mt = collate(
-            batch_mt,
-            batch_transform=None,
-            post_transform=post,
-            scipy_lazy=True,
-        )
-
-        torch.testing.assert_close(batch_out_lazy["c1"], batch_out_mt["c1"], atol=0.0, rtol=0.0)
 
 
 def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
@@ -683,7 +438,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_train_ds(cfg=cfg, metadata_path=metadata_path, split="train")
+    ds = get_train_ds(cfg=cfg, metadata_path=metadata_path, split="train", base_batch_size=1)
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
@@ -700,7 +455,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_val_ds(cfg=cfg, metadata_path=metadata_path, split="val")
+    ds = get_val_ds(cfg=cfg, metadata_path=metadata_path, split="val", base_batch_size=1)
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
@@ -725,6 +480,6 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     )
 
     assert isinstance(ds, RepeatedDataset)
-    assert isinstance(ds.base_dataset, BatchTransformDataset)
+    assert isinstance(ds.base_dataset, SampleTransformDataset)
     assert ds.base_dataset.scipy_lazy is scipy_lazy
-    assert ds.base_dataset.pre_transform.lazy is None
+    assert ds.base_dataset.transform.lazy is None

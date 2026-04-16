@@ -15,10 +15,9 @@ Metrics per experiment:
     - Two profiled runs (Run 1 and Run 2), each over N_BATCHES
     - Wall time per batch (mean ± std) and cProfile top-N by cumulative time
 
-NOTE: num_workers=0 bypasses IPC entirely — this benchmark does NOT reflect
-the OOM fix from NpyLazyRef (see below).  In real training with >0 workers,
-NpyLazyRef cuts the DataLoader worker→main-process IPC payload from ~400 MB
-per sample (full-volume MetaTensor) to ~few KB (plain Python path + metadata).
+NOTE: num_workers=0 bypasses IPC entirely.  In real training with >0 workers,
+BatchTransformDataset resolves lazy ops inside worker processes so the main
+thread only receives small float32 patches, not full-volume MetaTensors.
 The benchmark here only captures the computation speedup from z-slab interpolation.
 
 Cold vs warm distinction
@@ -56,17 +55,13 @@ On Lustre (Run 1, cold filesystem), there is an additional I/O benefit:
 On a warm page cache (Run 2) the three npy/pt variants have similar performance
 because no actual I/O occurs.
 
-NpyLazyRef IPC fix (training with num_workers>0)
--------------------------------------------------
-In real training, BatchTransformDataset.__getitem__ (pre_transform=None) returns
-mmap-backed MetaTensors.  PyTorch's DataLoader IPC copies these to /dev/shm before
-queuing — materializing the entire ~400 MB volume per sample and filling /dev/shm
-with tens of GB simultaneously.
-
-The fix: __getitem__ now returns a NpyLazyRef (few KB plain Python object) instead.
-The main-process collate_fn reconstructs the mmap MetaTensor from the file path,
-then ScipyLazyBackend performs the partial read.  This eliminates the /dev/shm
-explosion while preserving the full computation speedup.
+Worker-based lazy resolution (training with num_workers>0)
+----------------------------------------------------------
+BatchTransformDataset is an IterableDataset.  Each worker plans its assigned
+batches (shuffle → pre + batch transforms, all lazy), then realizes them via
+post_transform (ScipyLazyBackend partial reads happen here).  The main thread
+receives ready-to-use float32 patch tensors — never full-volume MetaTensors —
+so /dev/shm stays small regardless of num_workers.
 
 Usage:
     pixi run python dev/bench_transforms.py

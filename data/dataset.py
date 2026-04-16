@@ -13,7 +13,7 @@ from torch.utils.data import Subset
 
 from monai_npy.dataset import NpyPersistentDataset
 from data.wrappers import RepeatedDataset
-from data.batch_transform import BatchTransformDataset
+from data.batch_transform import BatchTransformDataset, SampleTransformDataset
 from data.transforms import (
     DuplicateSamplesB,
     AddRandomDerangementIndexB,
@@ -260,7 +260,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     return ds, image_keys
 
 
-def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], base_batch_size: int):
     """
     dataset for training a discriminator
     """
@@ -386,6 +386,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     train_ds = BatchTransformDataset(
         base_dataset=base_ds,
+        base_batch_size=base_batch_size,
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False, lazy=None),
         post_transform=mT.Compose(post, lazy=None),
@@ -394,7 +395,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     return train_ds
 
 
-def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], base_batch_size: int):
     """
     dataset for validation during training of a discriminator
     """
@@ -486,6 +487,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     val_ds = BatchTransformDataset(
         base_dataset=base_ds,
+        base_batch_size=base_batch_size,
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False, lazy=None),
         post_transform=mT.Compose(post, lazy=None),
@@ -533,11 +535,9 @@ def get_cbr_ds(
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
 
-    cbr_ds = BatchTransformDataset(
+    cbr_ds = SampleTransformDataset(
         base_dataset=base_ds,
-        pre_transform=mT.Compose(pre, lazy=None),
-        batch_transform=None,
-        post_transform=None,
+        transform=mT.Compose(pre, lazy=None),
         scipy_lazy=cfg.data.processing.backend.scipy_lazy,
     )
 
