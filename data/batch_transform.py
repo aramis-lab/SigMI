@@ -29,50 +29,58 @@ class BatchTransformDataset(IterableDataset):
         worker_id = wi.id if wi else 0
         num_workers = wi.num_workers if wi else 1
 
-        # All workers in the same epoch share the same shuffle seed so the
-        # flat list is identical in every worker.
+        # Shared epoch seed so the shuffle + per-batch seeds are identical in
+        # every worker (even though each worker only handles its own batches).
         if wi is None:
             self._iter_count += 1
             epoch_seed = self._iter_count
         else:
-            # PyTorch seeds worker w as base + epoch*num_workers + w; subtracting w
-            # gives a shared epoch-level seed.
+            # PyTorch seeds worker w as base + worker_id; subtracting it
+            # gives the per-epoch base seed shared across workers.
             epoch_seed = torch.initial_seed() - worker_id
 
-        # --- epoch prep (lazy, no I/O) ---
         n = len(self._base_dataset)
         g = torch.Generator()
         g.manual_seed(epoch_seed)
         perm = torch.randperm(n, generator=g).tolist()
 
-        planned = []
         n_complete = (n // self._base_batch_size) * self._base_batch_size
-        for batch_idx, start in enumerate(range(0, n_complete, self._base_batch_size)):
-            batch = [self._base_dataset[j] for j in perm[start : start + self._base_batch_size]]
+        n_batches = n_complete // self._base_batch_size
 
-            if self.pre_transform is not None:
-                batch = [self.pre_transform(s) for s in batch]
-
-            if self.batch_transform is not None:
-                # Deterministic seed per batch so all workers produce the same plan.
-                # Required for partner_discdep (same spacing must be applied to both
-                # partners) and for consistent derangement assignments.
-                batch_seed = (epoch_seed + batch_idx * 2654435761) & 0xFFFFFFFF
-                self.batch_transform.set_random_state(seed=int(batch_seed))
-                batch = self.batch_transform(batch)
-
-            planned.extend(batch)
-
-        # --- per-sample post (lazy resolution in workers) ---
-        # Each worker yields every num_workers-th item starting at worker_id.
-        # DataLoader round-robin interleaving reconstructs the flat list in order,
-        # so DataLoader batches align exactly with the pre-planned batches.
+        # PyTorch's DataLoader dispatches batch-size many fake indices to one
+        # worker at a time and collates the result there, then cycles to the
+        # next worker round-robin. So each DataLoader batch must come from a
+        # single worker. We partition planned batches across workers: worker w
+        # handles batch indices [w, w + num_workers, w + 2*num_workers, ...].
+        # Memory is bounded to one planned batch per worker; I/O for base
+        # samples is split across workers (no duplication).
         with ScipyLazyBackend() if self.scipy_lazy else nullcontext():
-            for i in range(worker_id, len(planned), num_workers):
-                sample = planned[i]
-                if self.post_transform is not None:
-                    sample = self.post_transform(sample)
-                yield sample
+            for batch_idx in range(worker_id, n_batches, num_workers):
+                start = batch_idx * self._base_batch_size
+                batch = [
+                    self._base_dataset[j]
+                    for j in perm[start : start + self._base_batch_size]
+                ]
+
+                if self.pre_transform is not None:
+                    batch = [self.pre_transform(s) for s in batch]
+
+                if self.batch_transform is not None:
+                    # Deterministic seed per batch index (independent of
+                    # worker) so the derangement / partnered-spacing plan
+                    # depends only on the global batch position.
+                    batch_seed = (epoch_seed + batch_idx * 2654435761) & 0xFFFFFFFF
+                    self.batch_transform.set_random_state(seed=int(batch_seed))
+                    batch = self.batch_transform(batch)
+
+                for sample in batch:
+                    if self.post_transform is not None:
+                        sample = self.post_transform(sample)
+                    yield sample
+
+                # Drop refs so the batch's mmap handles / pending-op lists /
+                # dict overhead can be freed before the next batch is built.
+                del batch
 
 
 class SampleTransformDataset(Dataset):
