@@ -10,15 +10,15 @@ sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?
 # out
 metadata:
   file: ds/synthetic.json
-  force_overwrite: false
+  force_overwrite: true
 cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic_ras
   force_rebuild: false
 
 splits:
-  train: 0.8
-  val: 0.1
-  test: 0.1
+  train: 0.6
+  val: 0.2
+  test: 0.2
 
 categories: # TODO not sure if category names are correct
   - name: alle(?)

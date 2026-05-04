@@ -10,6 +10,13 @@ device: cuda:0
 
 seed: 42
 
+determinism:
+  cudnn_benchmark: true
+  cudnn_deterministic: false
+  torch_deterministic_algorithms: false
+  torch_deterministic_warn_only: false
+  cublas_workspace_config: ":4096:8"
+
 project_root: /lustre/fswork/projects/rech/yll/uqe36zn/miest
 
 run:

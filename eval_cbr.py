@@ -11,6 +11,7 @@ from eval.cbr import (
     run_cbr_eval,
 )
 from utils.checkpoint import load_discriminator_from_snapshot
+from utils.determinism import seed_everything
 from utils.runtime import log_traceback_and_finish_wandb
 
 
@@ -63,6 +64,7 @@ def main(cfg):
         logger=logger,
         error_message=f"CBR eval job failed | run_id={cfg.run.id}",
     ):
+        seed_everything(cfg)
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
 

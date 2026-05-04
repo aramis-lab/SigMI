@@ -6,6 +6,11 @@ from tqdm import tqdm
 
 from data.dataset import get_cbr_ds
 from eval.cbr_logging import log_single_spacing, log_summary
+from utils.determinism import (
+    make_torch_generator,
+    make_worker_init_fn,
+    seed_dataset_transforms,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -19,6 +24,7 @@ def _encode_dataset(
     model,
     dataset,
     device,
+    seed: int,
     batch_size: int,
     num_workers: int,
     spacing_name: str,
@@ -34,6 +40,8 @@ def _encode_dataset(
         num_workers=num_workers,
         pin_memory=torch.cuda.is_available(),
         drop_last=False,
+        generator=make_torch_generator(seed, offset=300),
+        worker_init_fn=make_worker_init_fn(),
     )
 
     emb_c1_list = []
@@ -152,12 +160,14 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
         split=cfg.eval.split,
         spacing=spacing,
     )
+    seed_dataset_transforms(dataset, seed=cfg.seed + 3000)
 
     logger.info(f"Encoding for spacing={spacing_name}")
     embs_c1, embs_c2 = _encode_dataset(
         model=model,
         dataset=dataset,
         device=torch.device(cfg.device),
+        seed=cfg.seed,
         batch_size=cfg.eval.cbr.batch_size_extract,
         num_workers=cfg.eval.cbr.num_workers,
         spacing_name=spacing_name,

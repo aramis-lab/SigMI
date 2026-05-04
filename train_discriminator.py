@@ -15,6 +15,12 @@ from omegaconf import OmegaConf
 from data.dataset import get_train_ds, get_val_ds, create_metadata
 from discriminator.model import Discriminator
 from train.trainer import DiscriminatorTrainer
+from utils.determinism import (
+    make_torch_generator,
+    make_worker_init_fn,
+    seed_dataset_transforms,
+    seed_everything,
+)
 from utils.runtime import log_traceback_and_finish_wandb
 
 
@@ -40,6 +46,8 @@ def _get_dataloaders(cfg):
     # datasets
     train_ds = get_train_ds(cfg, metadata_path, split="train")
     val_ds = get_val_ds(cfg, metadata_path, split="val")
+    seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
+    seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 
     # When patches_per_volume > 1, batch transforms expand each scan into
     # patches_per_volume copies, so the DataLoader must draw batch_size // patches_per_volume
@@ -65,12 +73,16 @@ def _get_dataloaders(cfg):
         train_ds,
         shuffle=True,
         collate_fn=train_ds.get_collate_fn(),
+        generator=make_torch_generator(cfg.seed, offset=100),
+        worker_init_fn=make_worker_init_fn(),
         **train_loader_kwargs,
     )
     val_loader = StatefulDataLoader(
         val_ds,
         shuffle=False,
         collate_fn=val_ds.get_collate_fn(),
+        generator=make_torch_generator(cfg.seed, offset=200),
+        worker_init_fn=make_worker_init_fn(),
         **val_loader_kwargs,
     )
 
@@ -180,6 +192,7 @@ def main(cfg):
         logger=logger,
         error_message=f"Training job failed | run_id={cfg.run.id}",
     ):
+        seed_everything(cfg)
         torch.set_float32_matmul_precision(cfg.train.matmul_precision)
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
