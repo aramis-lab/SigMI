@@ -28,14 +28,13 @@ from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
 from data.dataset import get_train_ds, get_val_ds, get_cbr_ds
 from data.transforms import (
-    AddRandomDerangementIndexB,
-    AddRandomPartnerIndexB,
+    AddDerangedNegativeIndicesB,
+    AddGroupIndexB,
+    AddRandomNegativeIndicesB,
     DuplicateSamplesB,
-    RandomSpacingPartneredB,
     SpacingB,
 )
 from data.wrappers import RepeatedDataset
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -304,7 +303,9 @@ class TestPartialReadMetadata:
         item = ds[0]
         for key in ("c1", "c2"):
             mt = item[key]
-            assert "_npy_header_size" in mt.meta, f"{key}: missing _npy_header_size in meta"
+            assert (
+                "_npy_header_size" in mt.meta
+            ), f"{key}: missing _npy_header_size in meta"
 
     def test_npy_path_points_to_existing_file(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
@@ -317,7 +318,9 @@ class TestPartialReadMetadata:
 
         for key in ("c1", "c2"):
             p = Path(item[key].meta["_npy_path"])
-            assert p.is_file(), f"{key}: _npy_path {p} does not point to an existing file"
+            assert (
+                p.is_file()
+            ), f"{key}: _npy_path {p} does not point to an existing file"
             assert p.suffix == ".npy"
 
     def test_header_size_plus_data_size_equals_file_size(self, tmp_path, rng):
@@ -335,9 +338,9 @@ class TestPartialReadMetadata:
             p = Path(mt.meta["_npy_path"])
             header_size = mt.meta["_npy_header_size"]
             array_nbytes = mt.as_tensor().numel() * 4  # float32 = 4 bytes
-            assert p.stat().st_size == header_size + array_nbytes, (
-                f"{key}: file_size != header_size + array_nbytes"
-            )
+            assert (
+                p.stat().st_size == header_size + array_nbytes
+            ), f"{key}: file_size != header_size + array_nbytes"
 
     def test_non_eligible_multichannel_has_no_npy_meta(self, tmp_path, rng):
         """Multi-channel tensors (shape[0] > 1) must not receive _npy_path."""
@@ -351,9 +354,9 @@ class TestPartialReadMetadata:
         ds = NpyPersistentDataset(samples, transform=transform, cache_dir=tmp_path)
         _ = ds[0]
         item = ds[0]
-        assert "_npy_path" not in item["c1"].meta, (
-            "multi-channel tensor should not have _npy_path"
-        )
+        assert (
+            "_npy_path" not in item["c1"].meta
+        ), "multi-channel tensor should not have _npy_path"
 
 
 class TestCorruptCache:
@@ -392,8 +395,6 @@ class TestCorruptCache:
         assert "c2" in item
 
 
-
-
 def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
     return OmegaConf.create(
         {
@@ -406,15 +407,21 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                         "scipy_lazy": scipy_lazy,
                         "resolve_io": "z_slab",
                     },
-                    "pairing": {
-                        "mode": "derange",
-                        "within_volume": False,
+                    "grouping": {
+                        "group_size": 2,
+                        "keep_volume_patches_together": False,
+                    },
+                    "neg_construction": {
+                        "mode": "random",
+                        "random": {
+                            "n_negatives_per_positive": 1,
+                        },
                     },
                     "spacing": {
                         "mode": "const",
                         "const": {"pixdim": [2.0, 2.0, 2.0]},
                         "disc": {
-                            "partners_equal": False,
+                            "group_equal": False,
                             "pixdims": [[1.0, 1.0, 1.0]],
                         },
                     },
@@ -426,6 +433,14 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                     },
                 },
                 "patches_per_volume": 2,
+            },
+            "train": {
+                "train_loader_kwargs": {
+                    "batch_size": 4,
+                },
+                "val_loader_kwargs": {
+                    "batch_size": 4,
+                },
             },
             "eval": {
                 "cbr": {
@@ -529,14 +544,21 @@ def _make_batch_transform_dataset():
         base.append(
             {
                 "c1": make_metatensor((1, 16, 16, 16), rng=np.random.default_rng(i)),
-                "c2": make_metatensor((1, 16, 16, 16), rng=np.random.default_rng(i + 10)),
+                "c2": make_metatensor(
+                    (1, 16, 16, 16), rng=np.random.default_rng(i + 10)
+                ),
                 "id": i,
             }
         )
 
     batch_transforms = [
         DuplicateSamplesB(repeats=2, key="patch_id"),
-        AddRandomDerangementIndexB(key="neg_idx"),
+        AddGroupIndexB(key="group_idx", group_size=2),
+        AddRandomNegativeIndicesB(
+            key="neg_indices",
+            n_negatives_per_positive=1,
+            group_key="group_idx",
+        ),
         SpacingB(keys=["c1", "c2"], pixdim=[1.0, 1.0, 1.0], spacing_key="spacing"),
     ]
     post_transforms = [
@@ -585,14 +607,58 @@ class TestBatchTransformDataLoader:
 
         assert batch["c1"].shape == (4, 1, 8, 8, 8)
         assert batch["c2"].shape == (4, 1, 8, 8, 8)
-        assert batch["neg_idx"].shape == (4,)
+        assert batch["group_idx"].shape == (4,)
+        assert batch["neg_indices"].shape == (4, 1)
         assert batch["patch_id"].shape == (4,)
         assert batch["spacing"].shape == (4, 3)
-        assert torch.all((batch["neg_idx"] >= 0) & (batch["neg_idx"] < 4))
+        assert torch.all((batch["neg_indices"] >= 0) & (batch["neg_indices"] < 4))
 
     def test_persistent_workers_return_resolved_batches(self):
         loader = _make_batch_transform_loader(num_workers=2, persistent_workers=True)
         batch = next(iter(loader))
 
         assert batch["c1"].shape == (4, 1, 8, 8, 8)
-        assert torch.all((batch["neg_idx"] >= 0) & (batch["neg_idx"] < 4))
+        assert torch.all((batch["neg_indices"] >= 0) & (batch["neg_indices"] < 4))
+
+
+def test_grouping_can_keep_volume_patches_together():
+    batch_list = []
+    for sample_id in range(4):
+        for patch_id in range(2):
+            batch_list.append({"id": sample_id, "patch_id": patch_id})
+
+    transform = AddGroupIndexB(
+        key="group_idx",
+        group_size=4,
+        atomic_key="id",
+    )
+    transform.set_random_state(seed=0)
+    batch_list = transform(batch_list)
+
+    for sample_id in range(4):
+        group_indices = {
+            sample["group_idx"] for sample in batch_list if sample["id"] == sample_id
+        }
+        assert len(group_indices) == 1
+
+    for group_idx in {sample["group_idx"] for sample in batch_list}:
+        group_samples = [
+            sample for sample in batch_list if sample["group_idx"] == group_idx
+        ]
+        assert len(group_samples) == 4
+
+
+def test_deranged_negative_indices_are_within_group_without_fixed_points():
+    batch_list = [{"group_idx": 0} for _ in range(4)]
+    transform = AddDerangedNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
+    transform.set_random_state(seed=0)
+    batch_list = transform(batch_list)
+
+    neg_indices = torch.stack([sample["neg_indices"] for sample in batch_list])
+
+    assert neg_indices.shape == (4, 1)
+    assert torch.all((neg_indices >= 0) & (neg_indices < 4))
+    assert not torch.any(neg_indices.squeeze(1) == torch.arange(4))

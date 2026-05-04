@@ -24,106 +24,141 @@ class DuplicateSamplesB:
         ]
 
 
-class AddRandomDerangementIndexB(RandomizableTransform):
-    def __init__(self, key, group_key=None):
+class AddGroupIndexB(RandomizableTransform):
+    def __init__(self, key, group_size, atomic_key=None):
         """
-        add entry to each sample such that
-        key -> index of a different sample.
-        when group_key is set, derange within each group
+        assign random fixed-size groups within a batch.
+        atomic_key keeps all samples with one metadata value in the same group.
+        """
+        RandomizableTransform.__init__(self)
+        self.key = key
+        self.group_size = group_size
+        self.atomic_key = atomic_key
+        assert self.group_size > 1, "group size must be > 1"
+
+    def random_group_indices(self, units):
+        n_samples = sum(len(unit) for unit in units)
+        assert (
+            n_samples % self.group_size == 0
+        ), f"grouping requires group size {self.group_size} to divide {n_samples}"
+
+        perm = torch.as_tensor(self.R.permutation(len(units)))
+        group_indices = {}
+        group_idx = 0
+        samples_in_group = 0
+        for unit_pos in perm:
+            unit = units[unit_pos.item()]
+            assert samples_in_group + len(unit) <= self.group_size, (
+                f"atomic group size {len(unit)} does not fit into group size "
+                f"{self.group_size}"
+            )
+            for sample_idx in unit:
+                group_indices[sample_idx] = group_idx
+            samples_in_group += len(unit)
+            if samples_in_group == self.group_size:
+                group_idx += 1
+                samples_in_group = 0
+
+        assert samples_in_group == 0, "grouping left an incomplete group"
+        return group_indices
+
+    def __call__(self, batch_list):
+        batch_size = len(batch_list)
+
+        if self.atomic_key is None:
+            units = [[i] for i in range(batch_size)]
+        else:
+            atomic_groups = {}
+            for i, sample in enumerate(batch_list):
+                atomic_groups.setdefault(sample[self.atomic_key], []).append(i)
+            units = list(atomic_groups.values())
+
+        group_indices = self.random_group_indices(units=units)
+        for i in range(batch_size):
+            batch_list[i][self.key] = group_indices[i]
+
+        return batch_list
+
+
+class AddRandomNegativeIndicesB(RandomizableTransform):
+    def __init__(self, key, n_negatives_per_positive, group_key):
+        """
+        add random negative sample indices for each sample.
+        negatives are sampled from other samples in the same group.
+        """
+        RandomizableTransform.__init__(self)
+        self.key = key
+        self.n_negatives_per_positive = n_negatives_per_positive
+        self.group_key = group_key
+        assert (
+            self.n_negatives_per_positive >= 1
+        ), "n_negatives_per_positive must be >= 1"
+
+    def random_negative_indices(self, indices):
+        n = len(indices)
+        assert self.n_negatives_per_positive < n, (
+            f"n_negatives_per_positive must be < group size, got "
+            f"{self.n_negatives_per_positive} for group size {n}"
+        )
+
+        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
+        negative_indices = torch.empty(
+            (n, self.n_negatives_per_positive), dtype=torch.long
+        )
+        for i in range(n):
+            candidate_positions = [j for j in range(n) if j != i]
+            chosen_positions = self.R.choice(
+                candidate_positions,
+                size=self.n_negatives_per_positive,
+                replace=False,
+            )
+            negative_indices[i] = indices_tensor[torch.as_tensor(chosen_positions)]
+
+        return negative_indices
+
+    def __call__(self, batch_list):
+        groups = {}
+        for i, sample in enumerate(batch_list):
+            groups.setdefault(sample[self.group_key], []).append(i)
+
+        for group_indices in groups.values():
+            group_negative_indices = self.random_negative_indices(indices=group_indices)
+            for local_i, global_i in enumerate(group_indices):
+                batch_list[global_i][self.key] = group_negative_indices[local_i]
+
+        return batch_list
+
+
+class AddDerangedNegativeIndicesB(RandomizableTransform):
+    def __init__(self, key, group_key):
+        """
+        add one deranged negative index for each sample inside its group.
+        every sample points to another sample, with no fixed points.
         """
         RandomizableTransform.__init__(self)
         self.key = key
         self.group_key = group_key
 
-    def random_derangement_indices(self, indices):
+    def random_deranged_indices(self, indices):
         n = len(indices)
-        assert n > 1, "derangement requires batch size > 1"
+        assert n > 1, "deranged negative construction requires group size > 1"
 
         indices_tensor = torch.as_tensor(indices, dtype=torch.long)
         local_indices = torch.arange(n)
         while True:
             perm = torch.as_tensor(self.R.permutation(n))
             if not torch.any(local_indices == perm):
-                return indices_tensor[perm]
+                return indices_tensor[perm].unsqueeze(1)
 
     def __call__(self, batch_list):
-        batch_size = len(batch_list)
-
-        if self.group_key is None:
-            deranged_indices = self.random_derangement_indices(
-                indices=list(range(batch_size))
-            )
-            for i in range(batch_size):
-                batch_list[i][self.key] = deranged_indices[i].item()
-            return batch_list
-
-        # group batch indices by configured group key
         groups = {}
         for i, sample in enumerate(batch_list):
             groups.setdefault(sample[self.group_key], []).append(i)
 
         for group_indices in groups.values():
-            n = len(group_indices)
-            assert n > 1, f"grouped derangement requires group size > 1, got {n}"
-            group_deranged_indices = self.random_derangement_indices(
-                indices=group_indices
-            )
+            group_negative_indices = self.random_deranged_indices(indices=group_indices)
             for local_i, global_i in enumerate(group_indices):
-                batch_list[global_i][self.key] = group_deranged_indices[local_i].item()
-
-        return batch_list
-
-
-class AddRandomPartnerIndexB(RandomizableTransform):
-    def __init__(self, key, group_key=None):
-        """
-        add entry to each sample such that
-        key -> index of a partnered sample
-        (a points to b => b points to a).
-        when group_key is set, partner within each group
-        """
-        RandomizableTransform.__init__(self)
-        self.key = key
-        self.group_key = group_key
-
-    def random_partner_indices(self, indices):
-        n = len(indices)
-        assert n % 2 == 0, "pairing requires even batch size"
-
-        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
-        perm = torch.as_tensor(self.R.permutation(n))
-        partners = torch.empty(n, dtype=torch.long)
-
-        for i in range(0, n, 2):
-            a_pos = perm[i].item()
-            b_pos = perm[i + 1].item()
-            partners[a_pos] = indices_tensor[b_pos]
-            partners[b_pos] = indices_tensor[a_pos]
-
-        return partners
-
-    def __call__(self, batch_list):
-        batch_size = len(batch_list)
-
-        if self.group_key is None:
-            partner_indices = self.random_partner_indices(
-                indices=list(range(batch_size))
-            )
-            for i in range(batch_size):
-                batch_list[i][self.key] = partner_indices[i].item()
-            return batch_list
-
-        # group batch indices by configured group key
-        groups = {}
-        for i, sample in enumerate(batch_list):
-            groups.setdefault(sample[self.group_key], []).append(i)
-
-        for group_indices in groups.values():
-            n = len(group_indices)
-            assert n % 2 == 0, f"grouped partnering requires even group size, got {n}"
-            group_partner_indices = self.random_partner_indices(indices=group_indices)
-            for local_i, global_i in enumerate(group_indices):
-                batch_list[global_i][self.key] = group_partner_indices[local_i].item()
+                batch_list[global_i][self.key] = group_negative_indices[local_i]
 
         return batch_list
 
@@ -203,24 +238,24 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
         return batch_list
 
 
-class RandomSpacingPartneredB(RandomizableTransform, MapTransform, LazyTransform):
+class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
     def __init__(
         self,
         keys,
-        partner_key,
+        group_key,
         pixdim_choices,
         spacing_key,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
         """
-        apply random spacing per pair of samples
+        apply one random spacing per group of samples.
         """
         MapTransform.__init__(self, keys=keys, allow_missing_keys=allow_missing_keys)
         RandomizableTransform.__init__(self)
         LazyTransform.__init__(self, lazy=lazy)
 
-        self.partner_key = partner_key
+        self.group_key = group_key
         self.spacing_key = spacing_key
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = None
@@ -230,29 +265,27 @@ class RandomSpacingPartneredB(RandomizableTransform, MapTransform, LazyTransform
         self.spacing_transforms = {}
         self.spacing_values = {}
         for i, sample in enumerate(batch_list):
-            partner_idx = sample[self.partner_key]
-            leader_idx = min(i, partner_idx)
-            if leader_idx in self.spacing_transforms:
+            group_idx = sample[self.group_key]
+            if group_idx in self.spacing_transforms:
                 continue
 
             idx = self.R.randint(len(self.pixdim_choices))
             pixdim = self.pixdim_choices[idx]
-            self.spacing_transforms[leader_idx] = Spacingd(
+            self.spacing_transforms[group_idx] = Spacingd(
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
                 lazy=self.lazy if lazy is None else lazy,
             )
-            self.spacing_values[leader_idx] = pixdim
+            self.spacing_values[group_idx] = pixdim
 
     def __call__(self, batch_list, lazy=None):
         self.randomize(batch_list, lazy=lazy)
         for i, sample in enumerate(batch_list):
-            partner_idx = sample[self.partner_key]
-            leader_idx = min(i, partner_idx)
-            spacing_transform = self.spacing_transforms[leader_idx]
+            group_idx = sample[self.group_key]
+            spacing_transform = self.spacing_transforms[group_idx]
             batch_list[i] = spacing_transform(sample)
             batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.spacing_values[leader_idx], dtype=torch.float32
+                self.spacing_values[group_idx], dtype=torch.float32
             )
         return batch_list

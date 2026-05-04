@@ -644,7 +644,7 @@ class TestComprehensiveNumericalCorrectness:
 
     ATL = 1e-2
 
-    # The 7 discrete spacings used in the partner_discdep training config
+    # The 7 discrete spacings used in the group_discdep training config
     TRAINING_PIXDIMS = [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0]
 
     @pytest.mark.parametrize("pixdim", [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0])

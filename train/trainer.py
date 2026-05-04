@@ -22,23 +22,31 @@ logger = logging.getLogger(__name__)
 
 def _build_pairs(emb_1, emb_2, neg_indices):
     """
-    first B samples are positive, stay as they are
-    next B samples are negative, each sample from emb_1 is paired using the
-    precomputed negative index from the batch transform
+    first B samples are positive, stay as they are.
+    next B*K samples are negatives from the precomputed group-local indices.
     """
     batch_size = emb_1.shape[0]
     indices = torch.arange(batch_size, device=emb_2.device)
     neg_indices = neg_indices.to(device=emb_2.device, dtype=torch.long)
+    assert neg_indices.ndim == 2, "neg_indices must have shape B x K"
+    n_negatives_per_positive = neg_indices.shape[1]
 
     # full discriminator batch
-    emb_1_indices = torch.cat([indices, indices], dim=0)
-    emb_2_indices = torch.cat([indices, neg_indices], dim=0)
+    emb_1_indices = torch.cat(
+        [indices, indices.repeat_interleave(n_negatives_per_positive)],
+        dim=0,
+    )
+    emb_2_indices = torch.cat([indices, neg_indices.flatten()], dim=0)
     pair_emb_1 = emb_1[emb_1_indices]
     pair_emb_2 = emb_2[emb_2_indices]
     labels = torch.cat(
         [
             torch.ones((batch_size, 1), device=emb_1.device, dtype=torch.float32),
-            torch.zeros((batch_size, 1), device=emb_1.device, dtype=torch.float32),
+            torch.zeros(
+                (batch_size * n_negatives_per_positive, 1),
+                device=emb_1.device,
+                dtype=torch.float32,
+            ),
         ],
         dim=0,
     )
@@ -127,11 +135,11 @@ class DiscriminatorTrainer(L.LightningModule):
 
         c1 = batch["c1"]
         c2 = batch["c2"]
-        neg_idx = batch["neg_idx"]
+        neg_indices = batch["neg_indices"]
 
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
         pair_emb_c1, pair_emb_c2, labels, indices_1, indices_2 = _build_pairs(
-            emb_c1, emb_c2, neg_idx
+            emb_c1, emb_c2, neg_indices
         )
         pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
         bce_loss = F.binary_cross_entropy(pred_p_paired, labels)
@@ -161,11 +169,11 @@ class DiscriminatorTrainer(L.LightningModule):
 
         c1 = batch["c1"]
         c2 = batch["c2"]
-        neg_idx = batch["neg_idx"]
+        neg_indices = batch["neg_indices"]
 
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
         pair_emb_c1, pair_emb_c2, labels, indices_1, indices_2 = _build_pairs(
-            emb_c1, emb_c2, neg_idx
+            emb_c1, emb_c2, neg_indices
         )
         pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
         per_pair_bce_loss = F.binary_cross_entropy(

@@ -1,5 +1,5 @@
 defaults:
-  - processing: partner_discdep
+  - processing: group_discdep
   - _self_
 
 # in

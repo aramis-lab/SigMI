@@ -16,11 +16,12 @@ from data.wrappers import RepeatedDataset
 from data.batch_transform import BatchTransformDataset
 from data.transforms import (
     DuplicateSamplesB,
-    AddRandomDerangementIndexB,
-    AddRandomPartnerIndexB,
+    AddDerangedNegativeIndicesB,
+    AddGroupIndexB,
+    AddRandomNegativeIndicesB,
     SpacingB,
     RandomSpacingB,
-    RandomSpacingPartneredB,
+    RandomSpacingGroupedB,
 )
 
 logger = logging.getLogger(__name__)
@@ -269,26 +270,44 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-
-    if cfg.data.processing.pairing.within_volume:
+    group_size = cfg.data.processing.grouping.group_size
+    keep_volume_patches_together = (
+        cfg.data.processing.grouping.keep_volume_patches_together
+    )
+    assert (
+        cfg.train.train_loader_kwargs.batch_size % group_size == 0
+    ), f"train batch_size must be divisible by group_size ({group_size})"
+    assert (
+        cfg.train.val_loader_kwargs.batch_size % group_size == 0
+    ), f"val batch_size must be divisible by group_size ({group_size})"
+    if keep_volume_patches_together:
         assert (
-            cfg.data.patches_per_volume >= 2
-        ), "within_volume pairing requires patches_per_volume >= 2"
+            group_size % cfg.data.patches_per_volume == 0
+        ), "group_size must be a multiple of patches_per_volume"
 
-    # pair negative samples
-    if cfg.data.processing.pairing.mode == "derange":
-        add_neg_idx = AddRandomDerangementIndexB(
-            key="neg_idx",
-            group_key="id" if cfg.data.processing.pairing.within_volume else None,
+    # grouping and negative pair construction
+    add_group_idx = AddGroupIndexB(
+        key="group_idx",
+        group_size=group_size,
+        atomic_key="id" if keep_volume_patches_together else None,
+    )
+    if cfg.data.processing.neg_construction.mode == "random":
+        add_neg_indices = AddRandomNegativeIndicesB(
+            key="neg_indices",
+            n_negatives_per_positive=(
+                cfg.data.processing.neg_construction.random.n_negatives_per_positive
+            ),
+            group_key="group_idx",
         )
-    elif cfg.data.processing.pairing.mode == "partner":
-        add_neg_idx = AddRandomPartnerIndexB(
-            key="neg_idx",
-            group_key="id" if cfg.data.processing.pairing.within_volume else None,
+    elif cfg.data.processing.neg_construction.mode == "derange":
+        add_neg_indices = AddDerangedNegativeIndicesB(
+            key="neg_indices",
+            group_key="group_idx",
         )
     else:
         raise ValueError(
-            f"Unsupported pairing mode: {cfg.data.processing.pairing.mode}"
+            f"Unsupported negative construction mode: "
+            f"{cfg.data.processing.neg_construction.mode}"
         )
 
     # respacing
@@ -302,13 +321,10 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             lazy=True,
         )
     elif cfg.data.processing.spacing.mode == "disc":
-        if cfg.data.processing.spacing.disc.partners_equal:
-            assert (
-                cfg.data.processing.pairing.mode == "partner"
-            ), "partners_equal requires partner pairing mode"
-            spacing = RandomSpacingPartneredB(
+        if cfg.data.processing.spacing.disc.group_equal:
+            spacing = RandomSpacingGroupedB(
                 keys=image_keys,
-                partner_key="neg_idx",
+                group_key="group_idx",
                 pixdim_choices=OmegaConf.to_container(
                     cfg.data.processing.spacing.disc.pixdims, resolve=True
                 ),
@@ -336,8 +352,9 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             repeats=cfg.data.patches_per_volume,
             key="patch_id",
         ),
-        add_neg_idx,
+        add_group_idx,
         spacing,
+        add_neg_indices,
     ]
 
     post = [
@@ -402,26 +419,43 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-
-    if cfg.data.processing.pairing.within_volume:
+    group_size = cfg.data.processing.grouping.group_size
+    keep_volume_patches_together = (
+        cfg.data.processing.grouping.keep_volume_patches_together
+    )
+    assert (
+        cfg.train.train_loader_kwargs.batch_size % group_size == 0
+    ), f"train batch_size must be divisible by group_size ({group_size})"
+    assert (
+        cfg.train.val_loader_kwargs.batch_size % group_size == 0
+    ), f"val batch_size must be divisible by group_size ({group_size})"
+    if keep_volume_patches_together:
         assert (
-            cfg.data.patches_per_volume >= 2
-        ), "within_volume pairing requires patches_per_volume >= 2"
+            group_size % cfg.data.patches_per_volume == 0
+        ), "group_size must be a multiple of patches_per_volume"
 
-    # pair negative samples
-    if cfg.data.processing.pairing.mode == "derange":
-        add_neg_idx = AddRandomDerangementIndexB(
-            key="neg_idx",
-            group_key="id" if cfg.data.processing.pairing.within_volume else None,
+    add_group_idx = AddGroupIndexB(
+        key="group_idx",
+        group_size=group_size,
+        atomic_key="id" if keep_volume_patches_together else None,
+    )
+    if cfg.data.processing.neg_construction.mode == "random":
+        add_neg_indices = AddRandomNegativeIndicesB(
+            key="neg_indices",
+            n_negatives_per_positive=(
+                cfg.data.processing.neg_construction.random.n_negatives_per_positive
+            ),
+            group_key="group_idx",
         )
-    elif cfg.data.processing.pairing.mode == "partner":
-        add_neg_idx = AddRandomPartnerIndexB(
-            key="neg_idx",
-            group_key="id" if cfg.data.processing.pairing.within_volume else None,
+    elif cfg.data.processing.neg_construction.mode == "derange":
+        add_neg_indices = AddDerangedNegativeIndicesB(
+            key="neg_indices",
+            group_key="group_idx",
         )
     else:
         raise ValueError(
-            f"Unsupported pairing mode: {cfg.data.processing.pairing.mode}"
+            f"Unsupported negative construction mode: "
+            f"{cfg.data.processing.neg_construction.mode}"
         )
 
     # respacing
@@ -435,13 +469,10 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             lazy=True,
         )
     elif cfg.data.processing.spacing.mode == "disc":
-        if cfg.data.processing.spacing.disc.partners_equal:
-            assert (
-                cfg.data.processing.pairing.mode == "partner"
-            ), "partners_equal requires partner pairing mode"
-            spacing = RandomSpacingPartneredB(
+        if cfg.data.processing.spacing.disc.group_equal:
+            spacing = RandomSpacingGroupedB(
                 keys=image_keys,
-                partner_key="neg_idx",
+                group_key="group_idx",
                 pixdim_choices=OmegaConf.to_container(
                     cfg.data.processing.spacing.disc.pixdims, resolve=True
                 ),
@@ -469,8 +500,9 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             repeats=cfg.data.patches_per_volume,
             key="patch_id",
         ),
-        add_neg_idx,
+        add_group_idx,
         spacing,
+        add_neg_indices,
     ]
 
     post = [

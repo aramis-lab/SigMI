@@ -102,14 +102,15 @@ def log_batch_viz(
 
     n_pairs = int(indices_1.shape[0])
     batch_size = int(c1_batch.shape[0])
-    assert n_pairs == 2 * batch_size, "Expected pair tensor to contain positive and negative halves"
+    assert n_pairs > batch_size, "Expected pair tensor to contain positive and negative samples"
 
     if max_samples is None or max_samples <= 0:
         pair_indices = list(range(n_pairs))
     else:
         n_examples = min(int(max_samples), batch_size)
+        n_negative_examples = min(int(max_samples), n_pairs - batch_size)
         pair_indices = list(range(n_examples)) + list(
-            range(batch_size, batch_size + n_examples)
+            range(batch_size, batch_size + n_negative_examples)
         )
 
     metric_keys = sorted(metrics.keys())

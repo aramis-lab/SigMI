@@ -1,6 +1,11 @@
-pairing:
-  mode: partner # derange | partner
-  within_volume: false
+grouping:
+  group_size: ${train.val_loader_kwargs.batch_size}
+  keep_volume_patches_together: false
+
+neg_construction:
+  mode: derange # derange | random
+  random:
+    n_negatives_per_positive: 1
 
 backend:
   memmap_dataset: true
@@ -8,7 +13,7 @@ backend:
   resolve_io: z_slab # mmap | z_slab
 
 spacing:
-  mode: disc # const | disc | cont
+  mode: const # const | disc | cont
   const:
     pixdim: [2.0, 2.0, 2.0]
   disc:
@@ -20,11 +25,11 @@ spacing:
       - [3.0, 3.0, 3.0]
       - [5.0, 5.0, 5.0]
       - [8.0, 8.0, 8.0]
-    partners_equal: true
+    group_equal: false
   cont:
     pixdim_min: [0.75, 0.75, 0.75]
     pixdim_max: [8.0, 8.0, 8.0]
-    partners_equal: true
+    group_equal: false
     isotropic: true
 
 patch_size: [32, 32, 32]
