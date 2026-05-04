@@ -13,7 +13,7 @@ from torch.utils.data import Subset
 
 from monai_npy.dataset import NpyPersistentDataset
 from data.wrappers import RepeatedDataset
-from data.batch_transform import BatchTransformDataset, SampleTransformDataset
+from data.batch_transform import BatchTransformDataset
 from data.transforms import (
     DuplicateSamplesB,
     AddRandomDerangementIndexB,
@@ -260,7 +260,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     return ds, image_keys
 
 
-def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], base_batch_size: int):
+def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     """
     dataset for training a discriminator
     """
@@ -336,11 +336,10 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], bas
             repeats=cfg.data.patches_per_volume,
             key="patch_id",
         ),
-        add_neg_idx,  # requires when adding neg indices within same scan
+        add_neg_idx,
         spacing,
     ]
 
-    # post batch sample transform list
     post = [
         mT.RandSpatialCropd(
             keys=image_keys,
@@ -386,16 +385,16 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], bas
 
     train_ds = BatchTransformDataset(
         base_dataset=base_ds,
-        base_batch_size=base_batch_size,
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False, lazy=None),
         post_transform=mT.Compose(post, lazy=None),
         scipy_lazy=cfg.data.processing.backend.scipy_lazy,
+        resolve_io=cfg.data.processing.backend.resolve_io,
     )
     return train_ds
 
 
-def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], base_batch_size: int):
+def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     """
     dataset for validation during training of a discriminator
     """
@@ -487,11 +486,11 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], base_
 
     val_ds = BatchTransformDataset(
         base_dataset=base_ds,
-        base_batch_size=base_batch_size,
         pre_transform=None,
         batch_transform=mT.Compose(batch, map_items=False, lazy=None),
         post_transform=mT.Compose(post, lazy=None),
         scipy_lazy=cfg.data.processing.backend.scipy_lazy,
+        resolve_io=cfg.data.processing.backend.resolve_io,
     )
     return val_ds
 
@@ -535,10 +534,13 @@ def get_cbr_ds(
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
 
-    cbr_ds = SampleTransformDataset(
+    cbr_ds = BatchTransformDataset(
         base_dataset=base_ds,
-        transform=mT.Compose(pre, lazy=None),
+        pre_transform=mT.Compose(pre, lazy=None),
+        batch_transform=None,
+        post_transform=None,
         scipy_lazy=cfg.data.processing.backend.scipy_lazy,
+        resolve_io=cfg.data.processing.backend.resolve_io,
     )
 
     n_samples = cfg.eval.cbr.n_samples

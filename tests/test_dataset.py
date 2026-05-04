@@ -13,6 +13,7 @@ Verifies that:
 """
 
 import pickle
+import warnings
 
 import numpy as np
 import pytest
@@ -20,11 +21,19 @@ import torch
 import monai.transforms as mT
 from monai.data import MetaTensor, PersistentDataset
 from omegaconf import OmegaConf
+from torchdata.stateful_dataloader import StatefulDataLoader
 
 from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
-from data.batch_transform import BatchTransformDataset, SampleTransformDataset
+from data.batch_transform import BatchTransformDataset
 from data.dataset import get_train_ds, get_val_ds, get_cbr_ds
+from data.transforms import (
+    AddRandomDerangementIndexB,
+    AddRandomPartnerIndexB,
+    DuplicateSamplesB,
+    RandomSpacingPartneredB,
+    SpacingB,
+)
 from data.wrappers import RepeatedDataset
 
 
@@ -359,14 +368,28 @@ class TestCorruptCache:
         for f in tmp_path.glob("*.meta.pt"):
             f.write_bytes(b"corrupt")
 
-        # should warn but not raise
-        import warnings
-
         with warnings.catch_warnings(record=True) as w:
             warnings.simplefilter("always")
             item = ds[0]
         assert any("Failed to load" in str(warning.message) for warning in w)
         assert "c1" in item
+
+    def test_missing_npy_triggers_recompute(self, tmp_path, rng):
+        data = _make_data(n=1, rng=rng)
+        ds = NpyPersistentDataset(
+            data, transform=_identity_transform(), cache_dir=tmp_path
+        )
+        _ = ds[0]
+
+        next(tmp_path.glob("*__c1.npy")).unlink()
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            item = ds[0]
+
+        assert any("Failed to load" in str(warning.message) for warning in w)
+        assert "c1" in item
+        assert "c2" in item
 
 
 
@@ -381,6 +404,7 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                     "backend": {
                         "memmap_dataset": memmap_dataset,
                         "scipy_lazy": scipy_lazy,
+                        "resolve_io": "z_slab",
                     },
                     "pairing": {
                         "mode": "derange",
@@ -419,13 +443,24 @@ def _write_dummy_metadata(tmp_path):
     return metadata_path
 
 
+class _ListBaseDataset:
+    def __init__(self, data):
+        self.data = data
+
+    def __getitem__(self, index):
+        return self.data[index]
+
+    def __len__(self):
+        return len(self.data)
+
+
 def _stub_base_ds(monkeypatch):
     base = [
         {"c1": make_metatensor((1, 16, 16, 16)), "c2": make_metatensor((1, 16, 16, 16))}
     ]
     monkeypatch.setattr(
         "data.dataset._get_base_ds",
-        lambda cfg, metadata, split: (base, ["c1", "c2"]),
+        lambda cfg, metadata, split: (_ListBaseDataset(base), ["c1", "c2"]),
     )
 
 
@@ -438,10 +473,11 @@ def test_train_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_train_ds(cfg=cfg, metadata_path=metadata_path, split="train", base_batch_size=1)
+    ds = get_train_ds(cfg=cfg, metadata_path=metadata_path, split="train")
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
+    assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
 
@@ -455,10 +491,11 @@ def test_val_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_val_ds(cfg=cfg, metadata_path=metadata_path, split="val", base_batch_size=1)
+    ds = get_val_ds(cfg=cfg, metadata_path=metadata_path, split="val")
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
+    assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
 
@@ -480,6 +517,82 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     )
 
     assert isinstance(ds, RepeatedDataset)
-    assert isinstance(ds.base_dataset, SampleTransformDataset)
+    assert isinstance(ds.base_dataset, BatchTransformDataset)
     assert ds.base_dataset.scipy_lazy is scipy_lazy
-    assert ds.base_dataset.transform.lazy is None
+    assert ds.base_dataset.resolve_io == "z_slab"
+    assert ds.base_dataset.pre_transform.lazy is None
+
+
+def _make_batch_transform_dataset():
+    base = []
+    for i in range(4):
+        base.append(
+            {
+                "c1": make_metatensor((1, 16, 16, 16), rng=np.random.default_rng(i)),
+                "c2": make_metatensor((1, 16, 16, 16), rng=np.random.default_rng(i + 10)),
+                "id": i,
+            }
+        )
+
+    batch_transforms = [
+        DuplicateSamplesB(repeats=2, key="patch_id"),
+        AddRandomDerangementIndexB(key="neg_idx"),
+        SpacingB(keys=["c1", "c2"], pixdim=[1.0, 1.0, 1.0], spacing_key="spacing"),
+    ]
+    post_transforms = [
+        mT.RandSpatialCropd(
+            keys=["c1", "c2"],
+            roi_size=[8, 8, 8],
+            random_size=False,
+            lazy=True,
+        ),
+        mT.ResizeWithPadOrCropd(
+            keys=["c1", "c2"],
+            spatial_size=[8, 8, 8],
+            lazy=True,
+        ),
+        mT.EnsureTyped(["c1", "c2"], track_meta=False),
+    ]
+    return BatchTransformDataset(
+        base_dataset=_ListBaseDataset(base),
+        pre_transform=None,
+        batch_transform=mT.Compose(batch_transforms, map_items=False, lazy=None),
+        post_transform=mT.Compose(post_transforms, lazy=None),
+        scipy_lazy=False,
+        resolve_io="z_slab",
+    )
+
+
+def _make_batch_transform_loader(num_workers, persistent_workers=False):
+    ds = _make_batch_transform_dataset()
+    return StatefulDataLoader(
+        ds,
+        batch_size=2,
+        shuffle=False,
+        collate_fn=ds.get_collate_fn(),
+        num_workers=num_workers,
+        persistent_workers=persistent_workers,
+        pin_memory=False,
+        drop_last=True,
+    )
+
+
+class TestBatchTransformDataLoader:
+    @pytest.mark.parametrize("num_workers", [0, 2])
+    def test_final_batch_schema_and_resolved_tensors(self, num_workers):
+        loader = _make_batch_transform_loader(num_workers=num_workers)
+        batch = next(iter(loader))
+
+        assert batch["c1"].shape == (4, 1, 8, 8, 8)
+        assert batch["c2"].shape == (4, 1, 8, 8, 8)
+        assert batch["neg_idx"].shape == (4,)
+        assert batch["patch_id"].shape == (4,)
+        assert batch["spacing"].shape == (4, 3)
+        assert torch.all((batch["neg_idx"] >= 0) & (batch["neg_idx"] < 4))
+
+    def test_persistent_workers_return_resolved_batches(self):
+        loader = _make_batch_transform_loader(num_workers=2, persistent_workers=True)
+        batch = next(iter(loader))
+
+        assert batch["c1"].shape == (4, 1, 8, 8, 8)
+        assert torch.all((batch["neg_idx"] >= 0) & (batch["neg_idx"] < 4))

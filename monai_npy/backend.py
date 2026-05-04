@@ -181,6 +181,7 @@ def scipy_resample(
     data: torch.Tensor,
     matrix: torch.Tensor,
     kwargs: dict | None = None,
+    resolve_io: str = "z_slab",
 ) -> torch.Tensor:
     """
     scipy-based replacement for ``monai.transforms.lazy.utils.resample``.
@@ -215,6 +216,7 @@ def scipy_resample(
     )
 
     kwargs = kwargs or {}
+    assert resolve_io in {"mmap", "z_slab"}, f"Unsupported resolve_io: {resolve_io}"
 
     # fall back for non-affine (DDF) transforms
     if not Affine.is_affine_shaped(matrix):
@@ -279,7 +281,7 @@ def scipy_resample(
         npy_path = data.meta.get("_npy_path", None)
         header_size = data.meta.get("_npy_header_size", None)
 
-    if npy_path is not None and spatial_rank == 3:
+    if resolve_io == "z_slab" and npy_path is not None and spatial_rank == 3:
         src_spatial = tuple(int(s) for s in data.shape[1:])  # (D, H, W)
         lo, hi = _compute_source_bbox(scipy_mat, scipy_off, output_shape, src_spatial)
         arr, origin = _read_npy_zslab(npy_path, int(header_size), data.shape, lo, hi)
@@ -354,9 +356,12 @@ class ScipyLazyBackend:
     threads with different backends.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, resolve_io: str = "z_slab") -> None:
+        assert resolve_io in {"mmap", "z_slab"}, f"Unsupported resolve_io: {resolve_io}"
+        self.resolve_io = resolve_io
+
         def _bound(data, matrix, kwargs=None):
-            return scipy_resample(data, matrix, kwargs)
+            return scipy_resample(data, matrix, kwargs, resolve_io=self.resolve_io)
 
         self._bound_resample = _bound
 
@@ -403,7 +408,7 @@ class ScipyLazyBackend:
 
 
 @contextmanager
-def scipy_lazy_backend():
+def scipy_lazy_backend(resolve_io: str = "z_slab"):
     """Functional alias for ``ScipyLazyBackend`` as a context manager."""
-    with ScipyLazyBackend():
+    with ScipyLazyBackend(resolve_io=resolve_io):
         yield

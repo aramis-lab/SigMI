@@ -50,4 +50,4 @@ limit_samples:
   val: null
   test: null
 
-patches_per_volume: 2
+patches_per_volume: 1

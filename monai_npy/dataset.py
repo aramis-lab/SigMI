@@ -36,7 +36,6 @@ import torch
 
 from monai.data.dataset import PersistentDataset
 from monai.data.meta_tensor import MetaTensor
-from monai.data.utils import pickle_hashing
 
 _SENTINEL_SUFFIX = ".meta.pt"
 _KEY_SEP = "__"  # separator between hash and key name in .npy filenames
@@ -68,10 +67,14 @@ def _save_sample(base: Path, item: dict) -> None:
             meta[f"{key}{_KEY_SEP}affine"] = val.affine
             meta[f"{key}{_KEY_SEP}applied"] = val.applied_operations
             meta[f"{key}{_KEY_SEP}is_metatensor"] = True
+            meta[f"{key}{_KEY_SEP}shape"] = tuple(int(v) for v in arr.shape)
+            meta[f"{key}{_KEY_SEP}dtype"] = str(arr.dtype)
         elif isinstance(val, torch.Tensor):
             arr = _tensor_to_numpy(val)
             npy_buffers[key] = arr
             meta[f"{key}{_KEY_SEP}is_metatensor"] = False
+            meta[f"{key}{_KEY_SEP}shape"] = tuple(int(v) for v in arr.shape)
+            meta[f"{key}{_KEY_SEP}dtype"] = str(arr.dtype)
         else:
             # strings, ints, lists, etc.
             meta[key] = val
@@ -123,11 +126,16 @@ def _load_sample(base: Path) -> dict:
             continue
         item[key] = val
 
-    # find all .npy files belonging to this hash
-    for npy_path in base.parent.glob(f"{base.name}{_KEY_SEP}*.npy"):
-        # extract the original key from the filename
-        suffix = npy_path.stem[len(base.name) + len(_KEY_SEP):]
-        key = suffix
+    tensor_key_suffix = f"{_KEY_SEP}is_metatensor"
+    tensor_keys = sorted(
+        key[: -len(tensor_key_suffix)]
+        for key in meta
+        if key.endswith(tensor_key_suffix)
+    )
+    assert tensor_keys, f"No tensor entries found in npy cache metadata: {base}"
+
+    for key in tensor_keys:
+        npy_path = base.parent / f"{base.name}{_KEY_SEP}{key}.npy"
 
         with warnings.catch_warnings():
             # torch.from_numpy warns about non-writable arrays from read-only memmaps;
@@ -136,10 +144,14 @@ def _load_sample(base: Path) -> dict:
             mmap = np.load(npy_path, mmap_mode="r")  # virtual mapping, no I/O yet
             tensor = torch.from_numpy(mmap)
 
-        is_metatensor = meta.get(f"{key}{_KEY_SEP}is_metatensor", False)
+        is_metatensor = meta[f"{key}{_KEY_SEP}is_metatensor"]
+        expected_shape = meta[f"{key}{_KEY_SEP}shape"]
+        expected_dtype = meta[f"{key}{_KEY_SEP}dtype"]
+        assert tuple(int(v) for v in mmap.shape) == tuple(expected_shape)
+        assert str(mmap.dtype) == expected_dtype
         if is_metatensor:
-            affine = meta.get(f"{key}{_KEY_SEP}affine", torch.eye(4, dtype=torch.float64))
-            applied = meta.get(f"{key}{_KEY_SEP}applied", [])
+            affine = meta[f"{key}{_KEY_SEP}affine"]
+            applied = meta[f"{key}{_KEY_SEP}applied"]
             mt = MetaTensor(tensor, affine=affine)
             mt.applied_operations = applied
             # Store file location for ScipyLazyBackend's targeted partial read.

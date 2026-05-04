@@ -1,10 +1,11 @@
 pairing:
   mode: partner # derange | partner
-  within_volume: true
+  within_volume: false
 
 backend:
   memmap_dataset: true
   scipy_lazy: true
+  resolve_io: z_slab # mmap | z_slab
 
 spacing:
   mode: disc # const | disc | cont
