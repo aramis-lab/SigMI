@@ -8,6 +8,7 @@ class Discriminator(nn.Module):
         super().__init__()
 
         emb_dim = cfg.discriminator.embedding_dim
+        self.normalize_embeddings = cfg.discriminator.normalize_embeddings
         mlp_hidden_dim = cfg.discriminator.mlp.hidden_dim
         mlp_dropout = cfg.discriminator.mlp.dropout
 
@@ -47,7 +48,10 @@ class Discriminator(nn.Module):
         use this for all modalities
         """
         # imgs: (B, C, H, W, D)
-        return self.encoder(imgs)  # (B, emb_dim)
+        emb = self.encoder(imgs)  # (B, emb_dim)
+        if self.normalize_embeddings:
+            emb = emb / torch.linalg.vector_norm(emb, dim=-1, keepdim=True)
+        return emb
 
     def discriminate(self, a, b):
         # a, b: (B, emb_dim)

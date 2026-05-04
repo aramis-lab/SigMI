@@ -4,12 +4,18 @@ import lightning as L
 import torch
 import torch.nn.functional as F
 from torchmetrics.classification import BinaryAccuracy, BinaryPrecision, BinaryRecall
+from torchmetrics.functional.classification import (
+    binary_accuracy,
+    binary_precision,
+    binary_recall,
+)
 
 from train.log import (
     log_batch_viz,
 )
 from discriminator.model import Discriminator
 from train.gradients import discriminator_gradient_norms
+from utils.spacing import spacing_to_name
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +45,21 @@ def _build_pairs(emb_1, emb_2, neg_indices):
     return pair_emb_1, pair_emb_2, labels, emb_1_indices, emb_2_indices
 
 
+def _compute_binary_metrics(pred_p_paired, labels, per_pair_bce_loss):
+    """
+    compute the small validation metric bundle from pairwise predictions.
+    this mirrors the global torchmetrics values, with bce averaged per bucket.
+    """
+    target = labels.long()
+
+    return {
+        "bce_loss": per_pair_bce_loss.mean(),
+        "accuracy": binary_accuracy(pred_p_paired, target),
+        "precision": binary_precision(pred_p_paired, target),
+        "recall": binary_recall(pred_p_paired, target),
+    }
+
+
 class DiscriminatorTrainer(L.LightningModule):
     def __init__(self, cfg, discriminator: Discriminator):
         super().__init__()
@@ -50,6 +71,7 @@ class DiscriminatorTrainer(L.LightningModule):
         self.val_accuracy = BinaryAccuracy()
         self.val_precision = BinaryPrecision()
         self.val_recall = BinaryRecall()
+        self.val_spacing_outputs = []
 
         assert cfg.train.train_loader_kwargs.batch_size > 1, "batch size must be > 1"
 
@@ -146,12 +168,25 @@ class DiscriminatorTrainer(L.LightningModule):
             emb_c1, emb_c2, neg_idx
         )
         pred_p_paired = self.discriminator.discriminate(pair_emb_c1, pair_emb_c2)
-        bce_loss = F.binary_cross_entropy(pred_p_paired, labels)
+        per_pair_bce_loss = F.binary_cross_entropy(
+            pred_p_paired,
+            labels,
+            reduction="none",
+        )
+        bce_loss = per_pair_bce_loss.mean()
 
         labels_int = labels.long()
         self.val_accuracy(pred_p_paired, labels_int)
         self.val_precision(pred_p_paired, labels_int)
         self.val_recall(pred_p_paired, labels_int)
+        self.val_spacing_outputs.append(
+            {
+                "pred_p_paired": pred_p_paired.detach().cpu(),
+                "labels": labels.detach().cpu(),
+                "per_pair_bce_loss": per_pair_bce_loss.detach().cpu(),
+                "spacing": batch["spacing"][indices_1].detach().cpu(),
+            }
+        )
 
         self.log(
             "val/bce_loss",
@@ -187,6 +222,57 @@ class DiscriminatorTrainer(L.LightningModule):
             )
 
         return bce_loss
+
+    def on_validation_epoch_end(self):
+        if self.trainer.sanity_checking:
+            self.val_spacing_outputs.clear()
+            return
+
+        if len(self.val_spacing_outputs) == 0:
+            return
+
+        pred_p_paired = torch.cat(
+            [output["pred_p_paired"] for output in self.val_spacing_outputs],
+            dim=0,
+        )
+        labels = torch.cat(
+            [output["labels"] for output in self.val_spacing_outputs],
+            dim=0,
+        )
+        per_pair_bce_loss = torch.cat(
+            [output["per_pair_bce_loss"] for output in self.val_spacing_outputs],
+            dim=0,
+        )
+        spacing = torch.cat(
+            [output["spacing"] for output in self.val_spacing_outputs],
+            dim=0,
+        )
+
+        spacing_metric_log = {}
+        unique_spacings = torch.unique(spacing, dim=0)
+        for spacing_value in unique_spacings:
+            spacing_mask = (spacing == spacing_value).all(dim=1)
+            metrics = _compute_binary_metrics(
+                pred_p_paired[spacing_mask],
+                labels[spacing_mask],
+                per_pair_bce_loss[spacing_mask],
+            )
+            spacing_key = spacing_to_name(spacing_value)
+            for metric_name, metric_value in metrics.items():
+                spacing_metric_log[f"val/by_spacing/{spacing_key}/{metric_name}"] = (
+                    metric_value
+                )
+            spacing_metric_log[f"val/by_spacing/{spacing_key}/n_pairs"] = (
+                spacing_mask.sum()
+            )
+
+        self.log_dict(
+            spacing_metric_log,
+            prog_bar=False,
+            logger=True,
+            sync_dist=True,
+        )
+        self.val_spacing_outputs.clear()
 
     def on_validation_end(self):
         if self.trainer.sanity_checking:

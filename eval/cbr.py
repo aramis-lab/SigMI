@@ -11,13 +11,10 @@ from utils.determinism import (
     make_worker_init_fn,
     seed_dataset_transforms,
 )
+from utils.spacing import spacing_to_name
 
 
 logger = logging.getLogger(__name__)
-
-
-def _spacing_to_name(spacing):
-    return "x".join(str(float(x)).replace(".", "p") for x in spacing)
 
 
 def _encode_dataset(
@@ -153,7 +150,7 @@ def _retrieval_metrics_for_probs_matrix(probs_matrix: torch.Tensor, top_ks):
 
 
 def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
-    spacing_name = _spacing_to_name(spacing)
+    spacing_name = spacing_to_name(spacing)
     dataset = get_cbr_ds(
         cfg=cfg,
         metadata_path=metadata_path,
@@ -227,7 +224,7 @@ def run_cbr_eval(cfg, model, metadata_path, wandb_run):
         leave=True,
     )
     for spacing in spacing_iter:
-        spacing_name = _spacing_to_name(spacing)
+        spacing_name = spacing_to_name(spacing)
         spacing_iter.set_postfix_str(spacing_name)
         logger.info(f"Running CBR eval at spacing={spacing}")
         eval_outputs = _evaluate_single_spacing(
