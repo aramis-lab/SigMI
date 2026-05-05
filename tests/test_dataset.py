@@ -488,7 +488,12 @@ def test_train_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_train_ds(cfg=cfg, metadata_path=metadata_path, split="train")
+    ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
@@ -506,13 +511,53 @@ def test_val_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_val_ds(cfg=cfg, metadata_path=metadata_path, split="val")
+    ds = get_val_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="val",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
     assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+
+
+def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.data.processing.grouping.group_size = -1
+    cfg.train.train_loader_kwargs.batch_size = 64
+    cfg.train.val_loader_kwargs.batch_size = 8
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    train_ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.train.train_loader_kwargs.batch_size,
+    )
+    val_ds = get_val_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="val",
+        group_size=cfg.train.val_loader_kwargs.batch_size,
+    )
+
+    train_group = next(
+        transform
+        for transform in train_ds.batch_transform.transforms
+        if isinstance(transform, AddGroupIndexB)
+    )
+    val_group = next(
+        transform
+        for transform in val_ds.batch_transform.transforms
+        if isinstance(transform, AddGroupIndexB)
+    )
+    assert train_group.group_size == 64
+    assert val_group.group_size == 8
 
 
 @pytest.mark.parametrize("memmap_dataset", [False, True])

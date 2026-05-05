@@ -44,8 +44,22 @@ def _get_dataloaders(cfg):
         create_metadata(cfg, metadata_path)
 
     # datasets
-    train_ds = get_train_ds(cfg, metadata_path, split="train")
-    val_ds = get_val_ds(cfg, metadata_path, split="val")
+    configured_group_size = cfg.data.processing.grouping.group_size
+    train_group_size = configured_group_size
+    val_group_size = configured_group_size
+    if configured_group_size == -1:
+        train_group_size = cfg.train.train_loader_kwargs.batch_size
+        val_group_size = cfg.train.val_loader_kwargs.batch_size
+    assert (
+        cfg.train.train_loader_kwargs.batch_size % train_group_size == 0
+    ), f"train batch_size must be divisible by group_size ({train_group_size})"
+    assert (
+        cfg.train.val_loader_kwargs.batch_size % val_group_size == 0
+    ), f"val batch_size must be divisible by group_size ({val_group_size})"
+    train_ds = get_train_ds(
+        cfg, metadata_path, split="train", group_size=train_group_size
+    )
+    val_ds = get_val_ds(cfg, metadata_path, split="val", group_size=val_group_size)
     seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
     seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 

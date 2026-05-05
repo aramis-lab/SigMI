@@ -261,7 +261,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     return ds, image_keys
 
 
-def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group_size):
     """
     dataset for training a discriminator
     """
@@ -270,20 +270,12 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-    group_size = (
-        cfg.train.train_loader_kwargs.batch_size
-        if cfg.data.processing.grouping.group_size == -1
-        else cfg.data.processing.grouping.group_size
-    )
     keep_volume_patches_together = (
         cfg.data.processing.grouping.keep_volume_patches_together
     )
     assert (
         cfg.train.train_loader_kwargs.batch_size % group_size == 0
     ), f"train batch_size must be divisible by group_size ({group_size})"
-    assert (
-        cfg.train.val_loader_kwargs.batch_size % group_size == 0
-    ), f"val batch_size must be divisible by group_size ({group_size})"
     if keep_volume_patches_together:
         assert (
             group_size % cfg.data.patches_per_volume == 0
@@ -415,7 +407,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     return train_ds
 
 
-def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group_size):
     """
     dataset for validation during training of a discriminator
     """
@@ -423,17 +415,9 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-    group_size = (
-        cfg.train.val_loader_kwargs.batch_size
-        if cfg.data.processing.grouping.group_size == -1
-        else cfg.data.processing.grouping.group_size
-    )
     keep_volume_patches_together = (
         cfg.data.processing.grouping.keep_volume_patches_together
     )
-    assert (
-        cfg.train.train_loader_kwargs.batch_size % group_size == 0
-    ), f"train batch_size must be divisible by group_size ({group_size})"
     assert (
         cfg.train.val_loader_kwargs.batch_size % group_size == 0
     ), f"val batch_size must be divisible by group_size ({group_size})"
