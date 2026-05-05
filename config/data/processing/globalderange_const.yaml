@@ -1,5 +1,6 @@
 grouping:
-  group_size: ${train.val_loader_kwargs.batch_size}
+  # -1 means one group over the full loader batch, separately resolved for train/val.
+  group_size: -1
   keep_volume_patches_together: false
 
 neg_construction:

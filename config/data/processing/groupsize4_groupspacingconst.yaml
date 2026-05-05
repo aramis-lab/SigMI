@@ -1,0 +1,40 @@
+grouping:
+  group_size: 4
+  keep_volume_patches_together: false
+
+neg_construction:
+  mode: random # derange | random
+  random:
+    n_negatives_per_positive: 1
+
+backend:
+  memmap_dataset: true
+  scipy_lazy: true
+  resolve_io: z_slab # mmap | z_slab
+
+spacing:
+  mode: disc # const | disc | cont
+  const:
+    pixdim: [2.0, 2.0, 2.0]
+  disc:
+    pixdims:
+      - [0.75, 0.75, 0.75]
+      - [1.0, 1.0, 1.0]
+      - [1.5, 1.5, 1.5]
+      - [2.0, 2.0, 2.0]
+      - [3.0, 3.0, 3.0]
+      - [5.0, 5.0, 5.0]
+      - [8.0, 8.0, 8.0]
+    group_equal: true
+  cont:
+    pixdim_min: [0.75, 0.75, 0.75]
+    pixdim_max: [8.0, 8.0, 8.0]
+    group_equal: true
+    isotropic: true
+
+patch_size: [32, 32, 32]
+
+train_aug:
+  rand_flip_prob: 0.5
+  rand_rotate90_prob: 0.5
+  rand_rotate90_max_k: 3

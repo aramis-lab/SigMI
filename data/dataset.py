@@ -270,7 +270,11 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-    group_size = cfg.data.processing.grouping.group_size
+    group_size = (
+        cfg.train.train_loader_kwargs.batch_size
+        if cfg.data.processing.grouping.group_size == -1
+        else cfg.data.processing.grouping.group_size
+    )
     keep_volume_patches_together = (
         cfg.data.processing.grouping.keep_volume_patches_together
     )
@@ -419,7 +423,11 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-    group_size = cfg.data.processing.grouping.group_size
+    group_size = (
+        cfg.train.val_loader_kwargs.batch_size
+        if cfg.data.processing.grouping.group_size == -1
+        else cfg.data.processing.grouping.group_size
+    )
     keep_volume_patches_together = (
         cfg.data.processing.grouping.keep_volume_patches_together
     )
