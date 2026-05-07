@@ -167,8 +167,11 @@ def log_model_info(discriminator: "Discriminator", patch_size: list):
             hooks.append(module.register_forward_hook(_post_hook))
 
     dummy = torch.zeros(1, 1, *patch_size)
+    was_training = discriminator.training
+    discriminator.eval()
     with torch.no_grad():
         emb = discriminator.encode(dummy)
+    discriminator.train(was_training)
 
     for h in hooks:
         h.remove()
