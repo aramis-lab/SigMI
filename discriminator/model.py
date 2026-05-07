@@ -1,6 +1,142 @@
 import torch
 import torch.nn as nn
 import monai
+from monai.networks.nets.efficientnet import efficientnet_params
+
+DENSENET_ENCODERS = {
+    "densenet121": monai.networks.nets.DenseNet121,
+    "densenet169": monai.networks.nets.DenseNet169,
+    "densenet201": monai.networks.nets.DenseNet201,
+    "densenet264": monai.networks.nets.DenseNet264,
+}
+
+RESNET_ENCODERS = {
+    "resnet10": monai.networks.nets.resnet10,
+    "resnet18": monai.networks.nets.resnet18,
+    "resnet34": monai.networks.nets.resnet34,
+    "resnet50": monai.networks.nets.resnet50,
+    "resnet101": monai.networks.nets.resnet101,
+    "resnet152": monai.networks.nets.resnet152,
+    "resnet200": monai.networks.nets.resnet200,
+}
+
+SENET_ENCODERS = {
+    "seresnet50": monai.networks.nets.SEResNet50,
+    "seresnet101": monai.networks.nets.SEResNet101,
+    "seresnet152": monai.networks.nets.SEResNet152,
+    "seresnext50": monai.networks.nets.SEResNext50,
+    "seresnext101": monai.networks.nets.SEResNext101,
+    "senet154": monai.networks.nets.SENet154,
+}
+
+VIT_PRESETS = {
+    "vit_tiny": (192, 768, 12, 3),
+    "vit_small": (384, 1536, 12, 6),
+    "vit_base": (768, 3072, 12, 12),
+}
+
+EFFICIENTNETBN_ENCODERS = {
+    model_name.replace("efficientnet-", "efficientnetbn_"): model_name
+    for model_name in efficientnet_params
+}
+
+
+class TupleFirst(nn.Module):
+    """unwrap monai modules that return an output plus auxiliary state.
+
+    the discriminator only wants the embedding tensor.
+    """
+
+    def __init__(self, module):
+        super().__init__()
+        self.module = module
+
+    def forward(self, x):
+        out = self.module(x)
+        return out[0]
+
+
+def _build_efficientnetbn_encoder(encoder_cfg, emb_dim):
+    """
+    use this over monai efficientnetbn frontend to reduce stride a bit.
+    otherwise it would downsample too much for small patches
+    """
+    model_name = EFFICIENTNETBN_ENCODERS[encoder_cfg.type]
+    width_coefficient, depth_coefficient, _, dropout_rate, drop_connect_rate = (
+        efficientnet_params[model_name]
+    )
+    return monai.networks.nets.EfficientNet(
+        blocks_args_str=encoder_cfg.efficientnetbn.blocks_args_str,
+        spatial_dims=3,
+        in_channels=1,
+        num_classes=emb_dim,
+        width_coefficient=width_coefficient,
+        depth_coefficient=depth_coefficient,
+        dropout_rate=dropout_rate,
+        image_size=encoder_cfg.efficientnetbn.img_size,
+        drop_connect_rate=drop_connect_rate,
+    )
+
+
+def _build_vit_encoder(encoder_cfg, emb_dim):
+    hidden_size, mlp_dim, num_layers, num_heads = VIT_PRESETS[encoder_cfg.type]
+    return TupleFirst(
+        monai.networks.nets.ViT(
+            in_channels=1,
+            img_size=encoder_cfg.vit.img_size,
+            patch_size=encoder_cfg.vit.patch_size,
+            hidden_size=hidden_size,
+            mlp_dim=mlp_dim,
+            num_layers=num_layers,
+            num_heads=num_heads,
+            classification=True,
+            num_classes=emb_dim,
+            dropout_rate=encoder_cfg.vit.dropout,
+            spatial_dims=3,
+            qkv_bias=encoder_cfg.vit.qkv_bias,
+        )
+    )
+
+
+def build_encoder(encoder_cfg, emb_dim):
+    """build the configured 3d monai backbone as an embedding model.
+
+    all returned modules map (b, 1, h, w, d) directly to (b, emb_dim).
+    """
+    if encoder_cfg.type in DENSENET_ENCODERS:
+        encoder = DENSENET_ENCODERS[encoder_cfg.type](
+            spatial_dims=3,
+            in_channels=1,
+            out_channels=emb_dim,
+            pretrained=encoder_cfg.pretrained,
+        )
+        if encoder_cfg.densenet.no_max_pool:
+            encoder.features.pool0 = nn.Identity()
+        return encoder
+
+    if encoder_cfg.type in RESNET_ENCODERS:
+        return RESNET_ENCODERS[encoder_cfg.type](
+            spatial_dims=3,
+            n_input_channels=1,
+            num_classes=emb_dim,
+            pretrained=encoder_cfg.pretrained,
+        )
+
+    if encoder_cfg.type in EFFICIENTNETBN_ENCODERS:
+        return _build_efficientnetbn_encoder(encoder_cfg, emb_dim)
+
+    if encoder_cfg.type in SENET_ENCODERS:
+        return SENET_ENCODERS[encoder_cfg.type](
+            spatial_dims=3,
+            in_channels=1,
+            num_classes=emb_dim,
+            pretrained=encoder_cfg.pretrained,
+        )
+
+    if encoder_cfg.type in VIT_PRESETS:
+        return _build_vit_encoder(encoder_cfg, emb_dim)
+
+    raise ValueError(f"Unsupported encoder type: {encoder_cfg.type}")
 
 
 class Discriminator(nn.Module):
@@ -13,14 +149,7 @@ class Discriminator(nn.Module):
         mlp_dropout = cfg.discriminator.mlp.dropout
 
         # encoder
-        if cfg.discriminator.encoder.type == "densenet121":
-            self.encoder = monai.networks.nets.DenseNet121(
-                spatial_dims=3,
-                in_channels=1,
-                out_channels=emb_dim,
-            )
-        else:
-            raise ValueError(f"Unsupported encoder type: {emb_dim}")
+        self.encoder = build_encoder(cfg.discriminator.encoder, emb_dim)
 
         # discriminator head
         self.disc_head = nn.Sequential(

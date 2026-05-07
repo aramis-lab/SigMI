@@ -1,0 +1,111 @@
+import pytest
+import torch
+from omegaconf import OmegaConf
+
+from discriminator.model import (
+    DENSENET_ENCODERS,
+    EFFICIENTNETBN_ENCODERS,
+    RESNET_ENCODERS,
+    SENET_ENCODERS,
+    VIT_PRESETS,
+    Discriminator,
+)
+
+
+def _cfg(encoder_type, img_size):
+    return OmegaConf.create(
+        {
+            "discriminator": {
+                "embedding_dim": 13,
+                "normalize_embeddings": False,
+                "mlp": {
+                    "dropout": 0.0,
+                    "hidden_dim": 13,
+                },
+                "encoder": {
+                    "type": encoder_type,
+                    "pretrained": False,
+                    "densenet": {
+                        "no_max_pool": img_size == 16,
+                    },
+                    "efficientnetbn": {
+                        "img_size": img_size,
+                        "blocks_args_str": [
+                            "r1_k3_s11_e1_i32_o16_se0.25",
+                            "r2_k3_s11_e6_i16_o24_se0.25",
+                            "r2_k5_s11_e6_i24_o40_se0.25",
+                            "r3_k3_s22_e6_i40_o80_se0.25",
+                            "r3_k5_s11_e6_i80_o112_se0.25",
+                            "r4_k5_s11_e6_i112_o192_se0.25",
+                            "r1_k3_s11_e6_i192_o320_se0.25",
+                        ],
+                    },
+                    "vit": {
+                        "img_size": img_size,
+                        "patch_size": 8,
+                        "dropout": 0.0,
+                        "qkv_bias": False,
+                    },
+                },
+            }
+        }
+    )
+
+
+@pytest.mark.parametrize("img_size", [16, 32, 64])
+@pytest.mark.parametrize(
+    "encoder_type",
+    ["densenet121", "resnet10", "efficientnetbn_b0", "seresnet50", "vit_tiny"],
+)
+def test_encoder_backbone_outputs_embedding_dim(encoder_type, img_size):
+    torch.set_num_threads(1)
+    model = Discriminator(_cfg(encoder_type, img_size)).eval()
+    imgs = torch.randn(1, 1, img_size, img_size, img_size)
+
+    with torch.no_grad():
+        emb = model.encode(imgs)
+
+    assert emb.shape == (1, 13)
+
+
+def test_all_configured_encoder_variants_are_exposed():
+    encoder_types = (
+        set(DENSENET_ENCODERS)
+        | set(RESNET_ENCODERS)
+        | set(EFFICIENTNETBN_ENCODERS)
+        | set(SENET_ENCODERS)
+        | set(VIT_PRESETS)
+    )
+
+    assert encoder_types == {
+        "densenet121",
+        "densenet169",
+        "densenet201",
+        "densenet264",
+        "resnet10",
+        "resnet18",
+        "resnet34",
+        "resnet50",
+        "resnet101",
+        "resnet152",
+        "resnet200",
+        "efficientnetbn_b0",
+        "efficientnetbn_b1",
+        "efficientnetbn_b2",
+        "efficientnetbn_b3",
+        "efficientnetbn_b4",
+        "efficientnetbn_b5",
+        "efficientnetbn_b6",
+        "efficientnetbn_b7",
+        "efficientnetbn_b8",
+        "efficientnetbn_l2",
+        "seresnet50",
+        "seresnet101",
+        "seresnet152",
+        "seresnext50",
+        "seresnext101",
+        "senet154",
+        "vit_tiny",
+        "vit_small",
+        "vit_base",
+    }

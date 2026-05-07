@@ -200,7 +200,7 @@ def _get_profiler(cfg, output_dir):
     return AdvancedProfiler(dirpath=output_dir / "profiler", filename="cprofile")
 
 
-@hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
+@hydra.main(version_base="1.3", config_path=str(Path(__file__).parent / "config"), config_name="pipeline")
 def main(cfg):
     with log_traceback_and_finish_wandb(
         logger=logger,

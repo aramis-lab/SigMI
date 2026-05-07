@@ -42,3 +42,26 @@ Note that while this always uses hydra's multirun mechanism, it can also be used
 
 - only code files tracked by git are copied, so any untracked code files have to be `git add`ed.
   - keep in mind this includes renamed files
+
+### Restart a job from a multirun snapshot
+
+If a SLURM job is interrupted and needs to be restarted, run it directly from
+the snapshot directory — **not** from the project root. The config is read from
+the snapshot's own `config/` directory, so it reflects the code as it was when
+the run was submitted. Config files in the snapshot are frozen; any changes to
+hyperparameters must be passed as CLI overrides.
+
+```bash
+cd outputs_multirun/<run_id>/code_snapshot
+pixi run python train_discriminator.py \
+    -m \
+    run.name=<original_run_name> \
+    train.resume.enabled=true \
+    train.resume.ckpt_path=<path/to/checkpoint.ckpt> \
+    [other overrides...]
+```
+
+This starts a run that resumes from the given checkpoint. Because the config is
+sourced from the snapshot, all architecture and data processing settings are
+identical to the original run. Use CLI overrides for anything that differs (e.g.
+number of epochs, learning rate schedule).

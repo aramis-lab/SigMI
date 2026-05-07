@@ -58,7 +58,7 @@ def _get_model(cfg):
     return model
 
 
-@hydra.main(version_base="1.3", config_path="config", config_name="pipeline")
+@hydra.main(version_base="1.3", config_path=str(Path(__file__).parent / "config"), config_name="pipeline")
 def main(cfg):
     with log_traceback_and_finish_wandb(
         logger=logger,
