@@ -13,7 +13,7 @@ from lightning.pytorch.profilers import AdvancedProfiler
 from omegaconf import OmegaConf
 
 from data.dataset import get_train_ds, get_val_ds, create_metadata
-from discriminator.model import Discriminator
+from discriminator.model import Discriminator, log_model_info
 from train.trainer import DiscriminatorTrainer
 from utils.determinism import (
     make_torch_generator,
@@ -105,6 +105,7 @@ def _get_dataloaders(cfg):
 
 def _get_model(cfg):
     pytorch_module = Discriminator(cfg)
+    log_model_info(pytorch_module, cfg.data.processing.patch_size)
     lightning_module = DiscriminatorTrainer(cfg=cfg, discriminator=pytorch_module)
     return lightning_module
 

@@ -1,7 +1,11 @@
+import logging
+
 import torch
 import torch.nn as nn
 import monai
 from monai.networks.nets.efficientnet import efficientnet_params
+
+logger = logging.getLogger(__name__)
 
 DENSENET_ENCODERS = {
     "densenet121": monai.networks.nets.DenseNet121,
@@ -137,6 +141,45 @@ def build_encoder(encoder_cfg, emb_dim):
         return _build_vit_encoder(encoder_cfg, emb_dim)
 
     raise ValueError(f"Unsupported encoder type: {encoder_cfg.type}")
+
+
+def log_model_info(discriminator: "Discriminator", patch_size: list):
+    total_params = sum(p.numel() for p in discriminator.parameters())
+    encoder_params = sum(p.numel() for p in discriminator.encoder.parameters())
+    head_params = sum(p.numel() for p in discriminator.disc_head.parameters())
+    logger.info(
+        f"model params | total={total_params:,} | encoder={encoder_params:,} | head={head_params:,}"
+    )
+
+    pre_pool_shapes = []
+    post_pool_shapes = []
+
+    def _pre_hook(module, args):
+        pre_pool_shapes.append(tuple(args[0].shape))
+
+    def _post_hook(module, args, output):
+        post_pool_shapes.append(tuple(output.shape))
+
+    hooks = []
+    for module in discriminator.encoder.modules():
+        if isinstance(module, nn.AdaptiveAvgPool3d):
+            hooks.append(module.register_forward_pre_hook(_pre_hook))
+            hooks.append(module.register_forward_hook(_post_hook))
+
+    dummy = torch.zeros(1, 1, *patch_size)
+    with torch.no_grad():
+        emb = discriminator.encode(dummy)
+
+    for h in hooks:
+        h.remove()
+
+    if pre_pool_shapes:
+        logger.info(
+            f"encoder dims | pre_pool={list(pre_pool_shapes[-1])} "
+            f"| post_pool={list(post_pool_shapes[-1])} | embedding={list(emb.shape)}"
+        )
+    else:
+        logger.info(f"encoder dims | no adaptive pooling | embedding={list(emb.shape)}")
 
 
 class Discriminator(nn.Module):
