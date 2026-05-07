@@ -1,5 +1,5 @@
 defaults:
-  - processing: group_discdep
+  - processing: groupsize2_groupspacingconst
   - _self_
 
 # in
