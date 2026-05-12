@@ -143,17 +143,19 @@ def build_encoder(encoder_cfg, in_channels, out_dim):
     raise ValueError(f"Unsupported encoder type: {encoder_cfg.type}")
 
 
-def _build_disc_head(emb_dim, mlp_hidden_dim, mlp_dropout):
-    return nn.Sequential(
-        nn.Linear(in_features=emb_dim * 2, out_features=mlp_hidden_dim),
-        nn.ReLU(inplace=True),
-        nn.Dropout(mlp_dropout),
-        nn.Linear(in_features=mlp_hidden_dim, out_features=mlp_hidden_dim),
-        nn.ReLU(inplace=True),
-        nn.Dropout(mlp_dropout),
-        nn.Linear(in_features=mlp_hidden_dim, out_features=1),
-        nn.Sigmoid(),
-    )
+def _build_disc_head(emb_dim, mlp_hidden_dims, mlp_dropout):
+    assert len(mlp_hidden_dims) > 0, "mlp.hidden_dims must contain at least one dim"
+
+    layers = []
+    in_dim = emb_dim * 2
+    for hidden_dim in mlp_hidden_dims:
+        layers.append(nn.Linear(in_features=in_dim, out_features=hidden_dim))
+        layers.append(nn.ReLU(inplace=True))
+        layers.append(nn.Dropout(mlp_dropout))
+        in_dim = hidden_dim
+    layers.append(nn.Linear(in_features=in_dim, out_features=1))
+    layers.append(nn.Sigmoid())
+    return nn.Sequential(*layers)
 
 
 def _normalize_embeddings(emb):
@@ -225,7 +227,7 @@ class SharedEmbeddingDiscriminator(nn.Module):
         super().__init__()
 
         emb_dim = cfg.discriminator.embedding_dim
-        mlp_hidden_dim = cfg.discriminator.mlp.hidden_dim
+        mlp_hidden_dims = cfg.discriminator.mlp.hidden_dims
         mlp_dropout = cfg.discriminator.mlp.dropout
         self.normalize_embeddings = cfg.discriminator.normalize_embeddings
         self.encoder = build_encoder(
@@ -233,7 +235,7 @@ class SharedEmbeddingDiscriminator(nn.Module):
             in_channels=1,
             out_dim=emb_dim,
         )
-        self.disc_head = _build_disc_head(emb_dim, mlp_hidden_dim, mlp_dropout)
+        self.disc_head = _build_disc_head(emb_dim, mlp_hidden_dims, mlp_dropout)
 
     def encode_multiple(self, multiple_imgs):
         # list_of_imgs: sequence of (B, C, H, W, D)

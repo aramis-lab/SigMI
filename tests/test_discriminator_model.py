@@ -14,7 +14,10 @@ from discriminator.model import (
 )
 
 
-def _cfg(encoder_type, img_size, architecture="shared_embedding"):
+def _cfg(encoder_type, img_size, architecture="shared_embedding", mlp_hidden_dims=None):
+    if mlp_hidden_dims is None:
+        mlp_hidden_dims = [13, 13]
+
     return OmegaConf.create(
         {
             "discriminator": {
@@ -23,7 +26,7 @@ def _cfg(encoder_type, img_size, architecture="shared_embedding"):
                 "normalize_embeddings": False,
                 "mlp": {
                     "dropout": 0.0,
-                    "hidden_dim": 13,
+                    "hidden_dims": mlp_hidden_dims,
                 },
                 "encoder": {
                     "type": encoder_type,
@@ -95,6 +98,19 @@ def test_paired_channel_discriminator_scores_image_pairs_directly():
     assert not hasattr(model, "encode")
     assert not hasattr(model, "encode_multiple")
     assert pred.shape == (2, 1)
+
+
+def test_shared_embedding_disc_head_uses_configured_hidden_dims():
+    model = Discriminator(
+        _cfg("densenet121", 16, mlp_hidden_dims=[17, 7, 3])
+    ).eval()
+
+    linear_layers = [
+        module for module in model.disc_head if isinstance(module, torch.nn.Linear)
+    ]
+
+    assert [layer.in_features for layer in linear_layers] == [26, 17, 7, 3]
+    assert [layer.out_features for layer in linear_layers] == [17, 7, 3, 1]
 
 
 def test_all_configured_encoder_variants_are_exposed():
