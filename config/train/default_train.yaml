@@ -60,6 +60,10 @@ checkpoint:
       mode: max
       save_top_k: 1
       filename: "best-val_precision-{step}-{val/precision:.4f}"
+    - monitor: val/auroc
+      mode: max
+      save_top_k: 1
+      filename: "best-val_auroc-{step}-{val/auroc:.4f}"
 
 early_stopping:
   # this just runs on end of val, no need for every n steps

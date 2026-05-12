@@ -3,9 +3,15 @@ import logging
 import lightning as L
 import torch
 import torch.nn.functional as F
-from torchmetrics.classification import BinaryAccuracy, BinaryPrecision, BinaryRecall
+from torchmetrics.classification import (
+    BinaryAccuracy,
+    BinaryAUROC,
+    BinaryPrecision,
+    BinaryRecall,
+)
 from torchmetrics.functional.classification import (
     binary_accuracy,
+    binary_auroc,
     binary_precision,
     binary_recall,
 )
@@ -64,6 +70,7 @@ def _compute_binary_metrics(pred_p_paired, labels, per_pair_bce_loss):
         "accuracy": binary_accuracy(pred_p_paired, target),
         "precision": binary_precision(pred_p_paired, target),
         "recall": binary_recall(pred_p_paired, target),
+        "auroc": binary_auroc(pred_p_paired, target),
     }
 
 
@@ -78,6 +85,7 @@ class DiscriminatorTrainer(L.LightningModule):
         self.val_accuracy = BinaryAccuracy()
         self.val_precision = BinaryPrecision()
         self.val_recall = BinaryRecall()
+        self.val_auroc = BinaryAUROC()
         self.val_spacing_outputs = []
 
         assert cfg.train.train_loader_kwargs.batch_size > 1, "batch size must be > 1"
@@ -214,6 +222,7 @@ class DiscriminatorTrainer(L.LightningModule):
         self.val_accuracy(pred_p_paired, labels_int)
         self.val_precision(pred_p_paired, labels_int)
         self.val_recall(pred_p_paired, labels_int)
+        self.val_auroc(pred_p_paired, labels_int)
         self.val_spacing_outputs.append(
             {
                 "pred_p_paired": pred_p_paired.detach().cpu(),
@@ -243,6 +252,11 @@ class DiscriminatorTrainer(L.LightningModule):
         self.log(
             "val/recall",
             self.val_recall,
+            batch_size=batch_size,
+        )
+        self.log(
+            "val/auroc",
+            self.val_auroc,
             batch_size=batch_size,
         )
 
@@ -287,9 +301,11 @@ class DiscriminatorTrainer(L.LightningModule):
         unique_spacings = torch.unique(spacing, dim=0)
         for spacing_value in unique_spacings:
             spacing_mask = (spacing == spacing_value).all(dim=1)
+            spacing_pred_p_paired = pred_p_paired[spacing_mask]
+            spacing_labels = labels[spacing_mask]
             metrics = _compute_binary_metrics(
-                pred_p_paired[spacing_mask],
-                labels[spacing_mask],
+                spacing_pred_p_paired,
+                spacing_labels,
                 per_pair_bce_loss[spacing_mask],
             )
             spacing_key = spacing_to_name(spacing_value)
