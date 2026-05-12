@@ -23,7 +23,7 @@ val_loader_kwargs:
 trainer_kwargs:
   max_steps: 30000
   check_val_every_n_epoch: null # step based instead of epoch based
-  val_check_interval: 100
+  val_check_interval: 250
   log_every_n_steps: 10
   accelerator: gpu
   devices: 1
@@ -75,8 +75,8 @@ early_stopping:
 
 # log raw batch data and predictions every few iterations
 batch_viz:
-  train_interval: 500
-  val_interval: 10
+  train_interval: 1000
+  val_interval: 250
   max_samples: 8
 
 resume:
