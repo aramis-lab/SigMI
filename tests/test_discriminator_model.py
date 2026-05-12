@@ -9,13 +9,16 @@ from discriminator.model import (
     SENET_ENCODERS,
     VIT_PRESETS,
     Discriminator,
+    PairedChannelDiscriminator,
+    SharedEmbeddingDiscriminator,
 )
 
 
-def _cfg(encoder_type, img_size):
+def _cfg(encoder_type, img_size, architecture="shared_embedding"):
     return OmegaConf.create(
         {
             "discriminator": {
+                "architecture": architecture,
                 "embedding_dim": 13,
                 "normalize_embeddings": False,
                 "mlp": {
@@ -66,6 +69,32 @@ def test_encoder_backbone_outputs_embedding_dim(encoder_type, img_size):
         emb = model.encode(imgs)
 
     assert emb.shape == (1, 13)
+
+
+@pytest.mark.parametrize(
+    ("architecture", "expected_class"),
+    [
+        ("shared_embedding", SharedEmbeddingDiscriminator),
+        ("paired_channel", PairedChannelDiscriminator),
+    ],
+)
+def test_discriminator_factory_selects_architecture(architecture, expected_class):
+    model = Discriminator(_cfg("densenet121", 16, architecture=architecture))
+
+    assert isinstance(model, expected_class)
+
+
+def test_paired_channel_discriminator_scores_image_pairs_directly():
+    model = Discriminator(_cfg("densenet121", 16, architecture="paired_channel")).eval()
+    c1 = torch.randn(2, 1, 16, 16, 16)
+    c2 = torch.randn(2, 1, 16, 16, 16)
+
+    with torch.no_grad():
+        pred = model.discriminate(c1, c2)
+
+    assert not hasattr(model, "encode")
+    assert not hasattr(model, "encode_multiple")
+    assert pred.shape == (2, 1)
 
 
 def test_all_configured_encoder_variants_are_exposed():
