@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import torch
 import wandb
@@ -90,6 +93,7 @@ def log_batch_viz(
     global_step,
     iteration,
     max_samples,
+    local_dir,
 ):
     c1_batch = batch["c1"].detach().cpu()
     c2_batch = batch["c2"].detach().cpu()
@@ -128,6 +132,13 @@ def log_batch_viz(
         *metric_keys,
     ]
     table = wandb.Table(columns=columns)
+    if local_dir is not None:
+        local_call_dir = (
+            Path(local_dir)
+            / key_prefix.split("/")[0]
+            / f"step_{global_step:06d}_iter_{iteration:06d}"
+        )
+        local_call_dir.mkdir(parents=True, exist_ok=True)
 
     for row_idx, pair_idx in enumerate(pair_indices):
         idx_1 = int(indices_1[pair_idx].item())
@@ -137,7 +148,6 @@ def log_batch_viz(
 
         fig = _build_pair_figure(c1_batch[idx_1], c2_batch[idx_2], row_idx)
         image = wandb.Image(fig)
-        plt.close(fig)
 
         sample_id_1 = int(ids[idx_1].item()) if ids is not None else None
         sample_id_2 = int(ids[idx_2].item()) if ids is not None else None
@@ -166,6 +176,27 @@ def log_batch_viz(
                 row.append(float(value_at_pair.detach().cpu().item()))
 
         table.add_data(*row)
+        if local_dir is not None:
+            local_stem = f"{pair_id}_{pair_type}"
+            fig.savefig(local_call_dir / f"{local_stem}.png", dpi=150)
+            metadata = {
+                "global_step": int(global_step),
+                "iteration": int(iteration),
+                "pair_id": pair_id,
+                "idx_1": idx_1,
+                "idx_2": idx_2,
+                "sample_id_1": sample_id_1,
+                "sample_id_2": sample_id_2,
+                "spacing_1": spacing_1,
+                "spacing_2": spacing_2,
+                "pair_type": pair_type,
+            }
+            for metric_key in metric_keys:
+                metadata[metric_key] = row[columns.index(metric_key)]
+            with (local_call_dir / f"{local_stem}.json").open("w") as f:
+                json.dump(metadata, f, indent=2)
+
+        plt.close(fig)
 
     # how to display in wandb: https://github.com/wandb/wandb/issues/6286#issuecomment-2734616342
     wandb_run.log(

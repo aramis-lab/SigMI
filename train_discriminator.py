@@ -8,13 +8,14 @@ import torch
 from torchdata.stateful_dataloader import StatefulDataLoader
 from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint, RichProgressBar
-from lightning.pytorch.loggers import WandbLogger
+from lightning.pytorch.loggers import CSVLogger, WandbLogger
 from lightning.pytorch.profilers import AdvancedProfiler
 from omegaconf import OmegaConf
 
 from data.dataset import get_train_ds, get_val_ds, create_metadata
 from discriminator.model import Discriminator, log_model_info
 from train.trainer import DiscriminatorTrainer
+from train.local_logging import LocalCurvePlotCallback
 from utils.determinism import (
     make_torch_generator,
     make_worker_init_fn,
@@ -135,6 +136,9 @@ def _get_callbacks(cfg, out_dir):
         )
         callbacks.append(early_stopping_callback)
 
+    if cfg.local_logging.curves.enabled:
+        callbacks.append(LocalCurvePlotCallback(output_dir=out_dir, cfg=cfg))
+
     return callbacks
 
 
@@ -194,6 +198,19 @@ def _get_wandb_logger(cfg):
     )
 
 
+def _get_loggers(cfg, output_dir):
+    loggers = [_get_wandb_logger(cfg)]
+    if cfg.local_logging.csv.enabled:
+        loggers.append(
+            CSVLogger(
+                save_dir=output_dir,
+                name=cfg.local_logging.csv.name,
+                version="",
+            )
+        )
+    return loggers
+
+
 def _get_profiler(cfg, output_dir):
     if not cfg.train.profiler.cprofiler:
         return None
@@ -212,7 +229,7 @@ def main(cfg):
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
 
-        wandb_logger = _get_wandb_logger(cfg)
+        loggers = _get_loggers(cfg, output_dir)
         train_loader, val_loader = _get_dataloaders(cfg)
         model = _get_model(cfg)
         callbacks = _get_callbacks(cfg, output_dir)
@@ -223,7 +240,7 @@ def main(cfg):
             **cfg.train.trainer_kwargs,
             default_root_dir=output_dir,
             callbacks=callbacks,
-            logger=wandb_logger,
+            logger=loggers,
             profiler=profiler,
         )
         trainer.fit(

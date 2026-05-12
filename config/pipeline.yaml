@@ -32,6 +32,17 @@ wandb:
   resume: allow # auto would overwrite existing run when same id
   mode: offline # compute nodes don't have internet, sync manually
 
+local_logging:
+  csv:
+    enabled: true
+    name: csv
+  batch_viz:
+    enabled: true
+    dir: batch_viz
+  curves:
+    enabled: true
+    dir: curves
+
 hydra:
   run:
     dir: outputs/${run.id}

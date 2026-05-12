@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 
 import lightning as L
 import torch
@@ -92,7 +93,10 @@ class DiscriminatorTrainer(L.LightningModule):
 
     @property
     def wandb_run(self):
-        return self.logger.experiment
+        for trainer_logger in self.trainer.loggers:
+            if trainer_logger.__class__.__name__ == "WandbLogger":
+                return trainer_logger.experiment
+        raise ValueError("Expected a WandbLogger in trainer.loggers")
 
     def _predict_shared_embedding_pairs(self, c1, c2, neg_indices):
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
@@ -163,6 +167,12 @@ class DiscriminatorTrainer(L.LightningModule):
             global_step=self.global_step,
             iteration=iteration,
             max_samples=self.cfg.train.batch_viz.max_samples,
+            local_dir=(
+                Path(self.trainer.default_root_dir)
+                / self.cfg.local_logging.batch_viz.dir
+                if self.cfg.local_logging.batch_viz.enabled
+                else None
+            ),
         )
 
     def training_step(self, batch, batch_idx):
