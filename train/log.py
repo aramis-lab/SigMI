@@ -103,6 +103,7 @@ def log_batch_viz(
     indices_1 = samplewise_info["indices_1"].detach().cpu()
     indices_2 = samplewise_info["indices_2"].detach().cpu()
     metrics = samplewise_info["metrics"]
+    reconstructions = samplewise_info.get("reconstructions")
 
     n_pairs = int(indices_1.shape[0])
     batch_size = int(c1_batch.shape[0])
@@ -129,6 +130,7 @@ def log_batch_viz(
         "spacing_2",
         "pair_type",
         "visualization",
+        "reconstruction_visualization",
         *metric_keys,
     ]
     table = wandb.Table(columns=columns)
@@ -148,6 +150,18 @@ def log_batch_viz(
 
         fig = _build_pair_figure(c1_batch[idx_1], c2_batch[idx_2], row_idx)
         image = wandb.Image(fig)
+        if reconstructions is None:
+            reconstruction_visualization = None
+            reconstruction_fig = None
+        else:
+            c1_recon = reconstructions["c1"].detach().cpu()
+            c2_recon = reconstructions["c2"].detach().cpu()
+            reconstruction_fig = _build_pair_figure(
+                c1_recon[idx_1],
+                c2_recon[idx_2],
+                row_idx,
+            )
+            reconstruction_visualization = wandb.Image(reconstruction_fig)
 
         sample_id_1 = int(ids[idx_1].item()) if ids is not None else None
         sample_id_2 = int(ids[idx_2].item()) if ids is not None else None
@@ -164,6 +178,7 @@ def log_batch_viz(
             spacing_2,
             pair_type,
             image,
+            reconstruction_visualization,
         ]
         for metric_key in metric_keys:
             value = metrics[metric_key]
@@ -179,6 +194,11 @@ def log_batch_viz(
         if local_dir is not None:
             local_stem = f"{pair_id}_{pair_type}"
             fig.savefig(local_call_dir / f"{local_stem}.png", dpi=150)
+            if reconstruction_fig is not None:
+                reconstruction_fig.savefig(
+                    local_call_dir / f"{local_stem}_reconstruction.png",
+                    dpi=150,
+                )
             metadata = {
                 "global_step": int(global_step),
                 "iteration": int(iteration),
@@ -197,6 +217,8 @@ def log_batch_viz(
                 json.dump(metadata, f, indent=2)
 
         plt.close(fig)
+        if reconstruction_fig is not None:
+            plt.close(reconstruction_fig)
 
     # how to display in wandb: https://github.com/wandb/wandb/issues/6286#issuecomment-2734616342
     wandb_run.log(

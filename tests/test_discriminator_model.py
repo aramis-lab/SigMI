@@ -10,16 +10,28 @@ from discriminator.model import (
     VIT_PRESETS,
     Discriminator,
     PairedChannelDiscriminator,
+    ResNetEmbeddingDecoder,
     SharedEmbeddingDiscriminator,
 )
 
 
-def _cfg(encoder_type, img_size, architecture="shared_embedding", mlp_hidden_dims=None):
+def _cfg(
+    encoder_type,
+    img_size,
+    architecture="shared_embedding",
+    mlp_hidden_dims=None,
+    decoder_enabled=False,
+):
     if mlp_hidden_dims is None:
         mlp_hidden_dims = [13, 13]
 
     return OmegaConf.create(
         {
+            "data": {
+                "processing": {
+                    "patch_size": [img_size, img_size, img_size],
+                },
+            },
             "discriminator": {
                 "architecture": architecture,
                 "embedding_dim": 13,
@@ -27,6 +39,10 @@ def _cfg(encoder_type, img_size, architecture="shared_embedding", mlp_hidden_dim
                 "mlp": {
                     "dropout": 0.0,
                     "hidden_dims": mlp_hidden_dims,
+                },
+                "decoder": {
+                    "enabled": decoder_enabled,
+                    "base_channels": 4,
                 },
                 "encoder": {
                     "type": encoder_type,
@@ -111,6 +127,59 @@ def test_shared_embedding_disc_head_uses_configured_hidden_dims():
 
     assert [layer.in_features for layer in linear_layers] == [26, 17, 7, 3]
     assert [layer.out_features for layer in linear_layers] == [17, 7, 3, 1]
+
+
+@pytest.mark.parametrize("img_size", [16, 32, 64])
+def test_resnet_embedding_decoder_outputs_input_patch_shape(img_size):
+    torch.set_num_threads(1)
+    decoder = ResNetEmbeddingDecoder(
+        emb_dim=13,
+        out_channels=1,
+        img_size=[img_size, img_size, img_size],
+        base_channels=4,
+    ).eval()
+    emb = torch.randn(2, 13)
+
+    with torch.no_grad():
+        reconstruction = decoder(emb)
+
+    assert reconstruction.shape == (2, 1, img_size, img_size, img_size)
+
+
+@pytest.mark.parametrize("img_size", [16, 32, 64])
+def test_shared_embedding_decoder_reconstructs_current_patch_size(img_size):
+    torch.set_num_threads(1)
+    model = Discriminator(
+        _cfg("densenet121", img_size, decoder_enabled=True)
+    ).eval()
+    imgs = torch.randn(2, 1, img_size, img_size, img_size)
+
+    with torch.no_grad():
+        emb = model.encode(imgs)
+        reconstruction = model.reconstruct(emb)
+
+    assert reconstruction.shape == imgs.shape
+
+
+@pytest.mark.parametrize("decoder_enabled", [False, True])
+def test_shared_embedding_decoder_is_configured_explicitly(decoder_enabled):
+    model = Discriminator(
+        _cfg("densenet121", 16, decoder_enabled=decoder_enabled)
+    )
+
+    assert hasattr(model, "decoder") == decoder_enabled
+    assert model.decoder_enabled == decoder_enabled
+
+
+def test_decoder_expands_from_embedding_bottleneck():
+    decoder = ResNetEmbeddingDecoder(
+        emb_dim=13,
+        out_channels=1,
+        img_size=[16, 16, 16],
+        base_channels=4,
+    )
+
+    assert decoder.start_channels >= 13
 
 
 def test_all_configured_encoder_variants_are_exposed():

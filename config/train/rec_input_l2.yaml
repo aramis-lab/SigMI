@@ -1,0 +1,14 @@
+# @package _global_
+
+defaults:
+  - /train/default_train@train
+  - _self_
+
+train:
+  loss:
+    discriminator_ce:
+      weight: 1.0
+    reconstruction:
+      weight: 1.0
+      loss_type: l2
+      target: raw_input

@@ -28,6 +28,14 @@ optimizer:
     lr: 1e-4
     weight_decay: 1e-5
 
+loss:
+  discriminator_ce:
+    weight: 1.0
+  reconstruction:
+    weight: 0.0
+    loss_type: l2 # l1 | l2
+    target: raw_input # raw_input | sobel_gradient_magnitude
+
 gradient_clipping:
   enabled: false
   total_l2: 1.0
