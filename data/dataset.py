@@ -13,7 +13,7 @@ from torch.utils.data import Subset
 
 from monai_npy.dataset import NpyPersistentDataset
 from data.wrappers import RepeatedDataset
-from data.batch_transform import BatchTransformDataset
+from data.batch_transform import BatchTransformCompose, BatchTransformDataset
 from data.transforms import (
     DuplicateSamplesB,
     AddDerangedNegativeIndicesB,
@@ -399,7 +399,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], gro
     train_ds = BatchTransformDataset(
         base_dataset=base_ds,
         pre_transform=None,
-        batch_transform=mT.Compose(batch, map_items=False, lazy=None),
+        batch_transform=BatchTransformCompose(batch),
         post_transform=mT.Compose(post, lazy=None),
         scipy_lazy=cfg.data.processing.backend.scipy_lazy,
         resolve_io=cfg.data.processing.backend.resolve_io,
@@ -511,7 +511,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group
     val_ds = BatchTransformDataset(
         base_dataset=base_ds,
         pre_transform=None,
-        batch_transform=mT.Compose(batch, map_items=False, lazy=None),
+        batch_transform=BatchTransformCompose(batch),
         post_transform=mT.Compose(post, lazy=None),
         scipy_lazy=cfg.data.processing.backend.scipy_lazy,
         resolve_io=cfg.data.processing.backend.resolve_io,

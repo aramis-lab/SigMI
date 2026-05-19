@@ -6,6 +6,27 @@ from torch.utils.data import Dataset, default_collate
 from monai_npy.backend import ScipyLazyBackend
 
 
+class BatchTransformCompose:
+    """
+    we need this because the monai one resolves lazy transforms at end of compose
+    """
+
+    def __init__(self, transforms):
+        self.transforms = list(transforms)
+        self.lazy = None
+
+    def __call__(self, batch_list):
+        for transform in self.transforms:
+            batch_list = transform(batch_list)
+        return batch_list
+
+    def set_random_state(self, seed=None, state=None):
+        for transform in self.transforms:
+            if hasattr(transform, "set_random_state"):
+                transform.set_random_state(seed=seed, state=state)
+        return self
+
+
 def collate(batch_list, batch_transform, post_transform, scipy_lazy, resolve_io):
     with ScipyLazyBackend(resolve_io=resolve_io) if scipy_lazy else nullcontext():
         if batch_transform is not None:

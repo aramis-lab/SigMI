@@ -1,6 +1,6 @@
 train_loader_kwargs:
   batch_size: 64 # model pair count depends on neg_construction; this is divided by patches_per_volume in code
-  num_workers: 8
+  num_workers: 24
   pin_memory: true
   persistent_workers: true
   # num_workers: 0
