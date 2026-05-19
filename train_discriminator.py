@@ -8,12 +8,13 @@ import torch
 from torchdata.stateful_dataloader import StatefulDataLoader
 from hydra.core.hydra_config import HydraConfig
 from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint, RichProgressBar
-from lightning.pytorch.loggers import CSVLogger, WandbLogger
+from lightning.pytorch.loggers import WandbLogger
 from lightning.pytorch.profilers import AdvancedProfiler
 from omegaconf import OmegaConf
 
 from data.dataset import get_train_ds, get_val_ds, create_metadata
 from discriminator.model import Discriminator, log_model_info
+from train.csv_logging import ResumableCSVLogger
 from train.trainer import DiscriminatorTrainer
 from train.local_logging import LocalCurvePlotCallback
 from utils.determinism import (
@@ -202,7 +203,7 @@ def _get_loggers(cfg, output_dir):
     loggers = [_get_wandb_logger(cfg)]
     if cfg.local_logging.csv.enabled:
         loggers.append(
-            CSVLogger(
+            ResumableCSVLogger(
                 save_dir=output_dir,
                 name=cfg.local_logging.csv.name,
                 version="",
