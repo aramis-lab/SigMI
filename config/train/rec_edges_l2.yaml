@@ -9,6 +9,6 @@ train:
     discriminator_ce:
       weight: 1.0
     reconstruction:
-      weight: 1.0
+      weight: 5.0
       loss_type: l2
       target: sobel_gradient_magnitude

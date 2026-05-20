@@ -150,6 +150,15 @@ def test_sobel_gradient_magnitude_preserves_input_shape():
     assert float(magnitude.max()) > 0.0
 
 
+def test_sobel_gradient_magnitude_uses_normalized_kernels():
+    x = torch.zeros(1, 1, 16, 16, 16)
+    x[:, :, 8:] = 1.0
+
+    magnitude = sobel_gradient_magnitude(x)
+
+    assert float(magnitude.max()) <= 1.0
+
+
 def test_reconstruction_target_can_use_raw_input():
     discriminator = FakeSharedEmbeddingDiscriminator(decoder_enabled=True)
     trainer = DiscriminatorTrainer(

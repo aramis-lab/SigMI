@@ -90,6 +90,7 @@ def sobel_gradient_magnitude(x):
     gy_kernel = h.view(3, 1, 1) * h_tick.view(1, 3, 1) * h.view(1, 1, 3)
     gx_kernel = h.view(3, 1, 1) * h.view(1, 3, 1) * h_tick.view(1, 1, 3)
     sobel_kernel = torch.stack([gz_kernel, gy_kernel, gx_kernel], dim=0).unsqueeze(1)
+    sobel_kernel = sobel_kernel / sobel_kernel.abs().sum(dim=(1, 2, 3, 4), keepdim=True)
 
     x_reshaped = x.reshape(batch_size * n_channels, 1, z_size, y_size, x_size)
     gradient = F.conv3d(x_reshaped, sobel_kernel, padding=1)
@@ -216,6 +217,10 @@ class DiscriminatorTrainer(L.LightningModule):
                 / self.cfg.local_logging.batch_viz.dir
                 if self.cfg.local_logging.batch_viz.enabled
                 else None
+            ),
+            normalize_reconstruction_viz=(
+                self.cfg.train.loss.reconstruction.target
+                == "sobel_gradient_magnitude"
             ),
         )
 

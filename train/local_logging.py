@@ -5,6 +5,23 @@ import pandas as pd
 from lightning.pytorch.callbacks import Callback
 
 
+LOSS_COMPONENT_METRICS = [
+    "train/bce_loss",
+    "train/reconstruction_loss",
+    "train/loss",
+    "val/bce_loss",
+    "val/reconstruction_loss",
+    "val/loss",
+]
+MAIN_CURVE_METRICS = [
+    "train/bce_loss",
+    "val/bce_loss",
+    "val/precision",
+    "val/recall",
+    "val/auroc",
+]
+
+
 class LocalCurvePlotCallback(Callback):
     """keep a tiny local view of the main validation curves.
 
@@ -22,13 +39,7 @@ class LocalCurvePlotCallback(Callback):
         history = self._read_csv_history()
         metrics = trainer.callback_metrics
         row = {"step": int(pl_module.global_step)}
-        for metric_name in [
-            "train/bce_loss",
-            "val/bce_loss",
-            "val/precision",
-            "val/recall",
-            "val/auroc",
-        ]:
+        for metric_name in MAIN_CURVE_METRICS + LOSS_COMPONENT_METRICS:
             if metric_name in metrics:
                 row[metric_name] = float(metrics[metric_name].detach().cpu().item())
 
@@ -40,6 +51,12 @@ class LocalCurvePlotCallback(Callback):
             curves_dir / "loss.png",
             ["train/bce_loss", "val/bce_loss"],
             "bce loss",
+            history,
+        )
+        self._plot_curves(
+            curves_dir / "loss_components.png",
+            LOSS_COMPONENT_METRICS,
+            "ce, reconstruction, and total loss",
             history,
         )
         self._plot_curves(
@@ -66,13 +83,7 @@ class LocalCurvePlotCallback(Callback):
             if pd.isna(csv_row["step"]):
                 continue
             row = {"step": int(csv_row["step"])}
-            for metric_name in [
-                "train/bce_loss",
-                "val/bce_loss",
-                "val/precision",
-                "val/recall",
-                "val/auroc",
-            ]:
+            for metric_name in MAIN_CURVE_METRICS + LOSS_COMPONENT_METRICS:
                 if metric_name in df.columns and not pd.isna(csv_row[metric_name]):
                     row[metric_name] = float(csv_row[metric_name])
             history.append(row)

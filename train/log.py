@@ -18,7 +18,7 @@ def _mid_slices(volume):
     return [sagittal, coronal, axial]
 
 
-def _build_pair_figure(volume_1, volume_2, example_idx):
+def _build_pair_figure(volume_1, volume_2, example_idx, normalize_intensity=False):
     v1 = volume_1.detach().cpu().numpy()
     v2 = volume_2.detach().cpu().numpy()
 
@@ -29,6 +29,13 @@ def _build_pair_figure(volume_1, volume_2, example_idx):
 
     slices_1 = _mid_slices(v1)
     slices_2 = _mid_slices(v2)
+    if normalize_intensity:
+        display_ranges = [
+            (float(v1.min()), float(v1.max())),
+            (float(v2.min()), float(v2.max())),
+        ]
+    else:
+        display_ranges = [(0.0, 1.0), (0.0, 1.0)]
 
     fig = plt.figure(figsize=(10, 6))
     gs = fig.add_gridspec(2, 3)
@@ -47,7 +54,8 @@ def _build_pair_figure(volume_1, volume_2, example_idx):
     for row_idx, slices in enumerate([slices_1, slices_2]):
         for col_idx, slice_img in enumerate(slices):
             ax = fig.add_subplot(gs[row_idx, col_idx])
-            ax.imshow(slice_img, cmap="gray", vmin=0.0, vmax=1.0)
+            vmin, vmax = display_ranges[row_idx]
+            ax.imshow(slice_img, cmap="gray", vmin=vmin, vmax=vmax)
             ax.set_title(view_titles[col_idx], fontsize=10)
             ax.set_xlabel(axis_labels[col_idx][0], fontsize=8)
             ax.set_ylabel(axis_labels[col_idx][1], fontsize=8)
@@ -94,6 +102,7 @@ def log_batch_viz(
     iteration,
     max_samples,
     local_dir,
+    normalize_reconstruction_viz=False,
 ):
     c1_batch = batch["c1"].detach().cpu()
     c2_batch = batch["c2"].detach().cpu()
@@ -160,6 +169,7 @@ def log_batch_viz(
                 c1_recon[idx_1],
                 c2_recon[idx_2],
                 row_idx,
+                normalize_intensity=normalize_reconstruction_viz,
             )
             reconstruction_visualization = wandb.Image(reconstruction_fig)
 
