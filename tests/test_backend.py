@@ -672,8 +672,7 @@ class TestComprehensiveNumericalCorrectness:
 
     def test_full_augmentation_chain_allclose(self, rng):
         """
-        Full training post-transform chain (spacing + crop + pad + flip + rotate90)
-        must stay within atol=1e-2.
+        Full lazy spatial augmentation chain must stay within atol=1e-2.
         """
         img = make_metatensor((1, 64, 64, 48), spacing=(1.0, 1.0, 1.0), rng=rng)
         tfs = [
@@ -683,6 +682,15 @@ class TestComprehensiveNumericalCorrectness:
             mT.RandFlipd(KEYS, prob=1.0, spatial_axis=0, lazy=True),
             mT.RandFlipd(KEYS, prob=1.0, spatial_axis=1, lazy=True),
             mT.RandRotate90d(KEYS, prob=1.0, max_k=1, lazy=True),
+            mT.RandAffined(
+                KEYS,
+                prob=1.0,
+                rotate_range=[0.1, 0.1, 0.1],
+                shear_range=[0.01, 0.01, 0.01, 0.01, 0.01, 0.01],
+                translate_range=[1.0, 1.0, 1.0],
+                scale_range=[0.1, 0.1, 0.1],
+                lazy=True,
+            ),
         ]
         for seed, tf in enumerate(tfs):
             if hasattr(tf, "set_random_state"):

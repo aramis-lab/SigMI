@@ -427,9 +427,49 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                     },
                     "patch_size": [8, 8, 8],
                     "train_aug": {
-                        "rand_flip_prob": 0.0,
-                        "rand_rotate90_prob": 0.0,
-                        "rand_rotate90_max_k": 3,
+                        "non_spatial_sampling": "independent",
+                        "flip": {"prob": 0.0},
+                        "rotate90": {"prob": 0.0, "max_k": 3},
+                        "affine": {
+                            "prob": 0.0,
+                            "rotate_range": [0.1, 0.1, 0.1],
+                            "shear_range": [
+                                0.01,
+                                0.01,
+                                0.01,
+                                0.01,
+                                0.01,
+                                0.01,
+                            ],
+                            "translate_range": [1.0, 1.0, 1.0],
+                            "scale_range": [0.1, 0.1, 0.1],
+                            "mode": "bilinear",
+                            "padding_mode": "reflection",
+                        },
+                        "gaussian_noise": {
+                            "prob": 0.0,
+                            "mean": 0.0,
+                            "std": 0.05,
+                            "sample_std": True,
+                        },
+                        "adjust_contrast": {
+                            "prob": 0.0,
+                            "gamma": [0.8, 1.2],
+                            "invert_image": False,
+                            "retain_stats": False,
+                        },
+                        "gaussian_smooth": {
+                            "prob": 0.0,
+                            "sigma_x": [0.25, 1.0],
+                            "sigma_y": [0.25, 1.0],
+                            "sigma_z": [0.25, 1.0],
+                            "approx": "erf",
+                        },
+                        "bias_field": {
+                            "prob": 0.0,
+                            "degree": 3,
+                            "coeff_range": [-0.05, 0.05],
+                        },
                     },
                 },
                 "patches_per_volume": 2,
@@ -500,6 +540,72 @@ def test_train_ds_backend_and_compose_lazy_policy(
     assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+
+
+def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+
+    transforms = ds.post_transform.transforms
+    ensure_typed_index = next(
+        i
+        for i, transform in enumerate(transforms)
+        if isinstance(transform, mT.EnsureTyped)
+    )
+    affine_index = next(
+        i for i, transform in enumerate(transforms) if isinstance(transform, mT.RandAffined)
+    )
+    noise_index = next(
+        i
+        for i, transform in enumerate(transforms)
+        if isinstance(transform, mT.RandGaussianNoised)
+    )
+
+    assert affine_index < ensure_typed_index < noise_index
+    assert transforms[affine_index].lazy
+    assert tuple(transforms[affine_index].keys) == ("c1", "c2")
+
+
+def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    independent_ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+    independent_noise_keys = [
+        tuple(transform.keys)
+        for transform in independent_ds.post_transform.transforms
+        if isinstance(transform, mT.RandGaussianNoised)
+    ]
+
+    cfg.data.processing.train_aug.non_spatial_sampling = "shared"
+    shared_ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+    shared_noise_keys = [
+        tuple(transform.keys)
+        for transform in shared_ds.post_transform.transforms
+        if isinstance(transform, mT.RandGaussianNoised)
+    ]
+
+    assert independent_noise_keys == [("c1",), ("c2",)]
+    assert shared_noise_keys == [("c1", "c2")]
 
 
 @pytest.mark.parametrize("memmap_dataset", [False, True])

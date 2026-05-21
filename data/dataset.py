@@ -27,6 +27,76 @@ from data.transforms import (
 logger = logging.getLogger(__name__)
 
 
+def _train_non_spatial_aug_transforms(cfg, image_keys):
+    """
+    build image-only training augs with shared or per-image random draws.
+    """
+    sampling_mode = cfg.data.processing.train_aug.non_spatial_sampling
+    if sampling_mode == "shared":
+        aug_key_groups = [image_keys]
+    elif sampling_mode == "independent":
+        aug_key_groups = [[key] for key in image_keys]
+    else:
+        raise ValueError(f"Unsupported non-spatial aug sampling mode: {sampling_mode}")
+
+    transforms = []
+    for keys in aug_key_groups:
+        transforms.extend(
+            [
+                mT.RandGaussianNoised(
+                    keys=keys,
+                    prob=cfg.data.processing.train_aug.gaussian_noise.prob,
+                    mean=cfg.data.processing.train_aug.gaussian_noise.mean,
+                    std=cfg.data.processing.train_aug.gaussian_noise.std,
+                    sample_std=(
+                        cfg.data.processing.train_aug.gaussian_noise.sample_std
+                    ),
+                ),
+                mT.RandAdjustContrastd(
+                    keys=keys,
+                    prob=cfg.data.processing.train_aug.adjust_contrast.prob,
+                    gamma=OmegaConf.to_container(
+                        cfg.data.processing.train_aug.adjust_contrast.gamma,
+                        resolve=True,
+                    ),
+                    invert_image=(
+                        cfg.data.processing.train_aug.adjust_contrast.invert_image
+                    ),
+                    retain_stats=(
+                        cfg.data.processing.train_aug.adjust_contrast.retain_stats
+                    ),
+                ),
+                mT.RandGaussianSmoothd(
+                    keys=keys,
+                    prob=cfg.data.processing.train_aug.gaussian_smooth.prob,
+                    sigma_x=OmegaConf.to_container(
+                        cfg.data.processing.train_aug.gaussian_smooth.sigma_x,
+                        resolve=True,
+                    ),
+                    sigma_y=OmegaConf.to_container(
+                        cfg.data.processing.train_aug.gaussian_smooth.sigma_y,
+                        resolve=True,
+                    ),
+                    sigma_z=OmegaConf.to_container(
+                        cfg.data.processing.train_aug.gaussian_smooth.sigma_z,
+                        resolve=True,
+                    ),
+                    approx=cfg.data.processing.train_aug.gaussian_smooth.approx,
+                ),
+                mT.RandBiasFieldd(
+                    keys=keys,
+                    prob=cfg.data.processing.train_aug.bias_field.prob,
+                    degree=cfg.data.processing.train_aug.bias_field.degree,
+                    coeff_range=OmegaConf.to_container(
+                        cfg.data.processing.train_aug.bias_field.coeff_range,
+                        resolve=True,
+                    ),
+                ),
+            ]
+        )
+    return transforms
+
+
 def _update_size_stats(size_stats, spatial_size):
     if size_stats["min_size"] is None:
         size_stats["min_size"] = spatial_size.copy()
@@ -371,29 +441,49 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], gro
         ),
         mT.RandFlipd(
             keys=image_keys,
-            prob=cfg.data.processing.train_aug.rand_flip_prob,
+            prob=cfg.data.processing.train_aug.flip.prob,
             spatial_axis=0,
             lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
-            prob=cfg.data.processing.train_aug.rand_flip_prob,
+            prob=cfg.data.processing.train_aug.flip.prob,
             spatial_axis=1,
             lazy=True,
         ),
         mT.RandFlipd(
             keys=image_keys,
-            prob=cfg.data.processing.train_aug.rand_flip_prob,
+            prob=cfg.data.processing.train_aug.flip.prob,
             spatial_axis=2,
             lazy=True,
         ),
         mT.RandRotate90d(
             keys=image_keys,
-            prob=cfg.data.processing.train_aug.rand_rotate90_prob,
-            max_k=cfg.data.processing.train_aug.rand_rotate90_max_k,
+            prob=cfg.data.processing.train_aug.rotate90.prob,
+            max_k=cfg.data.processing.train_aug.rotate90.max_k,
+            lazy=True,
+        ),
+        mT.RandAffined(
+            keys=image_keys,
+            prob=cfg.data.processing.train_aug.affine.prob,
+            rotate_range=OmegaConf.to_container(
+                cfg.data.processing.train_aug.affine.rotate_range, resolve=True
+            ),
+            shear_range=OmegaConf.to_container(
+                cfg.data.processing.train_aug.affine.shear_range, resolve=True
+            ),
+            translate_range=OmegaConf.to_container(
+                cfg.data.processing.train_aug.affine.translate_range, resolve=True
+            ),
+            scale_range=OmegaConf.to_container(
+                cfg.data.processing.train_aug.affine.scale_range, resolve=True
+            ),
+            mode=cfg.data.processing.train_aug.affine.mode,
+            padding_mode=cfg.data.processing.train_aug.affine.padding_mode,
             lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
+        *_train_non_spatial_aug_transforms(cfg, image_keys),
     ]
 
     train_ds = BatchTransformDataset(
