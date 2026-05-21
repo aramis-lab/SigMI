@@ -9,6 +9,6 @@ train:
     discriminator_ce:
       weight: 1.0
     reconstruction:
-      weight: 5.0
+      weight: 20.0 # 20 makes it roughly equal magnitude to bce
       loss_type: l2
       target: sobel_gradient_magnitude

@@ -11,7 +11,7 @@ mlp:
 
 decoder:
   enabled: ${oc.eval:'${train.loss.reconstruction.weight} > 0'}
-  base_channels: 32
+  base_channels: 64
 
 encoder:
   # densenet121, densenet169, densenet201, densenet264

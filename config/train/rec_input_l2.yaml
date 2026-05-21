@@ -9,8 +9,6 @@ train:
     discriminator_ce:
       weight: 1.0
     reconstruction:
-      # raw-input mse settled near 0.02 while val bce was around 0.3-0.5,
-      # so 15 makes the reconstruction term roughly ce-sized after warmup.
-      weight: 5.0
+      weight: 5.0 # 5 makes it roughly equal magnitude to bce
       loss_type: l2
       target: raw_input
