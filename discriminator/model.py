@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -242,7 +243,160 @@ def _parameter_summary_modules(discriminator):
     return modules
 
 
-def log_model_info(discriminator, patch_size: list):
+def _shape_text(x):
+    if isinstance(x, torch.Tensor):
+        return str(list(x.shape))
+    if isinstance(x, tuple):
+        return "(" + ", ".join(_shape_text(item) for item in x) + ")"
+    if isinstance(x, list):
+        return "[" + ", ".join(_shape_text(item) for item in x) + "]"
+    return type(x).__name__
+
+
+def _tensors_in(x):
+    if isinstance(x, torch.Tensor):
+        return [x]
+    if isinstance(x, tuple) or isinstance(x, list):
+        return [tensor for item in x for tensor in _tensors_in(item)]
+    return []
+
+
+def _tensor_keys(tensor):
+    return [("id", id(tensor)), ("storage", tensor.untyped_storage().data_ptr())]
+
+
+def _mark_tensor_sources(tensors, source, tensor_sources):
+    for tensor in tensors:
+        for key in _tensor_keys(tensor):
+            tensor_sources[key] = source
+
+
+def _source_text(x, tensor_sources):
+    tensors = _tensors_in(x)
+    if len(tensors) == 0:
+        return "-"
+
+    sources = []
+    for tensor in tensors:
+        tensor_source = "untracked"
+        for key in _tensor_keys(tensor):
+            if key in tensor_sources:
+                tensor_source = tensor_sources[key]
+                break
+        if tensor_source not in sources:
+            sources.append(tensor_source)
+    return ", ".join(sources)
+
+
+def _leaf_modules(module):
+    return [
+        (name, child)
+        for name, child in module.named_modules()
+        if name and len(list(child.children())) == 0
+    ]
+
+
+def _module_shape_summary(name, module, args):
+    """summarize executed leaf modules with forward tensor shapes.
+
+    this stays generic across monai backbones and the local mlp/decoder modules.
+    """
+    rows = []
+    hooks = []
+    tensor_sources = {}
+    _mark_tensor_sources(args, "module_input", tensor_sources)
+
+    for layer_name, layer in _leaf_modules(module):
+        layer_params = sum(p.numel() for p in layer.parameters())
+
+        def _hook(
+            current_layer,
+            current_args,
+            output,
+            layer_name=layer_name,
+            layer_params=layer_params,
+        ):
+            rows.append(
+                {
+                    "layer": layer_name,
+                    "type": current_layer.__class__.__name__,
+                    "input": _shape_text(current_args),
+                    "input_sources": _source_text(current_args, tensor_sources),
+                    "output": _shape_text(output),
+                    "params": layer_params,
+                }
+            )
+            _mark_tensor_sources(_tensors_in(output), layer_name, tensor_sources)
+
+        hooks.append(layer.register_forward_hook(_hook))
+
+    was_training = module.training
+    module.eval()
+    with torch.no_grad():
+        module(*args)
+    module.train(was_training)
+
+    for hook in hooks:
+        hook.remove()
+
+    lines = [
+        f"{name} summary",
+        f"input: {_shape_text(args)}",
+        "",
+        f"{'layer':<58} {'type':<26} {'input':<26} {'input sources':<42} "
+        f"{'output':<26} {'params':>12}",
+        "-" * 198,
+    ]
+    for row in rows:
+        lines.append(
+            f"{row['layer']:<58} {row['type']:<26} {row['input']:<26} "
+            f"{row['input_sources']:<42} {row['output']:<26} {row['params']:>12,}"
+        )
+    lines.extend(
+        [
+            "-" * 198,
+            f"leaf calls: {len(rows)}",
+            f"parameters: {sum(p.numel() for p in module.parameters()):,}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _shape_summary_inputs(discriminator, patch_size):
+    image_channels = 2 if isinstance(discriminator, PairedChannelDiscriminator) else 1
+    dummy_image = torch.zeros(1, image_channels, *patch_size)
+    summaries = {"encoder": (discriminator.encoder, (dummy_image,))}
+
+    if hasattr(discriminator, "disc_head"):
+        dummy_embedding = torch.zeros(1, discriminator.disc_head[0].in_features)
+        summaries["disc_head"] = (discriminator.disc_head, (dummy_embedding,))
+
+    if hasattr(discriminator, "decoder"):
+        dummy_embedding = torch.zeros(1, discriminator.disc_head[0].in_features // 2)
+        summaries["decoder"] = (discriminator.decoder, (dummy_embedding,))
+
+    return summaries
+
+
+def _dump_model_shape_summaries(discriminator, patch_size, output_dir):
+    summaries = {}
+    for name, (module, args) in _shape_summary_inputs(discriminator, patch_size).items():
+        summary = _module_shape_summary(name, module, args)
+        summaries[name] = summary
+        logger.info(f"{name} shape summary\n{summary}")
+
+    if output_dir is None:
+        return
+
+    summary_dir = Path(output_dir) / "model_architecture"
+    summary_dir.mkdir(parents=True, exist_ok=True)
+    for name, summary in summaries.items():
+        with (summary_dir / f"{name}.txt").open("w") as f:
+            f.write(summary)
+            f.write("\n")
+
+
+def log_model_info(discriminator, patch_size: list, output_dir=None):
     total_params = sum(p.numel() for p in discriminator.parameters())
     modules = _parameter_summary_modules(discriminator)
     module_param_text = " | ".join(
@@ -290,6 +444,12 @@ def log_model_info(discriminator, patch_size: list):
         )
     else:
         logger.info(f"encoder dims | no adaptive pooling | output={list(out.shape)}")
+
+    _dump_model_shape_summaries(
+        discriminator=discriminator,
+        patch_size=patch_size,
+        output_dir=output_dir,
+    )
 
 
 class SharedEmbeddingDiscriminator(nn.Module):

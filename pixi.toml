@@ -5,7 +5,13 @@ name = "miest"
 platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 
-[tasks]
+[tasks.wsync]
+args = ["run_id"]
+cmd = "python utils/scripts/sync_wandb.py --run-id-prefix {{ run_id }}"
+
+[tasks.wsync-dry-run]
+args = ["run_id"]
+cmd = "python utils/scripts/sync_wandb.py --dry-run --run-id-prefix {{ run_id }}"
 
 [dependencies]
 python = "==3.12"

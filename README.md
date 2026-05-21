@@ -43,6 +43,28 @@ Note that while this always uses hydra's multirun mechanism, it can also be used
 - only code files tracked by git are copied, so any untracked code files have to be `git add`ed.
   - keep in mind this includes renamed files
 
+### Sync offline W&B runs
+
+Compute jobs log W&B runs offline. A SLURM requeue writes another offline
+segment with the same run id, so sync through the repo wrapper to append those
+segments into the same W&B run:
+
+```bash
+pixi run python utils/scripts/sync_wandb.py
+```
+
+Limit a sync to one run or multirun by its run id prefix:
+
+```bash
+pixi run wsync rec_loss_02_higherweight_largerdec_20260520_115608
+```
+
+Use `--dry-run` first to print the planned `wandb sync` commands:
+
+```bash
+pixi run wsync-dry-run rec_loss_02_higherweight_largerdec_20260520_115608
+```
+
 ### Restart a job from a multirun snapshot
 
 If a SLURM job is interrupted and needs to be restarted, run it directly from

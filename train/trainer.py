@@ -203,6 +203,10 @@ class DiscriminatorTrainer(L.LightningModule):
         }
         if reconstruction is not None:
             samplewise_info["reconstructions"] = reconstruction
+            samplewise_info["reconstruction_targets"] = {
+                "c1": self._reconstruction_target(batch["c1"]),
+                "c2": self._reconstruction_target(batch["c2"]),
+            }
 
         log_batch_viz(
             samplewise_info=samplewise_info,
@@ -217,10 +221,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 / self.cfg.local_logging.batch_viz.dir
                 if self.cfg.local_logging.batch_viz.enabled
                 else None
-            ),
-            normalize_reconstruction_viz=(
-                self.cfg.train.loss.reconstruction.target
-                == "sobel_gradient_magnitude"
             ),
         )
 

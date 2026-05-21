@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
 import wandb
 
@@ -18,24 +19,21 @@ def _mid_slices(volume):
     return [sagittal, coronal, axial]
 
 
-def _build_pair_figure(volume_1, volume_2, example_idx, normalize_intensity=False):
-    v1 = volume_1.detach().cpu().numpy()
-    v2 = volume_2.detach().cpu().numpy()
+def _prepare_volume(volume):
+    out = volume.detach().cpu().numpy()
+    if out.ndim == 4:
+        out = out[0]
+    assert out.ndim == 3, "Expected 3D volume after channel selection"
+    return out
 
-    if v1.ndim == 4:
-        v1 = v1[0]
-    if v2.ndim == 4:
-        v2 = v2[0]
+
+def _build_pair_figure(volume_1, volume_2, example_idx):
+    v1 = _prepare_volume(volume_1)
+    v2 = _prepare_volume(volume_2)
 
     slices_1 = _mid_slices(v1)
     slices_2 = _mid_slices(v2)
-    if normalize_intensity:
-        display_ranges = [
-            (float(v1.min()), float(v1.max())),
-            (float(v2.min()), float(v2.max())),
-        ]
-    else:
-        display_ranges = [(0.0, 1.0), (0.0, 1.0)]
+    display_ranges = [(0.0, 1.0), (0.0, 1.0)]
 
     fig = plt.figure(figsize=(10, 6))
     gs = fig.add_gridspec(2, 3)
@@ -78,12 +76,69 @@ def _build_pair_figure(volume_1, volume_2, example_idx, normalize_intensity=Fals
     return fig
 
 
-def _to_3d_numpy(volume):
-    out = volume.detach().cpu()
-    if out.ndim == 4:
-        out = out[0]
-    assert out.ndim == 3, "Expected 3D volume after channel selection"
-    return out.numpy()
+def _build_gt_reconstruction_figure(
+    gt_1,
+    reconstruction_1,
+    gt_2,
+    reconstruction_2,
+    example_idx,
+):
+    """
+    compare each target volume against its reconstruction.
+    every slice uses one shared intensity range for its target and prediction.
+    """
+    volume_rows = [
+        ("Volume 1", _prepare_volume(gt_1), _prepare_volume(reconstruction_1)),
+        ("Volume 2", _prepare_volume(gt_2), _prepare_volume(reconstruction_2)),
+    ]
+
+    fig = plt.figure(figsize=(14, 6))
+    gs = fig.add_gridspec(2, 3)
+
+    view_titles = [
+        "Sagittal (mid Left-Right)",
+        "Coronal (mid Anterior-Posterior)",
+        "Axial (mid Superior-Inferior)",
+    ]
+    axis_labels = [
+        ("Anterior-Posterior", "Superior-Inferior"),
+        ("Left-Right", "Superior-Inferior"),
+        ("Left-Right", "Anterior-Posterior"),
+    ]
+
+    for row_idx, (volume_label, gt, reconstruction) in enumerate(volume_rows):
+        gt_slices = _mid_slices(gt)
+        reconstruction_slices = _mid_slices(reconstruction)
+        vmin = float(min(gt.min(), reconstruction.min()))
+        vmax = float(max(gt.max(), reconstruction.max()))
+
+        for col_idx, (gt_slice, reconstruction_slice) in enumerate(
+            zip(gt_slices, reconstruction_slices)
+        ):
+            ax = fig.add_subplot(gs[row_idx, col_idx])
+            slice_img = np.concatenate([gt_slice, reconstruction_slice], axis=1)
+            ax.imshow(slice_img, cmap="gray", vmin=vmin, vmax=vmax)
+            ax.axvline(gt_slice.shape[1] - 0.5, color="white", linewidth=0.75)
+            ax.set_title(f"{view_titles[col_idx]}\nGT | Reconstruction", fontsize=10)
+            ax.set_xlabel(axis_labels[col_idx][0], fontsize=8)
+            ax.set_ylabel(axis_labels[col_idx][1], fontsize=8)
+            ax.tick_params(labelsize=7)
+            if col_idx == 0:
+                ax.text(
+                    -0.28,
+                    0.5,
+                    volume_label,
+                    transform=ax.transAxes,
+                    rotation=90,
+                    va="center",
+                    ha="center",
+                    fontsize=10,
+                    fontweight="bold",
+                )
+
+    fig.suptitle(f"Reconstruction Pair {example_idx}", fontsize=12)
+    fig.tight_layout()
+    return fig
 
 
 def _format_spacing(spacing_batch, idx):
@@ -102,7 +157,6 @@ def log_batch_viz(
     iteration,
     max_samples,
     local_dir,
-    normalize_reconstruction_viz=False,
 ):
     c1_batch = batch["c1"].detach().cpu()
     c2_batch = batch["c2"].detach().cpu()
@@ -113,6 +167,7 @@ def log_batch_viz(
     indices_2 = samplewise_info["indices_2"].detach().cpu()
     metrics = samplewise_info["metrics"]
     reconstructions = samplewise_info.get("reconstructions")
+    reconstruction_targets = samplewise_info.get("reconstruction_targets")
 
     n_pairs = int(indices_1.shape[0])
     batch_size = int(c1_batch.shape[0])
@@ -163,13 +218,19 @@ def log_batch_viz(
             reconstruction_visualization = None
             reconstruction_fig = None
         else:
+            assert (
+                reconstruction_targets is not None
+            ), "Reconstruction visualizations need ground truth targets"
             c1_recon = reconstructions["c1"].detach().cpu()
             c2_recon = reconstructions["c2"].detach().cpu()
-            reconstruction_fig = _build_pair_figure(
+            c1_gt = reconstruction_targets["c1"].detach().cpu()
+            c2_gt = reconstruction_targets["c2"].detach().cpu()
+            reconstruction_fig = _build_gt_reconstruction_figure(
+                c1_gt[idx_1],
                 c1_recon[idx_1],
+                c2_gt[idx_2],
                 c2_recon[idx_2],
                 row_idx,
-                normalize_intensity=normalize_reconstruction_viz,
             )
             reconstruction_visualization = wandb.Image(reconstruction_fig)
 

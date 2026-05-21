@@ -12,6 +12,7 @@ from discriminator.model import (
     PairedChannelDiscriminator,
     ResNetEmbeddingDecoder,
     SharedEmbeddingDiscriminator,
+    log_model_info,
 )
 
 
@@ -180,6 +181,31 @@ def test_decoder_expands_from_embedding_bottleneck():
     )
 
     assert decoder.start_channels >= 13
+
+
+def test_model_info_dumps_shape_summaries_with_input_sources(tmp_path):
+    torch.set_num_threads(1)
+    model = Discriminator(
+        _cfg("densenet121", 16, decoder_enabled=True)
+    ).eval()
+
+    log_model_info(
+        discriminator=model,
+        patch_size=[16, 16, 16],
+        output_dir=tmp_path,
+    )
+
+    summary_dir = tmp_path / "model_architecture"
+    encoder_summary = (summary_dir / "encoder.txt").read_text()
+    decoder_summary = (summary_dir / "decoder.txt").read_text()
+    disc_head_summary = (summary_dir / "disc_head.txt").read_text()
+
+    assert "encoder summary" in encoder_summary
+    assert "decoder summary" in decoder_summary
+    assert "disc_head summary" in disc_head_summary
+    assert "input sources" in decoder_summary
+    assert "module_input" in decoder_summary
+    assert "[1, 13]" in decoder_summary
 
 
 def test_all_configured_encoder_variants_are_exposed():
