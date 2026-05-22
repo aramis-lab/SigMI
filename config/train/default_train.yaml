@@ -52,26 +52,32 @@ checkpoint:
       mode: max
       save_top_k: 1
       filename: "last-{step}"
+      auto_insert_metric_name: false
     - monitor: val/bce_loss
       mode: min
       save_top_k: 1
       filename: "best-val_bce_loss-{step}-{val/bce_loss:.4f}"
+      auto_insert_metric_name: false
     - monitor: val/accuracy
       mode: max
       save_top_k: 1
       filename: "best-val_accuracy-{step}-{val/accuracy:.4f}"
+      auto_insert_metric_name: false
     - monitor: val/recall
       mode: max
       save_top_k: 1
       filename: "best-val_recall-{step}-{val/recall:.4f}"
+      auto_insert_metric_name: false
     - monitor: val/precision
       mode: max
       save_top_k: 1
       filename: "best-val_precision-{step}-{val/precision:.4f}"
+      auto_insert_metric_name: false
     - monitor: val/auroc
       mode: max
       save_top_k: 1
       filename: "best-val_auroc-{step}-{val/auroc:.4f}"
+      auto_insert_metric_name: false
 
 early_stopping:
   # this just runs on end of val, no need for every n steps
