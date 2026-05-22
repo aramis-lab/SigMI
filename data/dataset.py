@@ -20,11 +20,80 @@ from data.transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     SpacingB,
+    FixedDiscreteSpacingB,
     RandomSpacingB,
     RandomSpacingGroupedB,
+    RandomContinuousSpacingB,
+    RandomContinuousSpacingGroupedB,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _get_train_spacing_transform(cfg, image_keys):
+    spacing_cfg = cfg.data.processing.spacing.train
+    if spacing_cfg.mode == "const":
+        return SpacingB(
+            keys=image_keys,
+            pixdim=OmegaConf.to_container(spacing_cfg.const.pixdim, resolve=True),
+            spacing_key="spacing",
+            lazy=True,
+        )
+
+    if spacing_cfg.mode == "disc":
+        kwargs = {
+            "keys": image_keys,
+            "pixdim_choices": OmegaConf.to_container(
+                spacing_cfg.disc.pixdims, resolve=True
+            ),
+            "spacing_key": "spacing",
+            "lazy": True,
+        }
+        if spacing_cfg.disc.group_equal:
+            return RandomSpacingGroupedB(group_key="group_idx", **kwargs)
+        return RandomSpacingB(**kwargs)
+
+    if spacing_cfg.mode == "cont":
+        kwargs = {
+            "keys": image_keys,
+            "pixdim_min": OmegaConf.to_container(
+                spacing_cfg.cont.pixdim_min, resolve=True
+            ),
+            "pixdim_max": OmegaConf.to_container(
+                spacing_cfg.cont.pixdim_max, resolve=True
+            ),
+            "isotropic": spacing_cfg.cont.isotropic,
+            "spacing_key": "spacing",
+            "lazy": True,
+        }
+        if spacing_cfg.cont.group_equal:
+            return RandomContinuousSpacingGroupedB(group_key="group_idx", **kwargs)
+        return RandomContinuousSpacingB(**kwargs)
+
+    raise ValueError(f"Unsupported train spacing mode: {spacing_cfg.mode}")
+
+
+def _get_val_spacing_transform(cfg, image_keys):
+    spacing_cfg = cfg.data.processing.spacing.val
+    if spacing_cfg.mode == "const":
+        return SpacingB(
+            keys=image_keys,
+            pixdim=OmegaConf.to_container(spacing_cfg.const.pixdim, resolve=True),
+            spacing_key="spacing",
+            lazy=True,
+        )
+
+    if spacing_cfg.mode == "disc":
+        return FixedDiscreteSpacingB(
+            keys=image_keys,
+            pixdim_choices=OmegaConf.to_container(
+                spacing_cfg.disc.pixdims, resolve=True
+            ),
+            spacing_key="spacing",
+            lazy=True,
+        )
+
+    raise ValueError(f"Unsupported val spacing mode: {spacing_cfg.mode}")
 
 
 def _train_non_spatial_aug_transforms(cfg, image_keys):
@@ -376,42 +445,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], gro
             f"{cfg.data.processing.neg_construction.mode}"
         )
 
-    # respacing
-    if cfg.data.processing.spacing.mode == "const":
-        spacing = SpacingB(
-            keys=image_keys,
-            pixdim=OmegaConf.to_container(
-                cfg.data.processing.spacing.const.pixdim, resolve=True
-            ),
-            spacing_key="spacing",
-            lazy=True,
-        )
-    elif cfg.data.processing.spacing.mode == "disc":
-        if cfg.data.processing.spacing.disc.group_equal:
-            spacing = RandomSpacingGroupedB(
-                keys=image_keys,
-                group_key="group_idx",
-                pixdim_choices=OmegaConf.to_container(
-                    cfg.data.processing.spacing.disc.pixdims, resolve=True
-                ),
-                spacing_key="spacing",
-                lazy=True,
-            )
-        else:
-            spacing = RandomSpacingB(
-                keys=image_keys,
-                pixdim_choices=OmegaConf.to_container(
-                    cfg.data.processing.spacing.disc.pixdims, resolve=True
-                ),
-                spacing_key="spacing",
-                lazy=True,
-            )
-    elif cfg.data.processing.spacing.mode == "cont":
-        raise NotImplementedError("Cont spacing not implemented yet")
-    else:
-        raise ValueError(
-            f"Unsupported spacing mode: {cfg.data.processing.spacing.mode}"
-        )
+    spacing = _get_train_spacing_transform(cfg, image_keys)
 
     batch = [
         DuplicateSamplesB(
@@ -540,42 +574,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group
             f"{cfg.data.processing.neg_construction.mode}"
         )
 
-    # respacing
-    if cfg.data.processing.spacing.mode == "const":
-        spacing = SpacingB(
-            keys=image_keys,
-            pixdim=OmegaConf.to_container(
-                cfg.data.processing.spacing.const.pixdim, resolve=True
-            ),
-            spacing_key="spacing",
-            lazy=True,
-        )
-    elif cfg.data.processing.spacing.mode == "disc":
-        if cfg.data.processing.spacing.disc.group_equal:
-            spacing = RandomSpacingGroupedB(
-                keys=image_keys,
-                group_key="group_idx",
-                pixdim_choices=OmegaConf.to_container(
-                    cfg.data.processing.spacing.disc.pixdims, resolve=True
-                ),
-                spacing_key="spacing",
-                lazy=True,
-            )
-        else:
-            spacing = RandomSpacingB(
-                keys=image_keys,
-                pixdim_choices=OmegaConf.to_container(
-                    cfg.data.processing.spacing.disc.pixdims, resolve=True
-                ),
-                spacing_key="spacing",
-                lazy=True,
-            )
-    elif cfg.data.processing.spacing.mode == "cont":
-        raise NotImplementedError("Cont spacing not implemented yet")
-    else:
-        raise ValueError(
-            f"Unsupported spacing mode: {cfg.data.processing.spacing.mode}"
-        )
+    spacing = _get_val_spacing_transform(cfg, image_keys)
 
     batch = [
         DuplicateSamplesB(

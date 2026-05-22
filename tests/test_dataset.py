@@ -32,6 +32,8 @@ from data.transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     DuplicateSamplesB,
+    FixedDiscreteSpacingB,
+    RandomContinuousSpacingGroupedB,
     SpacingB,
 )
 from data.wrappers import RepeatedDataset
@@ -418,11 +420,26 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                         },
                     },
                     "spacing": {
-                        "mode": "const",
-                        "const": {"pixdim": [2.0, 2.0, 2.0]},
-                        "disc": {
-                            "group_equal": False,
-                            "pixdims": [[1.0, 1.0, 1.0]],
+                        "train": {
+                            "mode": "const",
+                            "const": {"pixdim": [2.0, 2.0, 2.0]},
+                            "disc": {
+                                "group_equal": False,
+                                "pixdims": [[1.0, 1.0, 1.0]],
+                            },
+                            "cont": {
+                                "group_equal": True,
+                                "isotropic": True,
+                                "pixdim_min": [0.75, 0.75, 0.75],
+                                "pixdim_max": [8.0, 8.0, 8.0],
+                            },
+                        },
+                        "val": {
+                            "mode": "const",
+                            "const": {"pixdim": [2.0, 2.0, 2.0]},
+                            "disc": {
+                                "pixdims": [[1.0, 1.0, 1.0]],
+                            },
                         },
                     },
                     "patch_size": [8, 8, 8],
@@ -629,6 +646,82 @@ def test_val_ds_backend_and_compose_lazy_policy(
     assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+
+
+def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.data.processing.spacing.train.mode = "cont"
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, RandomContinuousSpacingGroupedB)
+    )
+    spacing.set_random_state(seed=0)
+    batch = [
+        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": 0},
+        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": 0},
+        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": 1},
+    ]
+
+    batch = spacing(batch)
+
+    assert torch.equal(batch[0]["spacing"], batch[1]["spacing"])
+    assert not torch.equal(batch[0]["spacing"], batch[2]["spacing"])
+    assert torch.all(batch[0]["spacing"] >= 0.75)
+    assert torch.all(batch[0]["spacing"] <= 8.0)
+    assert torch.unique(batch[0]["spacing"]).numel() == 1
+
+
+def test_val_ds_discrete_spacing_assignment_cycles_within_each_batch(
+    tmp_path, monkeypatch
+):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.data.processing.spacing.val.mode = "disc"
+    cfg.data.processing.spacing.val.disc.pixdims = [
+        [1.0, 1.0, 1.0],
+        [2.0, 2.0, 2.0],
+        [3.0, 3.0, 3.0],
+    ]
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_val_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="val",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, FixedDiscreteSpacingB)
+    )
+    batch = [
+        {
+            "c1": make_metatensor(),
+            "c2": make_metatensor(),
+        }
+        for _ in range(7)
+    ]
+
+    first = spacing([{**sample} for sample in batch])
+    second = spacing([{**sample} for sample in batch])
+    assigned = torch.stack([sample["spacing"] for sample in first])
+    assigned_again = torch.stack([sample["spacing"] for sample in second])
+
+    assert torch.equal(assigned, assigned_again)
+    assert assigned[:, 0].tolist() == [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0]
 
 
 def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch):

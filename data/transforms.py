@@ -289,3 +289,138 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
                 self.spacing_values[group_idx], dtype=torch.float32
             )
         return batch_list
+
+
+class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransform):
+    def __init__(
+        self,
+        keys,
+        pixdim_min,
+        pixdim_max,
+        spacing_key,
+        isotropic,
+        allow_missing_keys: bool = False,
+        lazy: bool = False,
+    ):
+        MapTransform.__init__(self, keys, allow_missing_keys)
+        RandomizableTransform.__init__(self)
+        LazyTransform.__init__(self, lazy=lazy)
+
+        self.spacing_key = spacing_key
+        self.pixdim_min = [float(v) for v in pixdim_min]
+        self.pixdim_max = [float(v) for v in pixdim_max]
+        self.isotropic = isotropic
+        self.spacing_transforms = None
+        self.chosen_pixdims = None
+
+        assert len(self.pixdim_min) == len(self.pixdim_max)
+        assert all(low <= high for low, high in zip(self.pixdim_min, self.pixdim_max))
+        if self.isotropic:
+            assert len(set(self.pixdim_min)) == 1
+            assert len(set(self.pixdim_max)) == 1
+
+    def _sample_pixdim(self):
+        if self.isotropic:
+            pixdim = self.R.uniform(self.pixdim_min[0], self.pixdim_max[0])
+            return [pixdim] * len(self.pixdim_min)
+
+        return [
+            self.R.uniform(low, high)
+            for low, high in zip(self.pixdim_min, self.pixdim_max)
+        ]
+
+    def randomize(self, batch_size, lazy=None):
+        self.spacing_transforms = []
+        self.chosen_pixdims = []
+        for _ in range(batch_size):
+            pixdim = self._sample_pixdim()
+            self.chosen_pixdims.append(pixdim)
+            self.spacing_transforms.append(
+                Spacingd(
+                    keys=self.keys,
+                    pixdim=pixdim,
+                    mode=("trilinear",) * len(self.keys),
+                    lazy=self.lazy if lazy is None else lazy,
+                )
+            )
+
+    def __call__(self, batch_list, lazy=None):
+        self.randomize(batch_size=len(batch_list), lazy=lazy)
+        for i, sample in enumerate(batch_list):
+            batch_list[i] = self.spacing_transforms[i](sample)
+            batch_list[i][self.spacing_key] = torch.as_tensor(
+                self.chosen_pixdims[i], dtype=torch.float32
+            )
+        return batch_list
+
+
+class RandomContinuousSpacingGroupedB(RandomContinuousSpacingB):
+    def __init__(self, keys, group_key, **kwargs):
+        super().__init__(keys=keys, **kwargs)
+        self.group_key = group_key
+        self.spacing_transforms = None
+        self.spacing_values = None
+
+    def randomize(self, batch_list, lazy=None):
+        self.spacing_transforms = {}
+        self.spacing_values = {}
+        for sample in batch_list:
+            group_idx = sample[self.group_key]
+            if group_idx in self.spacing_transforms:
+                continue
+
+            pixdim = self._sample_pixdim()
+            self.spacing_transforms[group_idx] = Spacingd(
+                keys=self.keys,
+                pixdim=pixdim,
+                mode=("trilinear",) * len(self.keys),
+                lazy=self.lazy if lazy is None else lazy,
+            )
+            self.spacing_values[group_idx] = pixdim
+
+    def __call__(self, batch_list, lazy=None):
+        self.randomize(batch_list=batch_list, lazy=lazy)
+        for i, sample in enumerate(batch_list):
+            group_idx = sample[self.group_key]
+            batch_list[i] = self.spacing_transforms[group_idx](sample)
+            batch_list[i][self.spacing_key] = torch.as_tensor(
+                self.spacing_values[group_idx], dtype=torch.float32
+            )
+        return batch_list
+
+
+class FixedDiscreteSpacingB(MapTransform, LazyTransform):
+    def __init__(
+        self,
+        keys,
+        pixdim_choices,
+        spacing_key,
+        allow_missing_keys: bool = False,
+        lazy: bool = False,
+    ):
+        MapTransform.__init__(self, keys, allow_missing_keys)
+        LazyTransform.__init__(self, lazy=lazy)
+
+        self.spacing_key = spacing_key
+        self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
+        self.spacing_transforms = [
+            Spacingd(
+                keys=self.keys,
+                pixdim=pixdim,
+                mode=("trilinear",) * len(self.keys),
+                lazy=self.lazy,
+            )
+            for pixdim in self.pixdim_choices
+        ]
+
+    def __call__(self, batch_list, lazy=None):
+        for i, sample in enumerate(batch_list):
+            spacing_idx = i % len(self.pixdim_choices)
+            spacing_transform = self.spacing_transforms[spacing_idx]
+            batch_list[i] = spacing_transform(
+                sample, lazy=self.lazy if lazy is None else lazy
+            )
+            batch_list[i][self.spacing_key] = torch.as_tensor(
+                self.pixdim_choices[spacing_idx], dtype=torch.float32
+            )
+        return batch_list
