@@ -129,6 +129,38 @@ class AddRandomNegativeIndicesB(RandomizableTransform):
         return batch_list
 
 
+class AddAllNegativeIndicesB:
+    def __init__(self, key, group_key):
+        """
+        add every other sample in the same group as a negative for each sample.
+        """
+        self.key = key
+        self.group_key = group_key
+
+    def all_negative_indices(self, indices):
+        n = len(indices)
+        assert n > 1, "all negative construction requires group size > 1"
+
+        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
+        negative_indices = torch.empty((n, n - 1), dtype=torch.long)
+        for i in range(n):
+            mask = torch.arange(n) != i
+            negative_indices[i] = indices_tensor[mask]
+        return negative_indices
+
+    def __call__(self, batch_list):
+        groups = {}
+        for i, sample in enumerate(batch_list):
+            groups.setdefault(sample[self.group_key], []).append(i)
+
+        for group_indices in groups.values():
+            group_negative_indices = self.all_negative_indices(indices=group_indices)
+            for local_i, global_i in enumerate(group_indices):
+                batch_list[global_i][self.key] = group_negative_indices[local_i]
+
+        return batch_list
+
+
 class AddDerangedNegativeIndicesB(RandomizableTransform):
     def __init__(self, key, group_key):
         """

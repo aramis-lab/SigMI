@@ -3,6 +3,7 @@ from pathlib import Path
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import monai
 from monai.networks.blocks import ResidualUnit
 from monai.networks.nets.efficientnet import efficientnet_params
@@ -372,7 +373,7 @@ def _shape_summary_inputs(discriminator, patch_size):
         summaries["disc_head"] = (discriminator.disc_head, (dummy_embedding,))
 
     if hasattr(discriminator, "decoder"):
-        dummy_embedding = torch.zeros(1, discriminator.disc_head[0].in_features // 2)
+        dummy_embedding = torch.zeros(1, discriminator.embedding_dim)
         summaries["decoder"] = (discriminator.decoder, (dummy_embedding,))
 
     return summaries
@@ -452,15 +453,12 @@ def log_model_info(discriminator, patch_size: list, output_dir=None):
     )
 
 
-class SharedEmbeddingDiscriminator(nn.Module):
-    architecture = "shared_embedding"
-
+class BaseEmbeddingDiscriminator(nn.Module):
     def __init__(self, cfg):
         super().__init__()
 
         emb_dim = cfg.discriminator.embedding_dim
-        mlp_hidden_dims = cfg.discriminator.mlp.hidden_dims
-        mlp_dropout = cfg.discriminator.mlp.dropout
+        self.embedding_dim = emb_dim
         self.normalize_embeddings = cfg.discriminator.normalize_embeddings
         self.decoder_enabled = cfg.discriminator.decoder.enabled
         self.encoder = build_encoder(
@@ -468,7 +466,6 @@ class SharedEmbeddingDiscriminator(nn.Module):
             in_channels=1,
             out_dim=emb_dim,
         )
-        self.disc_head = _build_disc_head(emb_dim, mlp_hidden_dims, mlp_dropout)
         if self.decoder_enabled:
             self.decoder = ResNetEmbeddingDecoder(
                 emb_dim=emb_dim,
@@ -501,12 +498,39 @@ class SharedEmbeddingDiscriminator(nn.Module):
         return self.decoder(emb)
 
     def discriminate(self, a, b):
+        raise NotImplementedError
+
+    def forward(self, x):
+        raise NotImplementedError("Use encode() and discriminate()")
+
+
+class SharedEmbeddingDiscriminator(BaseEmbeddingDiscriminator):
+    architecture = "shared_embedding"
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+
+        mlp_hidden_dims = cfg.discriminator.mlp.hidden_dims
+        mlp_dropout = cfg.discriminator.mlp.dropout
+        self.disc_head = _build_disc_head(
+            self.embedding_dim,
+            mlp_hidden_dims,
+            mlp_dropout,
+        )
+
+    def discriminate(self, a, b):
         # a, b: (B, emb_dim)
         x = torch.cat([a, b], dim=-1)  # (B, emb_dim * 2)
         return self.disc_head(x)  # (B, 1) probabilities
 
-    def forward(self, x):
-        raise NotImplementedError("Use encode() and discriminate()")
+
+class CosineSimilarityDiscriminator(BaseEmbeddingDiscriminator):
+    architecture = "cosine_similarity"
+
+    def discriminate(self, a, b):
+        # Map cosine similarity from [-1, 1] into the discriminator probability range.
+        cosine = F.cosine_similarity(a, b, dim=-1).unsqueeze(1)
+        return ((cosine + 1.0) * 0.5).clamp(0.0, 1.0)
 
 
 class PairedChannelDiscriminator(nn.Module):
@@ -530,6 +554,7 @@ class PairedChannelDiscriminator(nn.Module):
 
 
 DISCRIMINATOR_ARCHITECTURES = {
+    "cosine_similarity": CosineSimilarityDiscriminator,
     "shared_embedding": SharedEmbeddingDiscriminator,
     "paired_channel": PairedChannelDiscriminator,
 }

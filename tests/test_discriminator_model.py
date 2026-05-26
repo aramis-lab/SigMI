@@ -3,6 +3,7 @@ import torch
 from omegaconf import OmegaConf
 
 from discriminator.model import (
+    CosineSimilarityDiscriminator,
     DENSENET_ENCODERS,
     EFFICIENTNETBN_ENCODERS,
     RESNET_ENCODERS,
@@ -94,6 +95,7 @@ def test_encoder_backbone_outputs_embedding_dim(encoder_type, img_size):
 @pytest.mark.parametrize(
     ("architecture", "expected_class"),
     [
+        ("cosine_similarity", CosineSimilarityDiscriminator),
         ("shared_embedding", SharedEmbeddingDiscriminator),
         ("paired_channel", PairedChannelDiscriminator),
     ],
@@ -115,6 +117,22 @@ def test_paired_channel_discriminator_scores_image_pairs_directly():
     assert not hasattr(model, "encode")
     assert not hasattr(model, "encode_multiple")
     assert pred.shape == (2, 1)
+
+
+def test_cosine_similarity_discriminator_maps_cosine_to_probability_range():
+    model = Discriminator(
+        _cfg("densenet121", 16, architecture="cosine_similarity")
+    ).eval()
+    a = torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+    b = torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+
+    pred = model.discriminate(a, b)
+
+    assert not hasattr(model, "disc_head")
+    torch.testing.assert_close(
+        pred,
+        torch.tensor([[1.0], [0.0], [0.5]]),
+    )
 
 
 def test_shared_embedding_disc_head_uses_configured_hidden_dims():

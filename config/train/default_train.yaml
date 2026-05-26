@@ -37,6 +37,9 @@ optimizer:
 loss:
   discriminator_ce:
     weight: 1.0
+  infonce:
+    weight: 0.0
+    temperature: 0.1
   reconstruction:
     weight: 0.0
     loss_type: l2 # l1 | l2

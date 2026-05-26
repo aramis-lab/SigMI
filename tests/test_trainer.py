@@ -2,7 +2,12 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
-from train.trainer import DiscriminatorTrainer, _build_pairs, sobel_gradient_magnitude
+from train.trainer import (
+    DiscriminatorTrainer,
+    _build_pairs,
+    _symmetric_group_infonce_loss,
+    sobel_gradient_magnitude,
+)
 
 
 TRAINING_SPACINGS = [
@@ -35,10 +40,17 @@ class FakeSharedEmbeddingDiscriminator(torch.nn.Module):
         return emb[:, :1, None, None, None].expand(-1, 1, 16, 16, 16)
 
 
+class FakeCosineSimilarityDiscriminator(FakeSharedEmbeddingDiscriminator):
+    architecture = "cosine_similarity"
+
+
 def _trainer_cfg(
     reconstruction_weight,
     reconstruction_loss_type="l2",
     reconstruction_target="raw_input",
+    infonce_weight=0.0,
+    infonce_temperature=0.1,
+    discriminator_ce_weight=1.0,
 ):
     return OmegaConf.create(
         {
@@ -48,7 +60,11 @@ def _trainer_cfg(
                 },
                 "loss": {
                     "discriminator_ce": {
-                        "weight": 1.0,
+                        "weight": discriminator_ce_weight,
+                    },
+                    "infonce": {
+                        "weight": infonce_weight,
+                        "temperature": infonce_temperature,
                     },
                     "reconstruction": {
                         "weight": reconstruction_weight,
@@ -125,12 +141,14 @@ def test_shared_embedding_prediction_reconstructs_only_when_enabled(
     c2 = torch.randn(2, 1, 16, 16, 16) * float(spacing[1])
     neg_indices = torch.tensor([[1], [0]])
 
-    pred_p_paired, labels, indices_1, indices_2, reconstruction = (
+    pred_p_paired, labels, indices_1, indices_2, reconstruction, emb_c1, emb_c2 = (
         trainer._predict_pair_batch(c1, c2, neg_indices)
     )
 
     assert pred_p_paired.shape == (4, 1)
     assert labels.shape == (4, 1)
+    assert emb_c1.shape == (2, 3)
+    assert emb_c2.shape == (2, 3)
     assert indices_1.tolist() == [0, 1, 0, 1]
     assert indices_2.tolist() == [0, 1, 1, 0]
     if decoder_enabled:
@@ -148,6 +166,36 @@ def test_sobel_gradient_magnitude_preserves_input_shape():
 
     assert magnitude.shape == x.shape
     assert float(magnitude.max()) > 0.0
+
+
+def test_symmetric_group_infonce_loss_is_low_for_matched_embeddings():
+    emb_c1 = torch.eye(3)
+    emb_c2 = torch.eye(3)
+    group_idx = torch.tensor([0, 0, 0])
+
+    loss = _symmetric_group_infonce_loss(
+        emb_c1,
+        emb_c2,
+        group_idx,
+        temperature=0.1,
+    )
+
+    assert loss.item() < 0.001
+
+
+def test_symmetric_group_infonce_loss_handles_separate_groups():
+    emb_c1 = torch.eye(4)
+    emb_c2 = torch.eye(4)
+    group_idx = torch.tensor([0, 0, 1, 1])
+
+    loss = _symmetric_group_infonce_loss(
+        emb_c1,
+        emb_c2,
+        group_idx,
+        temperature=0.1,
+    )
+
+    assert loss.item() < 0.001
 
 
 def test_sobel_gradient_magnitude_uses_normalized_kernels():
@@ -225,6 +273,29 @@ def test_reconstruction_target_config_requires_known_mode():
             cfg=_trainer_cfg(
                 reconstruction_weight=1.0,
                 reconstruction_target="unknown",
+            ),
+            discriminator=discriminator,
+        )
+
+
+def test_cosine_similarity_discriminator_requires_pure_infonce_training():
+    discriminator = FakeCosineSimilarityDiscriminator(decoder_enabled=False)
+
+    DiscriminatorTrainer(
+        cfg=_trainer_cfg(
+            reconstruction_weight=0.0,
+            discriminator_ce_weight=0.0,
+            infonce_weight=1.0,
+        ),
+        discriminator=discriminator,
+    )
+
+    with pytest.raises(AssertionError, match="pure InfoNCE"):
+        DiscriminatorTrainer(
+            cfg=_trainer_cfg(
+                reconstruction_weight=0.0,
+                discriminator_ce_weight=1.0,
+                infonce_weight=1.0,
             ),
             discriminator=discriminator,
         )

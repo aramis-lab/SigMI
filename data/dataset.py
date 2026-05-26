@@ -16,6 +16,7 @@ from data.wrappers import RepeatedDataset
 from data.batch_transform import BatchTransformCompose, BatchTransformDataset
 from data.transforms import (
     DuplicateSamplesB,
+    AddAllNegativeIndicesB,
     AddDerangedNegativeIndicesB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
@@ -28,6 +29,31 @@ from data.transforms import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _get_negative_indices_transform(cfg):
+    neg_construction_cfg = cfg.data.processing.neg_construction
+    if neg_construction_cfg.mode == "random":
+        return AddRandomNegativeIndicesB(
+            key="neg_indices",
+            n_negatives_per_positive=(
+                neg_construction_cfg.random.n_negatives_per_positive
+            ),
+            group_key="group_idx",
+        )
+    if neg_construction_cfg.mode == "derange":
+        return AddDerangedNegativeIndicesB(
+            key="neg_indices",
+            group_key="group_idx",
+        )
+    if neg_construction_cfg.mode == "all":
+        return AddAllNegativeIndicesB(
+            key="neg_indices",
+            group_key="group_idx",
+        )
+    raise ValueError(
+        f"Unsupported negative construction mode: {neg_construction_cfg.mode}"
+    )
 
 
 def _get_train_spacing_transform(cfg, image_keys):
@@ -426,24 +452,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], gro
         group_size=group_size,
         atomic_key="id" if keep_volume_patches_together else None,
     )
-    if cfg.data.processing.neg_construction.mode == "random":
-        add_neg_indices = AddRandomNegativeIndicesB(
-            key="neg_indices",
-            n_negatives_per_positive=(
-                cfg.data.processing.neg_construction.random.n_negatives_per_positive
-            ),
-            group_key="group_idx",
-        )
-    elif cfg.data.processing.neg_construction.mode == "derange":
-        add_neg_indices = AddDerangedNegativeIndicesB(
-            key="neg_indices",
-            group_key="group_idx",
-        )
-    else:
-        raise ValueError(
-            f"Unsupported negative construction mode: "
-            f"{cfg.data.processing.neg_construction.mode}"
-        )
+    add_neg_indices = _get_negative_indices_transform(cfg)
 
     spacing = _get_train_spacing_transform(cfg, image_keys)
 
@@ -555,24 +564,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group
         group_size=group_size,
         atomic_key="id" if keep_volume_patches_together else None,
     )
-    if cfg.data.processing.neg_construction.mode == "random":
-        add_neg_indices = AddRandomNegativeIndicesB(
-            key="neg_indices",
-            n_negatives_per_positive=(
-                cfg.data.processing.neg_construction.random.n_negatives_per_positive
-            ),
-            group_key="group_idx",
-        )
-    elif cfg.data.processing.neg_construction.mode == "derange":
-        add_neg_indices = AddDerangedNegativeIndicesB(
-            key="neg_indices",
-            group_key="group_idx",
-        )
-    else:
-        raise ValueError(
-            f"Unsupported negative construction mode: "
-            f"{cfg.data.processing.neg_construction.mode}"
-        )
+    add_neg_indices = _get_negative_indices_transform(cfg)
 
     spacing = _get_val_spacing_transform(cfg, image_keys)
 

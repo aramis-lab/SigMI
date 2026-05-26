@@ -7,9 +7,11 @@ from lightning.pytorch.callbacks import Callback
 
 LOSS_COMPONENT_METRICS = [
     "train/bce_loss",
+    "train/infonce_loss",
     "train/reconstruction_loss",
     "train/loss",
     "val/bce_loss",
+    "val/infonce_loss",
     "val/reconstruction_loss",
     "val/loss",
 ]
@@ -56,7 +58,7 @@ class LocalCurvePlotCallback(Callback):
         self._plot_curves(
             curves_dir / "loss_components.png",
             LOSS_COMPONENT_METRICS,
-            "ce, reconstruction, and total loss",
+            "ce, infonce, reconstruction, and total loss",
             history,
         )
         self._plot_curves(

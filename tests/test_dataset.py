@@ -28,6 +28,7 @@ from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
 from data.dataset import get_train_ds, get_val_ds, get_cbr_ds
 from data.transforms import (
+    AddAllNegativeIndicesB,
     AddDerangedNegativeIndicesB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
@@ -759,6 +760,35 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     assert val_group.group_size == 8
 
 
+def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.data.processing.neg_construction.mode = "all"
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    train_ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+    val_ds = get_val_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="val",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+
+    assert any(
+        isinstance(transform, AddAllNegativeIndicesB)
+        for transform in train_ds.batch_transform.transforms
+    )
+    assert any(
+        isinstance(transform, AddAllNegativeIndicesB)
+        for transform in val_ds.batch_transform.transforms
+    )
+
+
 @pytest.mark.parametrize("memmap_dataset", [False, True])
 @pytest.mark.parametrize("scipy_lazy", [False, True])
 def test_cbr_ds_backend_and_compose_lazy_policy(
@@ -906,3 +936,22 @@ def test_deranged_negative_indices_are_within_group_without_fixed_points():
     assert neg_indices.shape == (4, 1)
     assert torch.all((neg_indices >= 0) & (neg_indices < 4))
     assert not torch.any(neg_indices.squeeze(1) == torch.arange(4))
+
+
+def test_all_negative_indices_use_every_other_sample_in_group():
+    batch_list = [{"group_idx": 0} for _ in range(4)]
+    transform = AddAllNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
+
+    batch_list = transform(batch_list)
+    neg_indices = torch.stack([sample["neg_indices"] for sample in batch_list])
+
+    assert neg_indices.shape == (4, 3)
+    assert neg_indices.tolist() == [
+        [1, 2, 3],
+        [0, 2, 3],
+        [0, 1, 3],
+        [0, 1, 2],
+    ]

@@ -3,7 +3,7 @@ grouping:
   keep_volume_patches_together: false
 
 neg_construction:
-  mode: random # derange | random
+  mode: random # derange | random | all
   random:
     n_negatives_per_positive: 1
 
