@@ -2,8 +2,8 @@ grouping:
   group_size: 4
   keep_volume_patches_together: false
 
-neg_construction:
-  mode: random # derange | random | all
+neg_construction: # applied within groups
+  mode: all # derange | random | all
   random:
     n_negatives_per_positive: 1
 

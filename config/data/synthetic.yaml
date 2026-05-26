@@ -1,5 +1,5 @@
 defaults:
-  - processing: groupsize4_groupspacingconst
+  - processing: default_processing
   - _self_
 
 # in
