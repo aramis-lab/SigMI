@@ -1,9 +1,11 @@
 import pytest
 import torch
+import math
 from omegaconf import OmegaConf
 
 from discriminator.model import (
-    CosineSimilarityDiscriminator,
+    BaseEmbeddingDiscriminator,
+    CLIPDiscriminator,
     DENSENET_ENCODERS,
     EFFICIENTNETBN_ENCODERS,
     RESNET_ENCODERS,
@@ -12,7 +14,8 @@ from discriminator.model import (
     Discriminator,
     PairedChannelDiscriminator,
     ResNetEmbeddingDecoder,
-    SharedEmbeddingDiscriminator,
+    MLPHeadDiscriminator,
+    SiglipDiscriminator,
     log_model_info,
 )
 
@@ -20,7 +23,7 @@ from discriminator.model import (
 def _cfg(
     encoder_type,
     img_size,
-    architecture="shared_embedding",
+    architecture="mlp_head",
     mlp_hidden_dims=None,
     decoder_enabled=False,
 ):
@@ -32,6 +35,20 @@ def _cfg(
             "data": {
                 "processing": {
                     "patch_size": [img_size, img_size, img_size],
+                    "grouping": {
+                        "group_size": 4,
+                    },
+                    "neg_construction": {
+                        "mode": "random",
+                        "random": {
+                            "n_negatives_per_positive": 3,
+                        },
+                    },
+                },
+            },
+            "train": {
+                "train_loader_kwargs": {
+                    "batch_size": 8,
                 },
             },
             "discriminator": {
@@ -95,8 +112,9 @@ def test_encoder_backbone_outputs_embedding_dim(encoder_type, img_size):
 @pytest.mark.parametrize(
     ("architecture", "expected_class"),
     [
-        ("cosine_similarity", CosineSimilarityDiscriminator),
-        ("shared_embedding", SharedEmbeddingDiscriminator),
+        ("clip", CLIPDiscriminator),
+        ("siglip", SiglipDiscriminator),
+        ("mlp_head", MLPHeadDiscriminator),
         ("paired_channel", PairedChannelDiscriminator),
     ],
 )
@@ -104,6 +122,22 @@ def test_discriminator_factory_selects_architecture(architecture, expected_class
     model = Discriminator(_cfg("densenet121", 16, architecture=architecture))
 
     assert isinstance(model, expected_class)
+
+
+def test_scoring_interface_is_defined_on_concrete_discriminators():
+    assert "discriminate_logits" not in BaseEmbeddingDiscriminator.__dict__
+    assert "logits_to_probabilities" not in BaseEmbeddingDiscriminator.__dict__
+    assert "discriminate" not in BaseEmbeddingDiscriminator.__dict__
+
+    for discriminator_cls in [
+        MLPHeadDiscriminator,
+        CLIPDiscriminator,
+        SiglipDiscriminator,
+        PairedChannelDiscriminator,
+    ]:
+        assert "discriminate_logits" in discriminator_cls.__dict__
+        assert "logits_to_probabilities" in discriminator_cls.__dict__
+        assert "discriminate" in discriminator_cls.__dict__
 
 
 def test_paired_channel_discriminator_scores_image_pairs_directly():
@@ -119,23 +153,61 @@ def test_paired_channel_discriminator_scores_image_pairs_directly():
     assert pred.shape == (2, 1)
 
 
-def test_cosine_similarity_discriminator_maps_cosine_to_probability_range():
+def test_clip_discriminator_maps_cosine_to_probability_range():
     model = Discriminator(
-        _cfg("densenet121", 16, architecture="cosine_similarity")
+        _cfg("densenet121", 16, architecture="clip")
     ).eval()
     a = torch.tensor([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
     b = torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
 
+    logits = model.discriminate_logits(a, b)
     pred = model.discriminate(a, b)
 
     assert not hasattr(model, "disc_head")
+    torch.testing.assert_close(
+        logits,
+        torch.tensor([[1.0], [-1.0], [0.0]]),
+    )
     torch.testing.assert_close(
         pred,
         torch.tensor([[1.0], [0.0], [0.5]]),
     )
 
 
-def test_shared_embedding_disc_head_uses_configured_hidden_dims():
+def test_siglip_discriminator_uses_learned_scale_and_bias_logits():
+    model = Discriminator(_cfg("densenet121", 16, architecture="siglip")).eval()
+    a = torch.tensor([[1.0, 0.0, 0.0]])
+    b = torch.tensor([[1.0, 0.0, 0.0]])
+    expected_bias = -math.log(3.0)
+
+    logits = model.discriminate_logits(a, b)
+    pred = model.discriminate(a, b)
+
+    assert not hasattr(model, "disc_head")
+    torch.testing.assert_close(model.logit_scale_log.exp(), torch.tensor(10.0))
+    torch.testing.assert_close(model.logit_bias, torch.tensor(expected_bias))
+    torch.testing.assert_close(
+        logits,
+        torch.tensor([[10.0 + expected_bias]]),
+        atol=1e-6,
+        rtol=1e-6,
+    )
+    torch.testing.assert_close(pred, torch.sigmoid(logits), atol=1e-6, rtol=1e-6)
+
+
+def test_siglip_auto_bias_uses_all_negative_group_size():
+    cfg = _cfg("densenet121", 16, architecture="siglip")
+    cfg.data.processing.neg_construction.mode = "all"
+    cfg.data.processing.grouping.group_size = -1
+    cfg.train.train_loader_kwargs.batch_size = 8
+
+    model = Discriminator(cfg)
+
+    expected_bias = -math.log(7.0)
+    torch.testing.assert_close(model.logit_bias, torch.tensor(expected_bias))
+
+
+def test_mlp_head_disc_head_uses_configured_hidden_dims():
     model = Discriminator(
         _cfg("densenet121", 16, mlp_hidden_dims=[17, 7, 3])
     ).eval()
@@ -166,7 +238,7 @@ def test_resnet_embedding_decoder_outputs_input_patch_shape(img_size):
 
 
 @pytest.mark.parametrize("img_size", [16, 32, 64])
-def test_shared_embedding_decoder_reconstructs_current_patch_size(img_size):
+def test_mlp_head_decoder_reconstructs_current_patch_size(img_size):
     torch.set_num_threads(1)
     model = Discriminator(
         _cfg("densenet121", img_size, decoder_enabled=True)
@@ -181,7 +253,7 @@ def test_shared_embedding_decoder_reconstructs_current_patch_size(img_size):
 
 
 @pytest.mark.parametrize("decoder_enabled", [False, True])
-def test_shared_embedding_decoder_is_configured_explicitly(decoder_enabled):
+def test_mlp_head_decoder_is_configured_explicitly(decoder_enabled):
     model = Discriminator(
         _cfg("densenet121", 16, decoder_enabled=decoder_enabled)
     )

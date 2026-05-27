@@ -4,11 +4,15 @@ defaults:
   - /train/default_train@train
   - _self_
 
+discriminator:
+  architecture: siglip
+
 train:
   loss:
     discriminator_ce:
       weight: 1.0
+      normalization: batch_size
+    infonce:
+      weight: 0.0
     reconstruction:
-      weight: 20.0 # 20 makes it roughly equal magnitude to bce
-      loss_type: l2
-      target: sobel_gradient_magnitude
+      weight: 0.0

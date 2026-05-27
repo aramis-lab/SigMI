@@ -1,4 +1,4 @@
-architecture: shared_embedding # shared_embedding, cosine_similarity, paired_channel
+architecture: mlp_head # mlp_head, clip, siglip, paired_channel
 
 embedding_dim: 256
 normalize_embeddings: false

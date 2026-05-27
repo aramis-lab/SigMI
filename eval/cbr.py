@@ -17,7 +17,7 @@ from utils.spacing import spacing_to_name
 logger = logging.getLogger(__name__)
 
 
-def _encode_shared_embedding_dataset(
+def _encode_embedding_dataset(
     model,
     dataset,
     device,
@@ -248,9 +248,9 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
     )
     seed_dataset_transforms(dataset, seed=cfg.seed + 3000)
 
-    if model.architecture == "shared_embedding":
+    if model.architecture in ["mlp_head", "clip", "siglip"]:
         logger.info(f"Encoding for spacing={spacing_name}")
-        embs_c1, embs_c2 = _encode_shared_embedding_dataset(
+        embs_c1, embs_c2 = _encode_embedding_dataset(
             model=model,
             dataset=dataset,
             device=torch.device(cfg.device),

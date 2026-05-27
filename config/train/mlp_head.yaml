@@ -4,11 +4,15 @@ defaults:
   - /train/default_train@train
   - _self_
 
+discriminator:
+  architecture: mlp_head
+
 train:
   loss:
     discriminator_ce:
       weight: 1.0
+      normalization: pair_count
+    infonce:
+      weight: 0.0
     reconstruction:
-      weight: 5.0 # 5 makes it roughly equal magnitude to bce
-      loss_type: l2
-      target: raw_input
+      weight: 0.0

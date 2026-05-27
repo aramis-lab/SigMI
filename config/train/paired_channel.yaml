@@ -1,0 +1,18 @@
+# @package _global_
+
+defaults:
+  - /train/default_train@train
+  - _self_
+
+discriminator:
+  architecture: paired_channel
+
+train:
+  loss:
+    discriminator_ce:
+      weight: 1.0
+      normalization: pair_count
+    infonce:
+      weight: 0.0
+    reconstruction:
+      weight: 0.0

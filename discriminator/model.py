@@ -1,4 +1,5 @@
 import logging
+import math
 from pathlib import Path
 
 import torch
@@ -157,7 +158,6 @@ def _build_disc_head(emb_dim, mlp_hidden_dims, mlp_dropout):
         layers.append(nn.Dropout(mlp_dropout))
         in_dim = hidden_dim
     layers.append(nn.Linear(in_features=in_dim, out_features=1))
-    layers.append(nn.Sigmoid())
     return nn.Sequential(*layers)
 
 
@@ -234,6 +234,37 @@ class ResNetEmbeddingDecoder(nn.Module):
 
 def _normalize_embeddings(emb):
     return emb / torch.linalg.vector_norm(emb, dim=-1, keepdim=True)
+
+
+def _negatives_per_positive(cfg):
+    neg_construction_cfg = cfg.data.processing.neg_construction
+    if neg_construction_cfg.mode == "random":
+        n_negatives = int(neg_construction_cfg.random.n_negatives_per_positive)
+    elif neg_construction_cfg.mode == "derange":
+        n_negatives = 1
+    elif neg_construction_cfg.mode == "all":
+        group_size = int(cfg.data.processing.grouping.group_size)
+        if group_size == -1:
+            group_size = int(cfg.train.train_loader_kwargs.batch_size)
+        n_negatives = group_size - 1
+    else:
+        raise ValueError(
+            f"Unsupported negative construction mode: {neg_construction_cfg.mode}"
+        )
+
+    assert n_negatives >= 1, "SigLIP requires at least one negative per positive"
+    return n_negatives
+
+
+def _sigmoid_init_values(cfg):
+    # make model prior roughly match expected p_paired to avoid huge initial gradients
+    n_negatives = _negatives_per_positive(cfg)
+    logit_bias_init = -math.log(n_negatives)
+
+    # temperature 10 equal to siglip paper
+    logit_scale_log_init = math.log(10.0)
+
+    return logit_scale_log_init, logit_bias_init
 
 
 def _parameter_summary_modules(discriminator):
@@ -497,15 +528,12 @@ class BaseEmbeddingDiscriminator(nn.Module):
         assert self.decoder_enabled, "decoder is disabled"
         return self.decoder(emb)
 
-    def discriminate(self, a, b):
-        raise NotImplementedError
-
     def forward(self, x):
         raise NotImplementedError("Use encode() and discriminate()")
 
 
-class SharedEmbeddingDiscriminator(BaseEmbeddingDiscriminator):
-    architecture = "shared_embedding"
+class MLPHeadDiscriminator(BaseEmbeddingDiscriminator):
+    architecture = "mlp_head"
 
     def __init__(self, cfg):
         super().__init__(cfg)
@@ -518,19 +546,59 @@ class SharedEmbeddingDiscriminator(BaseEmbeddingDiscriminator):
             mlp_dropout,
         )
 
-    def discriminate(self, a, b):
+    def discriminate_logits(self, a, b):
         # a, b: (B, emb_dim)
         x = torch.cat([a, b], dim=-1)  # (B, emb_dim * 2)
-        return self.disc_head(x)  # (B, 1) probabilities
+        return self.disc_head(x)  # (B, 1) logits
 
-
-class CosineSimilarityDiscriminator(BaseEmbeddingDiscriminator):
-    architecture = "cosine_similarity"
+    def logits_to_probabilities(self, logits):
+        return torch.sigmoid(logits)
 
     def discriminate(self, a, b):
+        return self.logits_to_probabilities(self.discriminate_logits(a, b))
+
+
+class CLIPDiscriminator(BaseEmbeddingDiscriminator):
+    architecture = "clip"
+
+    def discriminate_logits(self, a, b):
+        return F.cosine_similarity(a, b, dim=-1).unsqueeze(1)
+
+    def logits_to_probabilities(self, logits):
         # Map cosine similarity from [-1, 1] into the discriminator probability range.
-        cosine = F.cosine_similarity(a, b, dim=-1).unsqueeze(1)
-        return ((cosine + 1.0) * 0.5).clamp(0.0, 1.0)
+        return ((logits + 1.0) * 0.5).clamp(0.0, 1.0)
+
+    def discriminate(self, a, b):
+        return self.logits_to_probabilities(self.discriminate_logits(a, b))
+
+
+class SiglipDiscriminator(BaseEmbeddingDiscriminator):
+    architecture = "siglip"
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+
+        logit_scale_log_init, logit_bias_init = _sigmoid_init_values(cfg)
+        logger.info(
+            "siglip init | logit_scale_log=%.4f | logit_bias=%.4f",
+            logit_scale_log_init,
+            logit_bias_init,
+        )
+
+        self.logit_scale_log = nn.Parameter(torch.tensor(logit_scale_log_init))
+        self.logit_bias = nn.Parameter(torch.tensor(logit_bias_init))
+
+    def discriminate_logits(self, a, b):
+        a = F.normalize(a, dim=-1)
+        b = F.normalize(b, dim=-1)
+        cosine = (a * b).sum(dim=-1, keepdim=True)
+        return self.logit_scale_log.exp() * cosine + self.logit_bias
+
+    def logits_to_probabilities(self, logits):
+        return torch.sigmoid(logits)
+
+    def discriminate(self, a, b):
+        return self.logits_to_probabilities(self.discriminate_logits(a, b))
 
 
 class PairedChannelDiscriminator(nn.Module):
@@ -544,18 +612,25 @@ class PairedChannelDiscriminator(nn.Module):
             out_dim=1,
         )
 
-    def discriminate(self, c1, c2):
+    def discriminate_logits(self, c1, c2):
         # c1, c2: (B, 1, H, W, D)
         paired_imgs = torch.cat([c1, c2], dim=1)
-        return torch.sigmoid(self.encoder(paired_imgs))
+        return self.encoder(paired_imgs)
+
+    def logits_to_probabilities(self, logits):
+        return torch.sigmoid(logits)
+
+    def discriminate(self, c1, c2):
+        return self.logits_to_probabilities(self.discriminate_logits(c1, c2))
 
     def forward(self, x):
         raise NotImplementedError("Use discriminate() with paired modality volumes")
 
 
 DISCRIMINATOR_ARCHITECTURES = {
-    "cosine_similarity": CosineSimilarityDiscriminator,
-    "shared_embedding": SharedEmbeddingDiscriminator,
+    "clip": CLIPDiscriminator,
+    "mlp_head": MLPHeadDiscriminator,
+    "siglip": SiglipDiscriminator,
     "paired_channel": PairedChannelDiscriminator,
 }
 

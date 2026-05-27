@@ -37,6 +37,7 @@ optimizer:
 loss:
   discriminator_ce:
     weight: 1.0
+    normalization: pair_count # pair_count | batch_size
   infonce:
     weight: 0.0
     temperature: 0.1
