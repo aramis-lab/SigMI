@@ -501,6 +501,7 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                 "cbr": {
                     "n_samples": None,
                     "patches_per_sample": 1,
+                    "patch_location_mode": "random",
                 }
             },
         }
@@ -856,6 +857,26 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     assert ds.base_dataset.scipy_lazy is scipy_lazy
     assert ds.base_dataset.resolve_io == "z_slab"
     assert ds.base_dataset.pre_transform.lazy is None
+    assert isinstance(ds.base_dataset.pre_transform.transforms[1], mT.RandSpatialCropd)
+
+
+def test_cbr_ds_can_use_center_patch_location(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=True, scipy_lazy=True)
+    cfg.eval.cbr.patch_location_mode = "center"
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_cbr_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="test",
+        spacing=[2.0, 2.0, 2.0],
+    )
+
+    assert isinstance(
+        ds.base_dataset.pre_transform.transforms[1],
+        mT.CenterSpatialCropd,
+    )
 
 
 def _make_batch_transform_dataset():

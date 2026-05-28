@@ -10,7 +10,7 @@ sample_regex_pattern: "(?P<orig_index>Case\\d+)-(?P<modality_code>[^.]+)\\.nii\\
 # out
 metadata:
   file: ds/remind.json
-  force_overwrite: true
+  force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/remind_ras
   force_rebuild: false
@@ -41,3 +41,10 @@ modalities:
   - name: c2
     code: us
     enabled: true
+
+limit_samples:
+  train: null
+  val: null
+  test: null
+
+patches_per_volume: 1

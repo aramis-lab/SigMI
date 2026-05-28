@@ -605,6 +605,28 @@ def get_cbr_ds(
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
+    patch_size = OmegaConf.to_container(
+        cfg.data.processing.patch_size,
+        resolve=True,
+    )
+    if cfg.eval.cbr.patch_location_mode == "random":
+        patch_crop = mT.RandSpatialCropd(
+            keys=image_keys,
+            roi_size=patch_size,
+            random_size=False,
+            lazy=True,
+        )
+    elif cfg.eval.cbr.patch_location_mode == "center":
+        patch_crop = mT.CenterSpatialCropd(
+            keys=image_keys,
+            roi_size=patch_size,
+            lazy=True,
+        )
+    else:
+        raise ValueError(
+            f"Unsupported CBR patch location mode: {cfg.eval.cbr.patch_location_mode}"
+        )
+
     pre = [
         mT.Spacingd(
             keys=image_keys,
@@ -612,19 +634,10 @@ def get_cbr_ds(
             mode=("trilinear",) * len(image_keys),
             lazy=True,
         ),
-        mT.RandSpatialCropd(
-            keys=image_keys,
-            roi_size=OmegaConf.to_container(
-                cfg.data.processing.patch_size, resolve=True
-            ),
-            random_size=False,
-            lazy=True,
-        ),
+        patch_crop,
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
-            spatial_size=OmegaConf.to_container(
-                cfg.data.processing.patch_size, resolve=True
-            ),
+            spatial_size=patch_size,
             lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),
