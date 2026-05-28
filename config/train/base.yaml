@@ -1,5 +1,5 @@
 train_loader_kwargs:
-  batch_size: 64 # model pair count depends on neg_construction; this is divided by patches_per_volume in code
+  batch_size: 128 # model pair count depends on neg_construction; this is divided by patches_per_volume in code
   num_workers: 24
   pin_memory: true
   persistent_workers: true
@@ -11,7 +11,7 @@ train_loader_kwargs:
 matmul_precision: high
 
 val_loader_kwargs:
-  batch_size: 8
+  batch_size: 128
   num_workers: 4
   pin_memory: true
   persistent_workers: true
@@ -21,10 +21,10 @@ val_loader_kwargs:
   drop_last: true
 
 trainer_kwargs:
-  max_steps: 30000
+  max_steps: 50000
   check_val_every_n_epoch: null # step based instead of epoch based
-  val_check_interval: 250
-  log_every_n_steps: 10
+  val_check_interval: 500
+  log_every_n_steps: 25
   accelerator: gpu
   devices: 1
 
@@ -93,8 +93,8 @@ early_stopping:
 
 # log raw batch data and predictions every few iterations
 batch_viz:
-  train_interval: 1000
-  val_interval: 250
+  train_interval: 2500
+  val_interval: 10
   max_samples: 8
 
 resume:

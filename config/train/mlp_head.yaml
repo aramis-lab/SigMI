@@ -1,11 +1,8 @@
 # @package _global_
 
 defaults:
-  - /train/default_train@train
+  - /train/base@train
   - _self_
-
-discriminator:
-  architecture: mlp_head
 
 train:
   loss:
