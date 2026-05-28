@@ -23,6 +23,7 @@ splits:
 categories:
   - name: default
     code: null
+    enabled: true
 
 modalities:
   - name: c1
@@ -38,5 +39,5 @@ modalities:
     code: target
     enabled: false
   - name: c2
-    code: cet2
+    code: us
     enabled: true
