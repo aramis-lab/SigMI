@@ -155,7 +155,23 @@ class DiscriminatorTrainer(L.LightningModule):
 
         is_embedding_discriminator = hasattr(discriminator, "encode_multiple")
 
+        assert (
+            cfg.train.trainer_kwargs.accumulate_grad_batches >= 1
+        ), "accumulate_grad_batches must be >= 1"
+        assert (
+            cfg.train.effective_train_batch_size
+            % cfg.train.trainer_kwargs.accumulate_grad_batches
+            == 0
+        ), "effective_train_batch_size must be divisible by accumulate_grad_batches"
+        assert (
+            cfg.train.train_loader_kwargs.batch_size
+            == cfg.train.effective_train_batch_size
+            // cfg.train.trainer_kwargs.accumulate_grad_batches
+        ), "train batch_size must match effective_train_batch_size // accumulate_grad_batches"
         assert cfg.train.train_loader_kwargs.batch_size > 1, "batch size must be > 1"
+        assert (
+            cfg.train.batch_viz.max_samples <= cfg.train.train_loader_kwargs.batch_size
+        ), "batch_viz.max_samples must be <= train micro batch size"
         assert (
             cfg.train.loss.reconstruction.weight == 0.0
             or discriminator.architecture == "mlp_head"

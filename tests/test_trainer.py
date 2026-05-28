@@ -95,8 +95,12 @@ def _trainer_cfg(
                 },
             },
             "train": {
+                "effective_train_batch_size": 2,
                 "train_loader_kwargs": {
                     "batch_size": 2,
+                },
+                "trainer_kwargs": {
+                    "accumulate_grad_batches": 1,
                 },
                 "optimizer": {
                     "type": "adam",
@@ -118,6 +122,9 @@ def _trainer_cfg(
                         "loss_type": reconstruction_loss_type,
                         "target": reconstruction_target,
                     },
+                },
+                "batch_viz": {
+                    "max_samples": 2,
                 },
             }
         }

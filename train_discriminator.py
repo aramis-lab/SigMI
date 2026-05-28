@@ -122,7 +122,7 @@ def _get_callbacks(cfg, out_dir):
     checkpoint_callbacks = [
         ModelCheckpoint(
             **kwargs,
-            every_n_train_steps=cfg.train.trainer_kwargs.val_check_interval,
+            every_n_train_steps=cfg.train.checkpoint.every_n_train_steps,
             dirpath=out_dir / "checkpoints",
         )
         for kwargs in cfg.train.checkpoint.kwargs_list

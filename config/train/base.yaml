@@ -1,5 +1,7 @@
+effective_train_batch_size: 128
+
 train_loader_kwargs:
-  batch_size: 128 # model pair count depends on neg_construction; this is divided by patches_per_volume in code
+  batch_size: ${oc.eval:${train.effective_train_batch_size} // ${train.trainer_kwargs.accumulate_grad_batches}}
   num_workers: 24
   pin_memory: true
   persistent_workers: true
@@ -11,7 +13,7 @@ train_loader_kwargs:
 matmul_precision: high
 
 val_loader_kwargs:
-  batch_size: 128
+  batch_size: 32
   num_workers: 4
   pin_memory: true
   persistent_workers: true
@@ -23,7 +25,8 @@ val_loader_kwargs:
 trainer_kwargs:
   max_steps: 50000
   check_val_every_n_epoch: null # step based instead of epoch based
-  val_check_interval: 500
+  accumulate_grad_batches: 4
+  val_check_interval: ${oc.eval:500 * ${train.trainer_kwargs.accumulate_grad_batches}}
   log_every_n_steps: 25
   accelerator: gpu
   devices: 1
@@ -51,6 +54,7 @@ gradient_clipping:
   total_l2: 5.0
 
 checkpoint:
+  every_n_train_steps: ${oc.eval:${train.trainer_kwargs.val_check_interval} // ${train.trainer_kwargs.accumulate_grad_batches}}
   kwargs_list: # all run with val step interval
     - monitor: step
       mode: max
@@ -93,7 +97,7 @@ early_stopping:
 
 # log raw batch data and predictions every few iterations
 batch_viz:
-  train_interval: 2500
+  train_interval: ${oc.eval:2500 * ${train.trainer_kwargs.accumulate_grad_batches}}
   val_interval: 10
   max_samples: 8
 

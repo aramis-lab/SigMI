@@ -1,5 +1,5 @@
 grouping:
-  group_size: 4
+  group_size: 16
   keep_volume_patches_together: false
 
 neg_construction: # applied within groups
@@ -29,18 +29,18 @@ spacing:
         - [8.0, 8.0, 8.0]
       group_equal: true
     cont:
-      pixdim_min: [0.75, 0.75, 0.75]
+      pixdim_min: [0.05, 0.05, 0.05]
       pixdim_max: [8.0, 8.0, 8.0]
       group_equal: true
       isotropic: true
   val:
     pixdims:
+      - [0.05, 0.05, 0.05]
       - [0.75, 0.75, 0.75]
       - [1.0, 1.0, 1.0]
       - [1.5, 1.5, 1.5]
       - [2.0, 2.0, 2.0]
       - [3.0, 3.0, 3.0]
-      - [4.0, 4.0, 4.0]
       - [5.0, 5.0, 5.0]
       - [8.0, 8.0, 8.0]
 

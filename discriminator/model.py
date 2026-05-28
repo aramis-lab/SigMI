@@ -171,10 +171,14 @@ class ResNetEmbeddingDecoder(nn.Module):
     def __init__(self, emb_dim, out_channels, img_size, base_channels):
         super().__init__()
         assert len(img_size) == 3, "decoder img_size must be 3d"
-        assert img_size[0] == img_size[1] == img_size[2], (
-            "decoder expects cubic patches"
-        )
-        assert img_size[0] in [16, 32, 64], "decoder supports patch sizes 16, 32, and 64"
+        assert (
+            img_size[0] == img_size[1] == img_size[2]
+        ), "decoder expects cubic patches"
+        assert img_size[0] in [
+            16,
+            32,
+            64,
+        ], "decoder supports patch sizes 16, 32, and 64"
 
         self.img_size = tuple(img_size)
         n_upsamples = {16: 2, 32: 3, 64: 4}[img_size[0]]
@@ -412,7 +416,9 @@ def _shape_summary_inputs(discriminator, patch_size):
 
 def _dump_model_shape_summaries(discriminator, patch_size, output_dir):
     summaries = {}
-    for name, (module, args) in _shape_summary_inputs(discriminator, patch_size).items():
+    for name, (module, args) in _shape_summary_inputs(
+        discriminator, patch_size
+    ).items():
         summary = _module_shape_summary(name, module, args)
         summaries[name] = summary
         logger.info(f"{name} shape summary\n{summary}")
@@ -531,6 +537,19 @@ class BaseEmbeddingDiscriminator(nn.Module):
     def forward(self, x):
         raise NotImplementedError("Use encode() and discriminate()")
 
+    def discriminate_logits(self, c1, c2):
+        raise NotImplementedError(
+            "discriminate_logits() must be implemented by subclass"
+        )
+
+    def logits_to_probabilities(self, logits):
+        raise NotImplementedError(
+            "logits_to_probabilities() must be implemented by subclass"
+        )
+
+    def discriminate(self, c1, c2):
+        return self.logits_to_probabilities(self.discriminate_logits(c1, c2))
+
 
 class MLPHeadDiscriminator(BaseEmbeddingDiscriminator):
     architecture = "mlp_head"
@@ -554,9 +573,6 @@ class MLPHeadDiscriminator(BaseEmbeddingDiscriminator):
     def logits_to_probabilities(self, logits):
         return torch.sigmoid(logits)
 
-    def discriminate(self, a, b):
-        return self.logits_to_probabilities(self.discriminate_logits(a, b))
-
 
 class CLIPDiscriminator(BaseEmbeddingDiscriminator):
     architecture = "clip"
@@ -567,9 +583,6 @@ class CLIPDiscriminator(BaseEmbeddingDiscriminator):
     def logits_to_probabilities(self, logits):
         # Map cosine similarity from [-1, 1] into the discriminator probability range.
         return ((logits + 1.0) * 0.5).clamp(0.0, 1.0)
-
-    def discriminate(self, a, b):
-        return self.logits_to_probabilities(self.discriminate_logits(a, b))
 
 
 class SiglipDiscriminator(BaseEmbeddingDiscriminator):
@@ -596,9 +609,6 @@ class SiglipDiscriminator(BaseEmbeddingDiscriminator):
 
     def logits_to_probabilities(self, logits):
         return torch.sigmoid(logits)
-
-    def discriminate(self, a, b):
-        return self.logits_to_probabilities(self.discriminate_logits(a, b))
 
 
 class PairedChannelDiscriminator(nn.Module):
