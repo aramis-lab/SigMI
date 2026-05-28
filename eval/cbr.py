@@ -16,6 +16,31 @@ from utils.spacing import spacing_to_name
 logger = logging.getLogger(__name__)
 
 
+def _batch_value(batch, key, idx):
+    value = batch[key]
+    if torch.is_tensor(value):
+        return int(value[idx].item())
+    return value[idx]
+
+
+def _batch_samples(batch):
+    c1 = batch["c1"].detach().cpu()
+    c2 = batch["c2"].detach().cpu()
+    samples = []
+    for idx in range(c1.shape[0]):
+        samples.append(
+            {
+                "c1": c1[idx],
+                "c2": c2[idx],
+                "id": _batch_value(batch, "id", idx),
+                "orig_id": _batch_value(batch, "orig_id", idx),
+                "category": _batch_value(batch, "category", idx),
+                "patch_id": _batch_value(batch, "patch_id", idx),
+            }
+        )
+    return samples
+
+
 def _encode_embedding_dataset(
     model,
     dataset,
@@ -42,6 +67,7 @@ def _encode_embedding_dataset(
 
     emb_c1_list = []
     emb_c2_list = []
+    samples = []
     with torch.no_grad():
         for batch in tqdm(
             loader,
@@ -49,8 +75,10 @@ def _encode_embedding_dataset(
             desc=f"{spacing_name} | encode",
             leave=False,
         ):
-            c1 = batch["c1"].to(device)
-            c2 = batch["c2"].to(device)
+            batch_samples = _batch_samples(batch)
+            samples.extend(batch_samples)
+            c1 = torch.stack([sample["c1"] for sample in batch_samples]).to(device)
+            c2 = torch.stack([sample["c2"] for sample in batch_samples]).to(device)
 
             emb_c1, emb_c2 = model.encode_multiple([c1, c2])
             emb_c1 = emb_c1.detach().cpu()
@@ -62,7 +90,7 @@ def _encode_embedding_dataset(
     emb_c1 = torch.cat(emb_c1_list, dim=0)
     emb_c2 = torch.cat(emb_c2_list, dim=0)
 
-    return emb_c1, emb_c2  # (n_samples, emb_dim) each
+    return emb_c1, emb_c2, samples  # embeddings are (n_samples, emb_dim) each
 
 
 def _extract_dataset_modalities(
@@ -89,18 +117,21 @@ def _extract_dataset_modalities(
 
     c1_list = []
     c2_list = []
+    samples = []
     for batch in tqdm(
         loader,
         total=len(loader),
         desc=f"{spacing_name} | extract",
         leave=False,
     ):
-        c1_list.append(batch["c1"].detach().cpu())
-        c2_list.append(batch["c2"].detach().cpu())
+        batch_samples = _batch_samples(batch)
+        samples.extend(batch_samples)
+        c1_list.append(torch.stack([sample["c1"] for sample in batch_samples]))
+        c2_list.append(torch.stack([sample["c2"] for sample in batch_samples]))
 
     c1 = torch.cat(c1_list, dim=0)
     c2 = torch.cat(c2_list, dim=0)
-    return c1, c2
+    return c1, c2, samples
 
 
 def _discriminate_blockwise(
@@ -254,7 +285,7 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
         "siglip",
     ]:  # shared_embedding to load legacy models of type mlp_head
         logger.info(f"Encoding for spacing={spacing_name}")
-        embs_c1, embs_c2 = _encode_embedding_dataset(
+        embs_c1, embs_c2, samples = _encode_embedding_dataset(
             model=model,
             dataset=dataset,
             device=torch.device(cfg.device),
@@ -275,7 +306,7 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
         )
     elif model.architecture == "paired_channel":
         logger.info(f"Extracting modality volumes for spacing={spacing_name}")
-        imgs_c1, imgs_c2 = _extract_dataset_modalities(
+        imgs_c1, imgs_c2, samples = _extract_dataset_modalities(
             dataset=dataset,
             seed=cfg.seed,
             batch_size=cfg.eval.cbr.batch_size_extract,
@@ -322,7 +353,7 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
     }
 
     return {
-        "dataset": dataset,
+        "samples": samples,
         "pred_p_paired_12": probs_12,
         "pred_p_paired_21": probs_21,
         "per_query_12": per_query_12,

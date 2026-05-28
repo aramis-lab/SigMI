@@ -5,18 +5,17 @@ import matplotlib.pyplot as plt
 import wandb
 from tabulate import tabulate
 
-from train.log import _build_pair_figure
+from train.log import _build_pair_figure, _mid_slices, _prepare_volume
 from utils.offline_logging import save_figure, write_csv, write_json
 
 
 logger = logging.getLogger(__name__)
 
 
-def _first_patch_indices(dataset):
+def _first_patch_indices(samples):
     seen_orig_ids = set()
     indices = []
-    for idx in range(len(dataset)):
-        sample = dataset[idx]
+    for idx, sample in enumerate(samples):
         orig_id = str(sample["orig_id"])
         if orig_id in seen_orig_ids:
             continue
@@ -38,12 +37,70 @@ def _local_table_dir(local_dir, table_key):
     return Path(local_dir) / key_parts[1] / key_parts[2]
 
 
+def _filename_value(value):
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in str(value))
+
+
+def _build_query_retrieved_gt_figure(
+    query_volume,
+    retrieved_volume,
+    gt_volume,
+    query_idx,
+    selected_cand_idx,
+    rank_pos,
+    is_positive_match,
+):
+    volumes = [
+        ("Query", _prepare_volume(query_volume)),
+        ("Retrieved", _prepare_volume(retrieved_volume)),
+        ("GT", _prepare_volume(gt_volume)),
+    ]
+    view_titles = [
+        "Sagittal (mid Left-Right)",
+        "Coronal (mid Anterior-Posterior)",
+        "Axial (mid Superior-Inferior)",
+    ]
+
+    fig = plt.figure(figsize=(10, 9))
+    gs = fig.add_gridspec(3, 3)
+    for row_idx, (row_label, volume) in enumerate(volumes):
+        for col_idx, slice_img in enumerate(_mid_slices(volume)):
+            ax = fig.add_subplot(gs[row_idx, col_idx])
+            ax.imshow(slice_img, cmap="gray", vmin=0.0, vmax=1.0)
+            ax.tick_params(labelsize=7)
+            if row_idx == 0:
+                ax.set_title(view_titles[col_idx], fontsize=10)
+            if col_idx == 0:
+                ax.text(
+                    -0.35,
+                    0.5,
+                    row_label,
+                    transform=ax.transAxes,
+                    rotation=90,
+                    va="center",
+                    ha="center",
+                    fontsize=10,
+                    fontweight="bold",
+                )
+
+    correctness = "correct" if is_positive_match else "wrong"
+    fig.suptitle(
+        (
+            f"Query {query_idx} | Retrieved {selected_cand_idx} | "
+            f"rank {rank_pos} | {correctness}"
+        ),
+        fontsize=12,
+    )
+    fig.tight_layout()
+    return fig
+
+
 def log_query_table(
     wandb_run,
     table_key: str,
     per_query_12,
     per_query_21,
-    dataset,
+    samples,
     sample_indices,
     local_dir,
 ):
@@ -69,7 +126,7 @@ def log_query_table(
     for query_idx in sample_indices:
         row_12 = per_query_12_by_index[query_idx]
         row_21 = per_query_21_by_index[query_idx]
-        meta = dataset[query_idx]
+        meta = samples[query_idx]
 
         fig = _build_pair_figure(
             meta["c1"],
@@ -115,7 +172,7 @@ def log_pair_table(
     table_key: str,
     ranked_indices,
     score_matrix,
-    dataset,
+    samples,
     query_key: str,
     cand_key: str,
     direction: str,
@@ -138,8 +195,7 @@ def log_pair_table(
         "gt_candidate_orig_id",
         "gt_candidate_patch_id",
         "gt_score",
-        "retrieved_visualization",
-        "gt_visualization",
+        "visualization",
     ]
     table = wandb.Table(columns=columns)
     local_rows = []
@@ -148,7 +204,7 @@ def log_pair_table(
         local_table_dir = _local_table_dir(local_dir, table_key)
 
     for query_idx in sample_indices:
-        query_sample = dataset[query_idx]
+        query_sample = samples[query_idx]
         rank_pos = 0
         selected_cand_idx = None
         for cand_idx_t in ranked_indices[query_idx]:
@@ -162,40 +218,37 @@ def log_pair_table(
         if selected_cand_idx is None:
             continue
 
-        cand_sample = dataset[selected_cand_idx]
+        cand_sample = samples[selected_cand_idx]
         score = float(score_matrix[query_idx, selected_cand_idx].item())
-        gt_sample = dataset[query_idx]
+        gt_sample = samples[query_idx]
         gt_score = float(score_matrix[query_idx, query_idx].item())
+        is_positive_match = selected_cand_idx == query_idx
 
-        retrieved_fig = _build_pair_figure(
+        fig = _build_query_retrieved_gt_figure(
             query_sample[query_key],
             cand_sample[cand_key],
-            example_idx=query_idx,
-        )
-        gt_fig = _build_pair_figure(
-            query_sample[query_key],
             gt_sample[cand_key],
-            example_idx=query_idx,
+            query_idx=query_idx,
+            selected_cand_idx=selected_cand_idx,
+            rank_pos=rank_pos,
+            is_positive_match=is_positive_match,
         )
-        retrieved_image = wandb.Image(retrieved_fig)
-        gt_image = wandb.Image(gt_fig)
-        local_retrieved_image_path = None
-        local_gt_image_path = None
+        image = wandb.Image(fig)
+        local_image_path = None
         if local_table_dir is not None:
-            local_retrieved_image_path = (
-                local_table_dir
-                / "images"
-                / f"query_{query_idx:06d}_candidate_{selected_cand_idx:06d}.png"
+            correctness = "correct" if is_positive_match else "wrong"
+            image_name = (
+                f"{correctness}_rank_{rank_pos:04d}"
+                f"_qidx_{query_idx:06d}"
+                f"_cidx_{selected_cand_idx:06d}"
+                f"_gtidx_{query_idx:06d}"
+                f"_qid_{_filename_value(query_sample['orig_id'])}"
+                f"_cid_{_filename_value(cand_sample['orig_id'])}"
+                f"_gtid_{_filename_value(gt_sample['orig_id'])}.png"
             )
-            local_gt_image_path = (
-                local_table_dir
-                / "images"
-                / f"query_{query_idx:06d}_gt_candidate_{query_idx:06d}.png"
-            )
-            save_figure(retrieved_fig, local_retrieved_image_path)
-            save_figure(gt_fig, local_gt_image_path)
-        plt.close(retrieved_fig)
-        plt.close(gt_fig)
+            local_image_path = local_table_dir / "images" / image_name
+            save_figure(fig, local_image_path)
+        plt.close(fig)
 
         table_row = [
             direction,
@@ -207,24 +260,18 @@ def log_pair_table(
             str(cand_sample["orig_id"]),
             int(cand_sample["patch_id"]),
             score,
-            float(selected_cand_idx == query_idx),
+            float(is_positive_match),
             int(query_idx),
             str(gt_sample["orig_id"]),
             int(gt_sample["patch_id"]),
             gt_score,
-            retrieved_image,
-            gt_image,
+            image,
         ]
         table.add_data(*table_row)
         local_row = table_row.copy()
-        local_row[columns.index("retrieved_visualization")] = (
-            str(local_retrieved_image_path.relative_to(local_table_dir))
-            if local_retrieved_image_path is not None
-            else None
-        )
-        local_row[columns.index("gt_visualization")] = (
-            str(local_gt_image_path.relative_to(local_table_dir))
-            if local_gt_image_path is not None
+        local_row[columns.index("visualization")] = (
+            str(local_image_path.relative_to(local_table_dir))
+            if local_image_path is not None
             else None
         )
         local_rows.append(local_row)
@@ -235,7 +282,7 @@ def log_pair_table(
 
 
 def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
-    dataset = eval_outputs["dataset"]
+    samples = eval_outputs["samples"]
     pred_p_paired_12 = eval_outputs["pred_p_paired_12"]
     pred_p_paired_21 = eval_outputs["pred_p_paired_21"]
     per_query_12 = eval_outputs["per_query_12"]
@@ -249,7 +296,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
     avg_metrics = results["avg"]
 
     # dataset repeats if multiple patches per sample, we only log sample-wise for one patch per sample
-    first_patch_indices = _first_patch_indices(dataset)
+    first_patch_indices = _first_patch_indices(samples)
     query_metric_indices = _limit_indices(
         first_patch_indices,
         cfg.eval.cbr.query_table_max_samples,
@@ -285,7 +332,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
         table_key=f"eval_cbr/{spacing_name}/query_metrics",
         per_query_12=per_query_12,
         per_query_21=per_query_21,
-        dataset=dataset,
+        samples=samples,
         sample_indices=query_metric_indices,
         local_dir=local_dir,
     )
@@ -295,7 +342,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
         table_key=f"eval_cbr/{spacing_name}/retrieved_pairs_c1_to_c2",
         ranked_indices=ranked_12,
         score_matrix=pred_p_paired_12,
-        dataset=dataset,
+        samples=samples,
         query_key="c1",
         cand_key="c2",
         direction="c1_to_c2",
@@ -308,7 +355,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
         table_key=f"eval_cbr/{spacing_name}/retrieved_pairs_c2_to_c1",
         ranked_indices=ranked_21,
         score_matrix=pred_p_paired_21,
-        dataset=dataset,
+        samples=samples,
         query_key="c2",
         cand_key="c1",
         direction="c2_to_c1",

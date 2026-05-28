@@ -55,7 +55,7 @@ def test_cbr_spacing_logging_writes_local_scalars_tables_and_images(tmp_path, mo
         )
     )
     eval_outputs = {
-        "dataset": [_sample(0), _sample(1)],
+        "samples": [_sample(0), _sample(1)],
         "pred_p_paired_12": torch.tensor([[0.9, 0.1], [0.2, 0.8]]),
         "pred_p_paired_21": torch.tensor([[0.9, 0.2], [0.1, 0.8]]),
         "per_query_12": [
@@ -94,15 +94,10 @@ def test_cbr_spacing_logging_writes_local_scalars_tables_and_images(tmp_path, mo
 
     pair_table_dir = tmp_path / "1_0mm" / "retrieved_pairs_c1_to_c2"
     pair_table = pd.read_csv(pair_table_dir / "table.csv")
-    assert pair_table.loc[0, "retrieved_visualization"] == (
-        "images/query_000000_candidate_000000.png"
-    )
-    assert pair_table.loc[0, "gt_visualization"] == (
-        "images/query_000000_gt_candidate_000000.png"
-    )
+    visualization_path = pair_table.loc[0, "visualization"]
+    assert visualization_path.startswith("images/correct_rank_0001_qidx_000000")
+    assert "_cidx_000000_gtidx_000000_" in visualization_path
+    assert "_qid_sample_0_cid_sample_0_gtid_sample_0.png" in visualization_path
     assert pair_table.loc[0, "gt_candidate_index"] == 0
     assert pair_table.loc[0, "gt_score"] == pytest.approx(0.9)
-    assert (pair_table_dir / "images" / "query_000000_candidate_000000.png").exists()
-    assert (
-        pair_table_dir / "images" / "query_000000_gt_candidate_000000.png"
-    ).exists()
+    assert (pair_table_dir / visualization_path).exists()
