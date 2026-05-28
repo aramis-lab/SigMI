@@ -12,6 +12,7 @@ Verifies that:
      their meta so ScipyLazyBackend can perform targeted partial reads.
 """
 
+import json
 import pickle
 import warnings
 
@@ -26,7 +27,7 @@ from torchdata.stateful_dataloader import StatefulDataLoader
 from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
-from data.dataset import get_train_ds, get_val_ds, get_cbr_ds
+from data.dataset import create_metadata, get_train_ds, get_val_ds, get_cbr_ds
 from data.transforms import (
     AddAllNegativeIndicesB,
     AddDerangedNegativeIndicesB,
@@ -514,6 +515,54 @@ def _write_dummy_metadata(tmp_path):
     metadata_path = tmp_path / "metadata.json"
     metadata_path.write_text('{"categories": {}}')
     return metadata_path
+
+
+def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
+    root = tmp_path / "images_structural_unstripped"
+    for scan_id in ("UPENN-GBM-00001_11", "UPENN-GBM-00001_21"):
+        scan_dir = root / scan_id
+        scan_dir.mkdir(parents=True)
+        for modality in ("T1", "T2", "T1GD", "FLAIR"):
+            (scan_dir / f"{scan_id}_{modality}_unstripped.nii.gz").write_text("")
+
+    class DummyImage:
+        shape = (8, 9, 10)
+
+    monkeypatch.setattr("data.dataset.nib.load", lambda path: DummyImage())
+    metadata_path = tmp_path / "upenn-gbm.json"
+    cfg = OmegaConf.create(
+        {
+            "seed": 0,
+            "data": {
+                "root_dir": str(root),
+                "sample_glob_pattern": "*_11/*_T[12]_unstripped.nii.gz",
+                "sample_regex_pattern": (
+                    "(?P<orig_index>UPENN-GBM-\\d+)_11_"
+                    "(?P<modality_code>T[12])_unstripped\\.nii\\.gz"
+                ),
+                "metadata": {"file": str(metadata_path)},
+                "splits": {"train": 1.0, "val": 0.0, "test": 0.0},
+                "categories": [
+                    {"name": "default", "code": None, "enabled": True},
+                ],
+                "modalities": [
+                    {"name": "c1", "code": "T1", "enabled": True},
+                    {"name": "c2", "code": "T2", "enabled": True},
+                ],
+            },
+        }
+    )
+
+    create_metadata(cfg)
+
+    metadata = json.loads(metadata_path.read_text())
+    samples = metadata["categories"]["default"]["splits"]["train"]["samples"]
+    assert metadata["total_n_samples"] == 1
+    assert samples[0]["orig_id"] == "UPENN-GBM-00001"
+    assert samples[0]["modality_relfiles"] == {
+        "c1": "UPENN-GBM-00001_11/UPENN-GBM-00001_11_T1_unstripped.nii.gz",
+        "c2": "UPENN-GBM-00001_11/UPENN-GBM-00001_11_T2_unstripped.nii.gz",
+    }
 
 
 class _ListBaseDataset:

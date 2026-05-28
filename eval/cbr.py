@@ -13,7 +13,6 @@ from utils.determinism import (
 )
 from utils.spacing import spacing_to_name
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -248,7 +247,12 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
     )
     seed_dataset_transforms(dataset, seed=cfg.seed + 3000)
 
-    if model.architecture in ["mlp_head", "clip", "siglip"]:
+    if model.architecture in [
+        "shared_embedding",
+        "mlp_head",
+        "clip",
+        "siglip",
+    ]:  # shared_embedding to load legacy models of type mlp_head
         logger.info(f"Encoding for spacing={spacing_name}")
         embs_c1, embs_c2 = _encode_embedding_dataset(
             model=model,

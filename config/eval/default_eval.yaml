@@ -2,7 +2,7 @@ defaults:
   - cbr: default_cbr
   - _self_
 
-split: test # val | test
+split: val # val | test
 
 target:
   run_id: repr02_evalrandompatch_continue_20260401_164910
