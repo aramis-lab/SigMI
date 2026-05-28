@@ -6,6 +6,8 @@ shell.sh
 dev.ipynb
 
 .claude/
+.codex/
+.agents/
 .vscode/
 .pixi/
 outputs/

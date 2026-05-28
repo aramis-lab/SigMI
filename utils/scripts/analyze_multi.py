@@ -1,0 +1,470 @@
+import argparse
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+MPLCONFIGDIR = Path("/tmp") / f"miest-matplotlib-{os.getuid()}"
+MPLCONFIGDIR.mkdir(exist_ok=True)
+os.environ.setdefault("MPLCONFIGDIR", str(MPLCONFIGDIR))
+
+import matplotlib
+import pandas as pd
+from omegaconf import OmegaConf
+
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+
+METRIC_NAME = "val/auroc"
+OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
+RESULTS_DIR_NAME = "mr_results"
+TIMESTAMP_RE = re.compile(r"^\[(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+\]")
+VAL_LOG_RE = re.compile(r"val at step (?P<step>\d+)")
+RUN_ID_DISPLAY_CHARS = 10
+
+
+@dataclass
+class RunAnalysis:
+    run_dir: Path
+    run_name: str
+    label: str
+    status: str
+    overrides: dict
+    config: dict
+    points: pd.DataFrame
+    max_value: float | None
+    max_step: int | None
+    last_value: float | None
+    last_step: int | None
+
+
+def _parse_args():
+    parser = argparse.ArgumentParser(
+        description="analyze a hydra multirun from local csv logs"
+    )
+    parser.add_argument("run_id", help="directory name under outputs_multirun")
+    return parser.parse_args()
+
+
+def _run_dirs(multirun_dir):
+    run_dirs = [
+        path
+        for path in multirun_dir.iterdir()
+        if path.is_dir() and path.name.split("_", maxsplit=1)[0].isdigit()
+    ]
+    return sorted(run_dirs, key=lambda path: int(path.name.split("_", maxsplit=1)[0]))
+
+
+def _load_overrides(run_dir):
+    overrides_path = run_dir / ".hydra" / "overrides.yaml"
+    if not overrides_path.exists():
+        return {}
+
+    override_items = OmegaConf.to_container(OmegaConf.load(overrides_path), resolve=False)
+    overrides = {}
+    for item in override_items:
+        key, value = item.split("=", maxsplit=1)
+        overrides[key] = value
+    return overrides
+
+
+def _flatten_config(value, prefix=""):
+    if isinstance(value, dict):
+        items = {}
+        for key, child_value in value.items():
+            child_prefix = f"{prefix}.{key}" if prefix else str(key)
+            items.update(_flatten_config(child_value, child_prefix))
+        return items
+
+    if isinstance(value, list):
+        return {prefix: repr(value)}
+
+    return {prefix: value}
+
+
+def _load_config(run_dir):
+    config_path = run_dir / ".hydra" / "config.yaml"
+    if not config_path.exists():
+        return {}
+
+    config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=False)
+    return _flatten_config(config)
+
+
+def _read_metric_points(run_dir):
+    metrics_path = run_dir / "csv" / "metrics.csv"
+    if not metrics_path.exists():
+        return "missing csv", pd.DataFrame(columns=["step", METRIC_NAME, "wall_time_hours"])
+
+    df = pd.read_csv(metrics_path)
+    if METRIC_NAME not in df.columns:
+        return f"missing {METRIC_NAME}", pd.DataFrame(columns=["step", METRIC_NAME, "wall_time_hours"])
+
+    points = df[["step", METRIC_NAME]].dropna()
+    if len(points) == 0:
+        return f"no {METRIC_NAME} rows yet", pd.DataFrame(columns=["step", METRIC_NAME, "wall_time_hours"])
+
+    points = points.astype({"step": int, METRIC_NAME: float})
+    wall_times = _wall_times_by_step(run_dir)
+    points["wall_time_hours"] = points["step"].map(wall_times)
+    return "ok", points
+
+
+def _wall_times_by_step(run_dir):
+    log_path = run_dir / "train_discriminator.log"
+    if not log_path.exists():
+        return {}
+
+    start_time = None
+    wall_times = {}
+    for line in log_path.read_text().splitlines():
+        timestamp_match = TIMESTAMP_RE.match(line)
+        if timestamp_match is None:
+            continue
+
+        timestamp = datetime.strptime(
+            timestamp_match.group("timestamp"), "%Y-%m-%d %H:%M:%S"
+        )
+        if start_time is None:
+            start_time = timestamp
+
+        val_match = VAL_LOG_RE.search(line)
+        if val_match is None:
+            continue
+
+        step = int(val_match.group("step"))
+        wall_times[step] = (timestamp - start_time).total_seconds() / 3600
+        wall_times[step - 1] = wall_times[step]
+
+    return wall_times
+
+
+def _varying_override_keys(run_overrides):
+    keys = sorted({key for overrides in run_overrides for key in overrides})
+    varying_keys = []
+    for key in keys:
+        values = {overrides.get(key, "") for overrides in run_overrides}
+        if len(values) > 1:
+            varying_keys.append(key)
+    return varying_keys
+
+
+def _short_key_names(keys):
+    split_keys = {key: key.split(".") for key in keys}
+    short_names = {}
+    for key, parts in split_keys.items():
+        for n_parts in range(1, len(parts) + 1):
+            candidate = ".".join(parts[-n_parts:])
+            matching_keys = [
+                other_key
+                for other_key, other_parts in split_keys.items()
+                if ".".join(other_parts[-n_parts:]) == candidate
+            ]
+            if len(matching_keys) == 1:
+                short_names[key] = candidate
+                break
+    return short_names
+
+
+def _run_label(run_dir, overrides, varying_key_names):
+    parts = [
+        f"{short_key}={overrides[key]}"
+        for key, short_key in varying_key_names.items()
+        if key in overrides
+    ]
+    if len(parts) == 0:
+        return _short_run_id(run_dir.name)
+    return ", ".join(parts)
+
+
+def _short_run_id(run_name):
+    if len(run_name) <= RUN_ID_DISPLAY_CHARS:
+        return run_name
+    return f"{run_name[:RUN_ID_DISPLAY_CHARS]}..."
+
+
+def _analyze_runs(run_dirs):
+    run_overrides = [_load_overrides(run_dir) for run_dir in run_dirs]
+    varying_keys = _varying_override_keys(run_overrides)
+    varying_key_names = _short_key_names(varying_keys)
+    analyses = []
+
+    for run_dir, overrides in zip(run_dirs, run_overrides, strict=True):
+        status, points = _read_metric_points(run_dir)
+        config = _load_config(run_dir)
+        label = _run_label(run_dir, overrides, varying_key_names)
+
+        if len(points) == 0:
+            max_value = None
+            max_step = None
+            last_value = None
+            last_step = None
+        else:
+            max_row = points.loc[points[METRIC_NAME].idxmax()]
+            last_row = points.iloc[-1]
+            max_value = float(max_row[METRIC_NAME])
+            max_step = int(max_row["step"])
+            last_value = float(last_row[METRIC_NAME])
+            last_step = int(last_row["step"])
+
+        analyses.append(
+            RunAnalysis(
+                run_dir=run_dir,
+                run_name=run_dir.name,
+                label=label,
+                status=status,
+                overrides=overrides,
+                config=config,
+                points=points,
+                max_value=max_value,
+                max_step=max_step,
+                last_value=last_value,
+                last_step=last_step,
+            )
+        )
+
+    return analyses
+
+
+def _plot_auroc(analyses, path, x_column, title, x_label):
+    fig, ax = plt.subplots(figsize=(12, 7))
+    plotted = False
+    for analysis in analyses:
+        points = analysis.points.dropna(subset=[x_column, METRIC_NAME])
+        if len(points) == 0:
+            continue
+        ax.plot(
+            points[x_column],
+            points[METRIC_NAME],
+            marker="o",
+            linewidth=1.5,
+            markersize=3,
+            label=analysis.label,
+        )
+        plotted = True
+
+    ax.set_title(title)
+    ax.set_xlabel(x_label)
+    ax.set_ylabel(METRIC_NAME)
+    ax.grid(True, alpha=0.3)
+    if plotted:
+        ax.legend(fontsize=8)
+    fig.tight_layout()
+    fig.savefig(path, dpi=160)
+    plt.close(fig)
+
+
+def _format_table_value(value):
+    if pd.isna(value):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.5f}"
+    return str(value)
+
+
+def _plot_table(df, path, title):
+    display_df = df.copy()
+    display_df = display_df.map(_format_table_value)
+
+    n_rows = len(display_df)
+    n_cols = len(display_df.columns)
+    width = max(12, min(36, 2.6 * n_cols))
+    height = max(3, min(28, 0.45 * (n_rows + 1) + 1.4))
+    fig, ax = plt.subplots(figsize=(width, height))
+    ax.axis("off")
+    ax.set_title(title, loc="left", fontweight="bold", pad=12)
+
+    table = ax.table(
+        cellText=display_df.values,
+        colLabels=display_df.columns,
+        cellLoc="left",
+        colLoc="left",
+        loc="upper left",
+        bbox=[0, 0, 1, 0.92],
+    )
+    table.auto_set_font_size(False)
+    table.set_fontsize(8)
+    table.scale(1, 1.25)
+
+    for (row_idx, _), cell in table.get_celld().items():
+        cell.set_edgecolor("#d9e2ec")
+        if row_idx == 0:
+            cell.set_facecolor("#f0f4f8")
+            cell.set_text_props(fontweight="bold")
+
+    fig.tight_layout()
+    fig.savefig(path, dpi=180)
+    plt.close(fig)
+
+
+def _summary_rows(analyses):
+    return [
+        {
+            "run": _short_run_id(analysis.run_name),
+            "label": analysis.label,
+            "status": analysis.status,
+            "n_val_auroc_points": len(analysis.points),
+            "n_wall_time_points": analysis.points["wall_time_hours"].notna().sum(),
+            "max_val_auroc": analysis.max_value,
+            "max_val_auroc_step": analysis.max_step,
+            "last_val_auroc": analysis.last_value,
+            "last_val_auroc_step": analysis.last_step,
+        }
+        for analysis in analyses
+    ]
+
+
+def _best_rows(summary_df):
+    if len(summary_df) == 0:
+        return pd.DataFrame()
+
+    metrics = [
+        ("best max val/auroc", "max_val_auroc", False),
+        ("best latest val/auroc", "last_val_auroc", False),
+        ("most validation points", "n_val_auroc_points", False),
+    ]
+    rows = []
+    for name, column, ascending in metrics:
+        candidates = summary_df.dropna(subset=[column]).sort_values(
+            column, ascending=ascending
+        )
+        if len(candidates) == 0:
+            continue
+        row = candidates.iloc[0]
+        rows.append(
+            {
+                "criterion": name,
+                "label": row["label"],
+                "value": row[column],
+                "step": row["max_val_auroc_step"]
+                if column == "max_val_auroc"
+                else row["last_val_auroc_step"],
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _config_diff_rows(analyses):
+    keys = sorted({key for analysis in analyses for key in analysis.config})
+    rows = []
+    for key in keys:
+        values = {
+            _short_run_id(analysis.run_name): analysis.config.get(key, "")
+            for analysis in analyses
+        }
+        normalized_values = {repr(value) for value in values.values()}
+        if len(normalized_values) == 1:
+            continue
+        row = {"config_key": key}
+        row.update(values)
+        rows.append(row)
+    return rows
+
+
+def _format_markdown_float(value):
+    if pd.isna(value):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.5f}"
+    return str(value)
+
+
+def _markdown_table(df):
+    display_df = df.copy()
+    display_df = display_df.map(_format_markdown_float)
+    return display_df.to_markdown(index=False)
+
+
+def _write_report(multirun_dir, analyses, summary_df, config_diff_df):
+    report_path = multirun_dir / RESULTS_DIR_NAME / "report.md"
+    best_df = _best_rows(summary_df)
+    missing = summary_df[summary_df["status"] != "ok"]
+
+    sections = [
+        f"# {multirun_dir.name}",
+        "",
+        f"- multirun: `{_short_run_id(multirun_dir.name)}`",
+        f"- run dirs found: {len(analyses)}",
+        f"- incomplete or missing metric logs: {len(missing)}",
+        f"- generated in: `{RESULTS_DIR_NAME}/`",
+        "",
+        "## Validation AUROC",
+        "",
+        "![validation auroc by step](auroc_curves.png)",
+        "",
+        "![validation auroc by wall time](auroc_curves_wall_time.png)",
+        "",
+        "## Best So Far",
+        "",
+        _markdown_table(best_df) if len(best_df) > 0 else "No AUROC values yet.",
+        "",
+        "## Run Summary",
+        "",
+        _markdown_table(summary_df),
+        "",
+        "## Differing Config Values",
+        "",
+        _markdown_table(config_diff_df)
+        if len(config_diff_df) > 0
+        else "No differing config values found.",
+        "",
+        "## Image Exports",
+        "",
+        "- [AUROC by step](auroc_curves.png)",
+        "- [AUROC by wall time](auroc_curves_wall_time.png)",
+        "- [summary table image](summary.png)",
+        "- [config diff table image](config_diffs.png)",
+        "",
+        "## CSV Exports",
+        "",
+        "- [summary.csv](summary.csv)",
+        "- [config_diffs.csv](config_diffs.csv)",
+        "",
+    ]
+    report_path.write_text("\n".join(sections))
+
+
+def main():
+    args = _parse_args()
+    multirun_dir = OUTPUTS_MULTIRUN_DIR / args.run_id
+    assert multirun_dir.exists(), f"multirun directory does not exist: {multirun_dir}"
+
+    results_dir = multirun_dir / RESULTS_DIR_NAME
+    results_dir.mkdir(exist_ok=True)
+
+    run_dirs = _run_dirs(multirun_dir)
+    analyses = _analyze_runs(run_dirs)
+    assert len(analyses) > 0, f"no run directories found in {multirun_dir}"
+
+    _plot_auroc(
+        analyses,
+        results_dir / "auroc_curves.png",
+        x_column="step",
+        title="validation auroc by step",
+        x_label="global step",
+    )
+    _plot_auroc(
+        analyses,
+        results_dir / "auroc_curves_wall_time.png",
+        x_column="wall_time_hours",
+        title="validation auroc by wall time",
+        x_label="elapsed wall time from run log start (hours)",
+    )
+
+    summary_df = pd.DataFrame(_summary_rows(analyses))
+    summary_df.to_csv(results_dir / "summary.csv", index=False)
+    _plot_table(summary_df, results_dir / "summary.png", "run summary")
+
+    config_diff_df = pd.DataFrame(_config_diff_rows(analyses))
+    config_diff_df.to_csv(results_dir / "config_diffs.csv", index=False)
+    _plot_table(config_diff_df, results_dir / "config_diffs.png", "differing config values")
+    _write_report(multirun_dir, analyses, summary_df, config_diff_df)
+
+    print(f"wrote {results_dir / 'report.md'}")
+
+
+if __name__ == "__main__":
+    main()

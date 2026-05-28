@@ -1,0 +1,41 @@
+defaults:
+  - processing: default_processing
+  - _self_
+
+# in
+root_dir: ds/upenn-gbm/UPENN-GBM/NIfTI-files/images_structural_unstripped
+sample_glob_pattern: "*_11/*_T[12]_unstripped.nii.gz"
+sample_regex_pattern: "(?P<orig_index>UPENN-GBM-\\d+)_11_(?P<modality_code>T[12])_unstripped\\.nii\\.gz"
+
+# out
+metadata:
+  file: ds/upenn-gbm.json
+  force_overwrite: false
+cache:
+  dir: ${oc.env:SCRATCH}/cache/upenn_gbm_unstripped_ras
+  force_rebuild: false
+
+splits:
+  train: 0.6
+  val: 0.2
+  test: 0.2
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+modalities:
+  - name: c1
+    code: T1
+    enabled: true
+  - name: c2
+    code: T2
+    enabled: true
+
+limit_samples:
+  train: null
+  val: null
+  test: null
+
+patches_per_volume: 1
