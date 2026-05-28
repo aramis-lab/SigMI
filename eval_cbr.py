@@ -81,6 +81,7 @@ def main(cfg):
             model=model,
             metadata_path=metadata_path,
             wandb_run=wandb_run,
+            output_dir=output_dir,
         )
 
 

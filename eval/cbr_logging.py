@@ -1,10 +1,12 @@
 import logging
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import wandb
 from tabulate import tabulate
 
 from train.log import _build_pair_figure
+from utils.offline_logging import save_figure, write_csv, write_json
 
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,13 @@ def _limit_indices(indices, max_samples):
     return indices[:max_samples]
 
 
+def _local_table_dir(local_dir, table_key):
+    key_parts = table_key.split("/")
+    assert key_parts[0] == "eval_cbr", "CBR table keys should start with eval_cbr"
+    assert len(key_parts) == 3, "CBR table keys should be eval_cbr/spacing/table"
+    return Path(local_dir) / key_parts[1] / key_parts[2]
+
+
 def log_query_table(
     wandb_run,
     table_key: str,
@@ -36,6 +45,7 @@ def log_query_table(
     per_query_21,
     dataset,
     sample_indices,
+    local_dir,
 ):
     columns = [
         "query_index",
@@ -52,6 +62,10 @@ def log_query_table(
     per_query_21_by_index = {int(row["query_index"]): row for row in per_query_21}
 
     table = wandb.Table(columns=columns)
+    local_rows = []
+    local_table_dir = None
+    if local_dir is not None:
+        local_table_dir = _local_table_dir(local_dir, table_key)
     for query_idx in sample_indices:
         row_12 = per_query_12_by_index[query_idx]
         row_21 = per_query_21_by_index[query_idx]
@@ -63,6 +77,12 @@ def log_query_table(
             example_idx=query_idx,
         )
         image = wandb.Image(fig)
+        local_image_path = None
+        if local_table_dir is not None:
+            local_image_path = (
+                local_table_dir / "images" / f"query_{query_idx:06d}.png"
+            )
+            save_figure(fig, local_image_path)
         plt.close(fig)
 
         table_row = [
@@ -77,8 +97,17 @@ def log_query_table(
             image,
         ]
         table.add_data(*table_row)
+        local_row = table_row.copy()
+        local_row[columns.index("visualization")] = (
+            str(local_image_path.relative_to(local_table_dir))
+            if local_image_path is not None
+            else None
+        )
+        local_rows.append(local_row)
 
     wandb_run.log({table_key: table})
+    if local_table_dir is not None:
+        write_csv(local_table_dir / "table.csv", local_rows, columns)
 
 
 def log_pair_table(
@@ -92,6 +121,7 @@ def log_pair_table(
     direction: str,
     sample_indices,
     allowed_candidate_indices,
+    local_dir,
 ):
     columns = [
         "direction",
@@ -104,9 +134,18 @@ def log_pair_table(
         "candidate_patch_id",
         "score",
         "is_positive_match",
-        "visualization",
+        "gt_candidate_index",
+        "gt_candidate_orig_id",
+        "gt_candidate_patch_id",
+        "gt_score",
+        "retrieved_visualization",
+        "gt_visualization",
     ]
     table = wandb.Table(columns=columns)
+    local_rows = []
+    local_table_dir = None
+    if local_dir is not None:
+        local_table_dir = _local_table_dir(local_dir, table_key)
 
     for query_idx in sample_indices:
         query_sample = dataset[query_idx]
@@ -125,16 +164,40 @@ def log_pair_table(
 
         cand_sample = dataset[selected_cand_idx]
         score = float(score_matrix[query_idx, selected_cand_idx].item())
+        gt_sample = dataset[query_idx]
+        gt_score = float(score_matrix[query_idx, query_idx].item())
 
-        fig = _build_pair_figure(
+        retrieved_fig = _build_pair_figure(
             query_sample[query_key],
             cand_sample[cand_key],
             example_idx=query_idx,
         )
-        image = wandb.Image(fig)
-        plt.close(fig)
+        gt_fig = _build_pair_figure(
+            query_sample[query_key],
+            gt_sample[cand_key],
+            example_idx=query_idx,
+        )
+        retrieved_image = wandb.Image(retrieved_fig)
+        gt_image = wandb.Image(gt_fig)
+        local_retrieved_image_path = None
+        local_gt_image_path = None
+        if local_table_dir is not None:
+            local_retrieved_image_path = (
+                local_table_dir
+                / "images"
+                / f"query_{query_idx:06d}_candidate_{selected_cand_idx:06d}.png"
+            )
+            local_gt_image_path = (
+                local_table_dir
+                / "images"
+                / f"query_{query_idx:06d}_gt_candidate_{query_idx:06d}.png"
+            )
+            save_figure(retrieved_fig, local_retrieved_image_path)
+            save_figure(gt_fig, local_gt_image_path)
+        plt.close(retrieved_fig)
+        plt.close(gt_fig)
 
-        table.add_data(
+        table_row = [
             direction,
             int(query_idx),
             str(query_sample["orig_id"]),
@@ -145,13 +208,33 @@ def log_pair_table(
             int(cand_sample["patch_id"]),
             score,
             float(selected_cand_idx == query_idx),
-            image,
+            int(query_idx),
+            str(gt_sample["orig_id"]),
+            int(gt_sample["patch_id"]),
+            gt_score,
+            retrieved_image,
+            gt_image,
+        ]
+        table.add_data(*table_row)
+        local_row = table_row.copy()
+        local_row[columns.index("retrieved_visualization")] = (
+            str(local_retrieved_image_path.relative_to(local_table_dir))
+            if local_retrieved_image_path is not None
+            else None
         )
+        local_row[columns.index("gt_visualization")] = (
+            str(local_gt_image_path.relative_to(local_table_dir))
+            if local_gt_image_path is not None
+            else None
+        )
+        local_rows.append(local_row)
 
     wandb_run.log({table_key: table})
+    if local_table_dir is not None:
+        write_csv(local_table_dir / "table.csv", local_rows, columns)
 
 
-def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
+def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
     dataset = eval_outputs["dataset"]
     pred_p_paired_12 = eval_outputs["pred_p_paired_12"]
     pred_p_paired_21 = eval_outputs["pred_p_paired_21"]
@@ -192,6 +275,10 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
             f"recall@{top_k}"
         ]
     wandb_run.log(log_scalars)
+    if local_dir is not None:
+        spacing_dir = Path(local_dir) / spacing_name
+        write_json(spacing_dir / "scalars.json", log_scalars)
+        write_json(spacing_dir / "results.json", results)
 
     log_query_table(
         wandb_run=wandb_run,
@@ -200,6 +287,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
         per_query_21=per_query_21,
         dataset=dataset,
         sample_indices=query_metric_indices,
+        local_dir=local_dir,
     )
 
     log_pair_table(
@@ -213,6 +301,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
         direction="c1_to_c2",
         sample_indices=pair_table_indices,
         allowed_candidate_indices=pair_candidate_indices,
+        local_dir=local_dir,
     )
     log_pair_table(
         wandb_run=wandb_run,
@@ -225,12 +314,13 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run):
         direction="c2_to_c1",
         sample_indices=pair_table_indices,
         allowed_candidate_indices=pair_candidate_indices,
+        local_dir=local_dir,
     )
 
     return results
 
 
-def log_summary(cfg, all_results, wandb_run):
+def log_summary(cfg, all_results, wandb_run, local_dir):
     summary_log = {}
     for spacing_name, results in all_results.items():
         for top_k in cfg.eval.cbr.top_ks:
@@ -241,12 +331,15 @@ def log_summary(cfg, all_results, wandb_run):
             "mean_rank"
         ]
     wandb_run.log(summary_log)
+    if local_dir is not None:
+        write_json(Path(local_dir) / "summary" / "scalars.json", summary_log)
 
     columns = ["spacing", "num_queries", "mean_rank"] + [
         f"recall@{top_k}" for top_k in cfg.eval.cbr.top_ks
     ]
     table = wandb.Table(columns=columns)
     terminal_rows = []
+    local_rows = []
 
     for spacing_name, results in all_results.items():
         avg_metrics = results["avg"]
@@ -260,6 +353,7 @@ def log_summary(cfg, all_results, wandb_run):
         )
 
         table.add_data(*row)
+        local_rows.append(row)
         terminal_rows.append(
             [
                 str(row[0]),
@@ -270,6 +364,8 @@ def log_summary(cfg, all_results, wandb_run):
         )
 
     wandb_run.log({"eval_cbr_summary/avg_table": table})
+    if local_dir is not None:
+        write_csv(Path(local_dir) / "summary" / "avg_table.csv", local_rows, columns)
 
     terminal_table = tabulate(
         terminal_rows,

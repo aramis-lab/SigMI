@@ -1,3 +1,7 @@
+defaults:
+  - processing: default_processing
+  - _self_
+
 # in
 root_dir: ds/remind_preprocessed
 sample_glob_pattern: "Case*-*.nii.gz"
@@ -8,28 +12,31 @@ metadata:
   file: ds/remind.json
   force_overwrite: true
 cache:
-  dir: ${oc.env:SCRATCH}/cache/remind
+  dir: ${oc.env:SCRATCH}/cache/remind_ras
   force_rebuild: false
 
 splits:
-  seed: 42
-  ratios:
-    train: 0.8
-    val: 0.1
-    test: 0.1
+  train: 0.6
+  val: 0.2
+  test: 0.2
 
 categories:
   - name: default
     code: null
 
 modalities:
-  - name: mri-t1
+  - name: c1
     code: cet1
+    enabled: true
   - name: mri-t2
     code: t2
+    enabled: false
   - name: mri-flair
     code: flair
+    enabled: false
   - name: target
     code: target
-  - name: us
-    code: us
+    enabled: false
+  - name: c2
+    code: cet2
+    enabled: true

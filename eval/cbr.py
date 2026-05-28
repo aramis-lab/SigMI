@@ -333,8 +333,13 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
     }
 
 
-def run_cbr_eval(cfg, model, metadata_path, wandb_run):
+def run_cbr_eval(cfg, model, metadata_path, wandb_run, output_dir):
     all_results = {}
+    local_dir = (
+        output_dir / cfg.local_logging.cbr.dir
+        if cfg.local_logging.cbr.enabled
+        else None
+    )
     spacing_iter = tqdm(
         cfg.eval.cbr.spacings,
         desc="CBR spacings",
@@ -356,8 +361,14 @@ def run_cbr_eval(cfg, model, metadata_path, wandb_run):
             spacing_name=spacing_name,
             eval_outputs=eval_outputs,
             wandb_run=wandb_run,
+            local_dir=local_dir,
         )
         all_results[spacing_name] = spacing_results
         logger.info(f"Finished spacing={spacing_name}")
-    log_summary(cfg=cfg, all_results=all_results, wandb_run=wandb_run)
+    log_summary(
+        cfg=cfg,
+        all_results=all_results,
+        wandb_run=wandb_run,
+        local_dir=local_dir,
+    )
     return all_results

@@ -1,0 +1,77 @@
+import json
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+
+
+def write_json(path, data):
+    """write a local json artifact.
+
+    this keeps the small metadata files next to png/csv artifacts.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as f:
+        json.dump(data, f, indent=2)
+
+
+def write_csv(path, rows, columns):
+    """write a local csv artifact with a stable column order."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(rows, columns=columns)
+    df.to_csv(path, index=False)
+
+
+def save_figure(fig, path, dpi=150):
+    """save a matplotlib figure after creating its parent directory."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=dpi)
+
+
+def read_metric_history(metrics_path, metric_names):
+    """read scalar history from the lightning csv logger.
+
+    the returned rows are plain python values so plotting stays independent
+    from the logger implementation.
+    """
+    metrics_path = Path(metrics_path)
+    if not metrics_path.exists():
+        return []
+
+    df = pd.read_csv(metrics_path)
+    history = []
+    for _, csv_row in df.iterrows():
+        if pd.isna(csv_row["step"]):
+            continue
+        row = {"step": int(csv_row["step"])}
+        for metric_name in metric_names:
+            if metric_name in df.columns and not pd.isna(csv_row[metric_name]):
+                row[metric_name] = float(csv_row[metric_name])
+        history.append(row)
+    return history
+
+
+def plot_metric_curves(path, metric_names, title, history):
+    """plot a compact local metric curve from scalar history."""
+    fig, ax = plt.subplots(figsize=(8, 5))
+    for metric_name in metric_names:
+        points = [
+            (row["step"], row[metric_name])
+            for row in history
+            if metric_name in row
+        ]
+        if len(points) == 0:
+            continue
+        steps, values = zip(*points)
+        ax.plot(steps, values, marker="o", linewidth=1.5, label=metric_name)
+
+    ax.set_title(title)
+    ax.set_xlabel("global step")
+    ax.grid(True, alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    save_figure(fig, path)
+    plt.close(fig)

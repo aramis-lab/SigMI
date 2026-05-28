@@ -42,6 +42,9 @@ local_logging:
   curves:
     enabled: true
     dir: curves
+  cbr:
+    enabled: true
+    dir: cbr_eval
 
 hydra:
   run:

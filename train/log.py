@@ -1,10 +1,11 @@
-import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
 import wandb
+
+from utils.offline_logging import save_figure, write_json
 
 
 def _mid_slices(volume):
@@ -264,11 +265,11 @@ def log_batch_viz(
         table.add_data(*row)
         if local_dir is not None:
             local_stem = f"{pair_id}_{pair_type}"
-            fig.savefig(local_call_dir / f"{local_stem}.png", dpi=150)
+            save_figure(fig, local_call_dir / f"{local_stem}.png")
             if reconstruction_fig is not None:
-                reconstruction_fig.savefig(
+                save_figure(
+                    reconstruction_fig,
                     local_call_dir / f"{local_stem}_reconstruction.png",
-                    dpi=150,
                 )
             metadata = {
                 "global_step": int(global_step),
@@ -284,8 +285,7 @@ def log_batch_viz(
             }
             for metric_key in metric_keys:
                 metadata[metric_key] = row[columns.index(metric_key)]
-            with (local_call_dir / f"{local_stem}.json").open("w") as f:
-                json.dump(metadata, f, indent=2)
+            write_json(local_call_dir / f"{local_stem}.json", metadata)
 
         plt.close(fig)
         if reconstruction_fig is not None:

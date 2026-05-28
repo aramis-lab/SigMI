@@ -1,8 +1,8 @@
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import pandas as pd
 from lightning.pytorch.callbacks import Callback
+
+from utils.offline_logging import plot_metric_curves, read_metric_history
 
 
 LOSS_COMPONENT_METRICS = [
@@ -76,38 +76,10 @@ class LocalCurvePlotCallback(Callback):
 
     def _read_csv_history(self):
         metrics_path = self.output_dir / self.cfg.local_logging.csv.name / "metrics.csv"
-        if not metrics_path.exists():
-            return []
-
-        df = pd.read_csv(metrics_path)
-        history = []
-        for _, csv_row in df.iterrows():
-            if pd.isna(csv_row["step"]):
-                continue
-            row = {"step": int(csv_row["step"])}
-            for metric_name in MAIN_CURVE_METRICS + LOSS_COMPONENT_METRICS:
-                if metric_name in df.columns and not pd.isna(csv_row[metric_name]):
-                    row[metric_name] = float(csv_row[metric_name])
-            history.append(row)
-        return history
+        return read_metric_history(
+            metrics_path,
+            MAIN_CURVE_METRICS + LOSS_COMPONENT_METRICS,
+        )
 
     def _plot_curves(self, path, metric_names, title, history):
-        fig, ax = plt.subplots(figsize=(8, 5))
-        for metric_name in metric_names:
-            points = [
-                (row["step"], row[metric_name])
-                for row in history
-                if metric_name in row
-            ]
-            if len(points) == 0:
-                continue
-            steps, values = zip(*points)
-            ax.plot(steps, values, marker="o", linewidth=1.5, label=metric_name)
-
-        ax.set_title(title)
-        ax.set_xlabel("global step")
-        ax.grid(True, alpha=0.3)
-        ax.legend()
-        fig.tight_layout()
-        fig.savefig(path, dpi=150)
-        plt.close(fig)
+        plot_metric_curves(path, metric_names, title, history)
