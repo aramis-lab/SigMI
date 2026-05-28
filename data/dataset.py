@@ -21,7 +21,7 @@ from data.transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     SpacingB,
-    FixedDiscreteSpacingB,
+    FixedDiscreteSpacingGroupedB,
     RandomSpacingB,
     RandomSpacingGroupedB,
     RandomContinuousSpacingB,
@@ -97,29 +97,6 @@ def _get_train_spacing_transform(cfg, image_keys):
         return RandomContinuousSpacingB(**kwargs)
 
     raise ValueError(f"Unsupported train spacing mode: {spacing_cfg.mode}")
-
-
-def _get_val_spacing_transform(cfg, image_keys):
-    spacing_cfg = cfg.data.processing.spacing.val
-    if spacing_cfg.mode == "const":
-        return SpacingB(
-            keys=image_keys,
-            pixdim=OmegaConf.to_container(spacing_cfg.const.pixdim, resolve=True),
-            spacing_key="spacing",
-            lazy=True,
-        )
-
-    if spacing_cfg.mode == "disc":
-        return FixedDiscreteSpacingB(
-            keys=image_keys,
-            pixdim_choices=OmegaConf.to_container(
-                spacing_cfg.disc.pixdims, resolve=True
-            ),
-            spacing_key="spacing",
-            lazy=True,
-        )
-
-    raise ValueError(f"Unsupported val spacing mode: {spacing_cfg.mode}")
 
 
 def _train_non_spatial_aug_transforms(cfg, image_keys):
@@ -540,7 +517,7 @@ def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], gro
     return train_ds
 
 
-def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group_size):
+def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     """
     dataset for validation during training of a discriminator
     """
@@ -548,25 +525,39 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
+
+    pixdim_choices = OmegaConf.to_container(
+        cfg.data.processing.spacing.val.pixdims, resolve=True
+    )
+    assert cfg.train.val_loader_kwargs.batch_size % len(pixdim_choices) == 0, (
+        f"val batch_size must be divisible by the number of pixdim choices "
+        f"({len(pixdim_choices)})"
+    )
+    val_group_size = cfg.train.val_loader_kwargs.batch_size // len(pixdim_choices)
     keep_volume_patches_together = (
         cfg.data.processing.grouping.keep_volume_patches_together
     )
-    assert (
-        cfg.train.val_loader_kwargs.batch_size % group_size == 0
-    ), f"val batch_size must be divisible by group_size ({group_size})"
     if keep_volume_patches_together:
         assert (
-            group_size % cfg.data.patches_per_volume == 0
-        ), "group_size must be a multiple of patches_per_volume"
+            val_group_size % cfg.data.patches_per_volume == 0
+        ), "val group size must be a multiple of patches_per_volume"
 
     add_group_idx = AddGroupIndexB(
         key="group_idx",
-        group_size=group_size,
+        group_size=val_group_size,
         atomic_key="id" if keep_volume_patches_together else None,
     )
-    add_neg_indices = _get_negative_indices_transform(cfg)
-
-    spacing = _get_val_spacing_transform(cfg, image_keys)
+    spacing = FixedDiscreteSpacingGroupedB(
+        keys=image_keys,
+        group_key="group_idx",
+        pixdim_choices=pixdim_choices,
+        spacing_key="spacing",
+        lazy=True,
+    )
+    add_neg_indices = AddDerangedNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
 
     batch = [
         DuplicateSamplesB(

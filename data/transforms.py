@@ -9,6 +9,10 @@ from monai.transforms import (
 
 class DuplicateSamplesB:
     def __init__(self, repeats: int, key: str):
+        """
+        duplicate every sample in a batch a fixed number of times.
+        writes the duplicate index into key, used for patch ids.
+        """
         assert repeats >= 1, "repeats must be >= 1"
         self.repeats = repeats
         self.key = key
@@ -204,6 +208,10 @@ class SpacingB(MapTransform, LazyTransform):
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
+        """
+        apply one fixed voxel spacing to every sample in the batch.
+        records the chosen spacing under spacing_key.
+        """
         MapTransform.__init__(self, keys, allow_missing_keys)
         LazyTransform.__init__(self, lazy=lazy)
         self.spacing_key = spacing_key
@@ -235,6 +243,10 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
+        """
+        sample one spacing independently for each sample in the batch.
+        choices come from a discrete pixdim list.
+        """
         MapTransform.__init__(self, keys, allow_missing_keys)
         RandomizableTransform.__init__(self)
         LazyTransform.__init__(self, lazy=lazy)
@@ -334,6 +346,10 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
+        """
+        sample one continuous spacing independently for each sample.
+        can sample isotropically or per axis from the configured range.
+        """
         MapTransform.__init__(self, keys, allow_missing_keys)
         RandomizableTransform.__init__(self)
         LazyTransform.__init__(self, lazy=lazy)
@@ -388,6 +404,10 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
 
 class RandomContinuousSpacingGroupedB(RandomContinuousSpacingB):
     def __init__(self, keys, group_key, **kwargs):
+        """
+        sample one continuous spacing per group of samples.
+        all samples with the same group_key value share the spacing.
+        """
         super().__init__(keys=keys, **kwargs)
         self.group_key = group_key
         self.spacing_transforms = None
@@ -421,18 +441,24 @@ class RandomContinuousSpacingGroupedB(RandomContinuousSpacingB):
         return batch_list
 
 
-class FixedDiscreteSpacingB(MapTransform, LazyTransform):
+class FixedDiscreteSpacingGroupedB(MapTransform, LazyTransform):
     def __init__(
         self,
         keys,
+        group_key,
         pixdim_choices,
         spacing_key,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
+        """
+        assign one fixed discrete spacing to each group in the batch.
+        the batch must have exactly one group per pixdim choice.
+        """
         MapTransform.__init__(self, keys, allow_missing_keys)
         LazyTransform.__init__(self, lazy=lazy)
 
+        self.group_key = group_key
         self.spacing_key = spacing_key
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = [
@@ -446,8 +472,17 @@ class FixedDiscreteSpacingB(MapTransform, LazyTransform):
         ]
 
     def __call__(self, batch_list, lazy=None):
+        group_indices = sorted({sample[self.group_key] for sample in batch_list})
+        assert len(group_indices) == len(self.pixdim_choices), (
+            f"validation spacing requires one group per pixdim choice, got "
+            f"{len(group_indices)} groups and {len(self.pixdim_choices)} pixdims"
+        )
+
+        group_to_spacing_idx = {
+            group_idx: spacing_idx for spacing_idx, group_idx in enumerate(group_indices)
+        }
         for i, sample in enumerate(batch_list):
-            spacing_idx = i % len(self.pixdim_choices)
+            spacing_idx = group_to_spacing_idx[sample[self.group_key]]
             spacing_transform = self.spacing_transforms[spacing_idx]
             batch_list[i] = spacing_transform(
                 sample, lazy=self.lazy if lazy is None else lazy

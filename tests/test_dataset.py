@@ -34,7 +34,7 @@ from data.transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     DuplicateSamplesB,
-    FixedDiscreteSpacingB,
+    FixedDiscreteSpacingGroupedB,
     RandomContinuousSpacingGroupedB,
     SpacingB,
 )
@@ -437,11 +437,7 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                             },
                         },
                         "val": {
-                            "mode": "const",
-                            "const": {"pixdim": [2.0, 2.0, 2.0]},
-                            "disc": {
-                                "pixdims": [[1.0, 1.0, 1.0]],
-                            },
+                            "pixdims": [[1.0, 1.0, 1.0]],
                         },
                     },
                     "patch_size": [8, 8, 8],
@@ -688,7 +684,6 @@ def test_val_ds_backend_and_compose_lazy_policy(
         cfg=cfg,
         metadata_path=metadata_path,
         split="val",
-        group_size=cfg.data.processing.grouping.group_size,
     )
 
     assert isinstance(ds, BatchTransformDataset)
@@ -732,12 +727,12 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     assert torch.unique(batch[0]["spacing"]).numel() == 1
 
 
-def test_val_ds_discrete_spacing_assignment_cycles_within_each_batch(
+def test_val_ds_discrete_spacing_assignment_is_grouped(
     tmp_path, monkeypatch
 ):
     cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
-    cfg.data.processing.spacing.val.mode = "disc"
-    cfg.data.processing.spacing.val.disc.pixdims = [
+    cfg.train.val_loader_kwargs.batch_size = 6
+    cfg.data.processing.spacing.val.pixdims = [
         [1.0, 1.0, 1.0],
         [2.0, 2.0, 2.0],
         [3.0, 3.0, 3.0],
@@ -749,20 +744,20 @@ def test_val_ds_discrete_spacing_assignment_cycles_within_each_batch(
         cfg=cfg,
         metadata_path=metadata_path,
         split="val",
-        group_size=cfg.data.processing.grouping.group_size,
     )
 
     spacing = next(
         transform
         for transform in ds.batch_transform.transforms
-        if isinstance(transform, FixedDiscreteSpacingB)
+        if isinstance(transform, FixedDiscreteSpacingGroupedB)
     )
     batch = [
         {
             "c1": make_metatensor(),
             "c2": make_metatensor(),
+            "group_idx": i % 3,
         }
-        for _ in range(7)
+        for i in range(6)
     ]
 
     first = spacing([{**sample} for sample in batch])
@@ -771,7 +766,7 @@ def test_val_ds_discrete_spacing_assignment_cycles_within_each_batch(
     assigned_again = torch.stack([sample["spacing"] for sample in second])
 
     assert torch.equal(assigned, assigned_again)
-    assert assigned[:, 0].tolist() == [1.0, 2.0, 3.0, 1.0, 2.0, 3.0, 1.0]
+    assert assigned[:, 0].tolist() == [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]
 
 
 def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch):
@@ -792,7 +787,6 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
         cfg=cfg,
         metadata_path=metadata_path,
         split="val",
-        group_size=cfg.train.val_loader_kwargs.batch_size,
     )
 
     train_group = next(
@@ -825,15 +819,18 @@ def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatc
         cfg=cfg,
         metadata_path=metadata_path,
         split="val",
-        group_size=cfg.data.processing.grouping.group_size,
     )
 
     assert any(
         isinstance(transform, AddAllNegativeIndicesB)
         for transform in train_ds.batch_transform.transforms
     )
-    assert any(
+    assert not any(
         isinstance(transform, AddAllNegativeIndicesB)
+        for transform in val_ds.batch_transform.transforms
+    )
+    assert any(
+        isinstance(transform, AddDerangedNegativeIndicesB)
         for transform in val_ds.batch_transform.transforms
     )
 
@@ -985,6 +982,28 @@ def test_deranged_negative_indices_are_within_group_without_fixed_points():
     assert neg_indices.shape == (4, 1)
     assert torch.all((neg_indices >= 0) & (neg_indices < 4))
     assert not torch.any(neg_indices.squeeze(1) == torch.arange(4))
+
+
+def test_fixed_discrete_spacing_grouped_assigns_one_spacing_per_group():
+    batch_list = [
+        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": i % 3}
+        for i in range(6)
+    ]
+    transform = FixedDiscreteSpacingGroupedB(
+        keys=["c1", "c2"],
+        group_key="group_idx",
+        pixdim_choices=[
+            [1.0, 1.0, 1.0],
+            [2.0, 2.0, 2.0],
+            [3.0, 3.0, 3.0],
+        ],
+        spacing_key="spacing",
+    )
+
+    batch_list = transform(batch_list)
+    spacing = torch.stack([sample["spacing"] for sample in batch_list])
+
+    assert spacing[:, 0].tolist() == [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]
 
 
 def test_all_negative_indices_use_every_other_sample_in_group():
