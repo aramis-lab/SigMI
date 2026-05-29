@@ -29,6 +29,7 @@ RUN_ID_DISPLAY_CHARS = 10
 @dataclass
 class RunAnalysis:
     run_dir: Path
+    multirun_name: str
     run_name: str
     label: str
     status: str
@@ -43,10 +44,21 @@ class RunAnalysis:
 
 def _parse_args():
     parser = argparse.ArgumentParser(
-        description="analyze a hydra multirun from local csv logs"
+        description="analyze hydra multiruns from local csv logs"
     )
-    parser.add_argument("run_id", help="directory name under outputs_multirun")
+    parser.add_argument(
+        "run_ids",
+        nargs="+",
+        help="directory names under outputs_multirun, or paths to multirun directories",
+    )
     return parser.parse_args()
+
+
+def _multirun_dir(run_id):
+    path = Path(run_id)
+    if path.exists():
+        return path
+    return OUTPUTS_MULTIRUN_DIR / run_id
 
 
 def _run_dirs(multirun_dir):
@@ -186,16 +198,39 @@ def _short_run_id(run_name):
     return f"{run_name[:RUN_ID_DISPLAY_CHARS]}..."
 
 
+def _short_multirun_name(run_name):
+    parts = run_name.rsplit("_", maxsplit=2)
+    if len(parts) == 3 and parts[-2].isdigit() and parts[-1].isdigit():
+        return f"{parts[-2]}_{parts[-1]}"
+    return _short_run_id(run_name)
+
+
+def _deduplicate_labels(labels, run_dirs):
+    label_counts = pd.Series(labels).value_counts()
+    deduplicated = []
+    for label, run_dir in zip(labels, run_dirs, strict=True):
+        if label_counts[label] == 1:
+            deduplicated.append(label)
+            continue
+        multirun_name = _short_multirun_name(run_dir.parent.name)
+        deduplicated.append(f"{label} ({multirun_name})")
+    return deduplicated
+
+
 def _analyze_runs(run_dirs):
     run_overrides = [_load_overrides(run_dir) for run_dir in run_dirs]
     varying_keys = _varying_override_keys(run_overrides)
     varying_key_names = _short_key_names(varying_keys)
     analyses = []
+    labels = [
+        _run_label(run_dir, overrides, varying_key_names)
+        for run_dir, overrides in zip(run_dirs, run_overrides, strict=True)
+    ]
+    labels = _deduplicate_labels(labels, run_dirs)
 
-    for run_dir, overrides in zip(run_dirs, run_overrides, strict=True):
+    for run_dir, overrides, label in zip(run_dirs, run_overrides, labels, strict=True):
         status, points = _read_metric_points(run_dir)
         config = _load_config(run_dir)
-        label = _run_label(run_dir, overrides, varying_key_names)
 
         if len(points) == 0:
             max_value = None
@@ -213,6 +248,7 @@ def _analyze_runs(run_dirs):
         analyses.append(
             RunAnalysis(
                 run_dir=run_dir,
+                multirun_name=run_dir.parent.name,
                 run_name=run_dir.name,
                 label=label,
                 status=status,
@@ -303,6 +339,7 @@ def _plot_table(df, path, title):
 def _summary_rows(analyses):
     return [
         {
+            "multirun": _short_multirun_name(analysis.multirun_name),
             "run": _short_run_id(analysis.run_name),
             "label": analysis.label,
             "status": analysis.status,
@@ -352,7 +389,7 @@ def _config_diff_rows(analyses):
     rows = []
     for key in keys:
         values = {
-            _short_run_id(analysis.run_name): analysis.config.get(key, "")
+            analysis.label: analysis.config.get(key, "")
             for analysis in analyses
         }
         normalized_values = {repr(value) for value in values.values()}
@@ -378,18 +415,26 @@ def _markdown_table(df):
     return display_df.to_markdown(index=False)
 
 
-def _write_report(multirun_dir, analyses, summary_df, config_diff_df):
-    report_path = multirun_dir / RESULTS_DIR_NAME / "report.md"
+def _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, config_diff_df):
+    report_path = output_multirun_dir / RESULTS_DIR_NAME / "report.md"
     best_df = _best_rows(summary_df)
     missing = summary_df[summary_df["status"] != "ok"]
+    multirun_lines = [
+        f"- `{_short_multirun_name(multirun_dir.name)}`: `{multirun_dir}`"
+        for multirun_dir in multirun_dirs
+    ]
 
     sections = [
-        f"# {multirun_dir.name}",
+        f"# {_short_multirun_name(output_multirun_dir.name)} report",
         "",
-        f"- multirun: `{_short_run_id(multirun_dir.name)}`",
+        f"- output multirun: `{output_multirun_dir}`",
         f"- run dirs found: {len(analyses)}",
         f"- incomplete or missing metric logs: {len(missing)}",
-        f"- generated in: `{RESULTS_DIR_NAME}/`",
+        f"- generated in: `{output_multirun_dir / RESULTS_DIR_NAME}`",
+        "",
+        "## Multiruns",
+        "",
+        *multirun_lines,
         "",
         "## Validation AUROC",
         "",
@@ -429,15 +474,19 @@ def _write_report(multirun_dir, analyses, summary_df, config_diff_df):
 
 def main():
     args = _parse_args()
-    multirun_dir = OUTPUTS_MULTIRUN_DIR / args.run_id
-    assert multirun_dir.exists(), f"multirun directory does not exist: {multirun_dir}"
+    multirun_dirs = [_multirun_dir(run_id) for run_id in args.run_ids]
+    for multirun_dir in multirun_dirs:
+        assert multirun_dir.exists(), f"multirun directory does not exist: {multirun_dir}"
 
-    results_dir = multirun_dir / RESULTS_DIR_NAME
+    output_multirun_dir = multirun_dirs[0]
+    results_dir = output_multirun_dir / RESULTS_DIR_NAME
     results_dir.mkdir(exist_ok=True)
 
-    run_dirs = _run_dirs(multirun_dir)
+    run_dirs = [
+        run_dir for multirun_dir in multirun_dirs for run_dir in _run_dirs(multirun_dir)
+    ]
     analyses = _analyze_runs(run_dirs)
-    assert len(analyses) > 0, f"no run directories found in {multirun_dir}"
+    assert len(analyses) > 0, f"no run directories found in {multirun_dirs}"
 
     _plot_auroc(
         analyses,
@@ -461,7 +510,7 @@ def main():
     config_diff_df = pd.DataFrame(_config_diff_rows(analyses))
     config_diff_df.to_csv(results_dir / "config_diffs.csv", index=False)
     _plot_table(config_diff_df, results_dir / "config_diffs.png", "differing config values")
-    _write_report(multirun_dir, analyses, summary_df, config_diff_df)
+    _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, config_diff_df)
 
     print(f"wrote {results_dir / 'report.md'}")
 
