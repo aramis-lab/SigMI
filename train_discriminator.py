@@ -119,6 +119,10 @@ def _get_callbacks(cfg, out_dir):
     callbacks.append(progress_bar)
 
     # checkpointing
+    loss_monitor_enabled = {
+        "val/bce_loss": cfg.train.loss.discriminator_ce.weight > 0.0,
+        "val/infonce_loss": cfg.train.loss.infonce.weight > 0.0,
+    }
     checkpoint_callbacks = [
         ModelCheckpoint(
             **kwargs,
@@ -126,6 +130,8 @@ def _get_callbacks(cfg, out_dir):
             dirpath=out_dir / "checkpoints",
         )
         for kwargs in cfg.train.checkpoint.kwargs_list
+        if kwargs.monitor not in loss_monitor_enabled
+        or loss_monitor_enabled[kwargs.monitor]
     ]
     callbacks += checkpoint_callbacks
 

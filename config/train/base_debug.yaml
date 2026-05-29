@@ -60,6 +60,11 @@ checkpoint:
       save_top_k: 1
       filename: "best-val_bce_loss-{step}-{val/bce_loss:.4f}"
       auto_insert_metric_name: false
+    - monitor: val/infonce_loss
+      mode: min
+      save_top_k: 1
+      filename: "best-val_infonce_loss-{step}-{val/infonce_loss:.4f}"
+      auto_insert_metric_name: false
     - monitor: val/accuracy
       mode: max
       save_top_k: 1
