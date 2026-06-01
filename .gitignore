@@ -9,7 +9,11 @@ dev.ipynb
 .codex/
 .agents/
 .vscode/
+.matplotlib/
 .pixi/
+.wandb_cache/
+.wandb_data/
+
 outputs/
 outputs_multirun/
 ds/
@@ -18,8 +22,6 @@ slurm_logs/
 wandb/
 dev/cache_npy/
 dev/cache_pt/
-.wandb_cache/
-.wandb_data/
 
 # ============== gitignore.io python template
 
