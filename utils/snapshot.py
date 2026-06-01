@@ -16,6 +16,25 @@ def _replace_with_symlink(link_path: Path, target_path: Path) -> None:
     link_path.symlink_to(target_path, target_is_directory=True)
 
 
+def _snapshot_pythonpath(
+    snapshot_dir: Path,
+    project_root: Path,
+    current_pythonpath: str,
+) -> str:
+    """build a pythonpath that cannot fall back to the live repo.
+
+    snapshot jobs should either import from the snapshot or fail because the
+    snapshot is incomplete.
+    """
+    project_root = project_root.resolve()
+    paths = [
+        path
+        for path in current_pythonpath.split(os.pathsep)
+        if path and Path(path).resolve() != project_root
+    ]
+    return os.pathsep.join([str(snapshot_dir), *paths])
+
+
 def start_code_snapshot_context(
     project_root: Path,
     sweep_dir: Path,
@@ -34,10 +53,10 @@ def start_code_snapshot_context(
         _replace_with_symlink(dest_dir, source_dir)
 
     current_pythonpath = os.environ.get("PYTHONPATH", "")
-    os.environ["PYTHONPATH"] = (
-        f"{snapshot_dir}:{current_pythonpath}"
-        if current_pythonpath
-        else str(snapshot_dir)
+    os.environ["PYTHONPATH"] = _snapshot_pythonpath(
+        snapshot_dir=snapshot_dir,
+        project_root=project_root,
+        current_pythonpath=current_pythonpath,
     )
     os.chdir(snapshot_dir)
 
