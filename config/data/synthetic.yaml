@@ -5,14 +5,14 @@ defaults:
 # in
 root_dir: ds/synthetic
 sample_glob_pattern: "*_Sim_Suj_*.nii.gz"
-sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?P<modality_code>C\\d)\\.nii\\.gz"
+sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?P<modality_code>C\\d|seg)\\.nii\\.gz"
 
 # out
 metadata:
   file: ds/synthetic_romain.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/synthetic_ras
+  dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
   force_rebuild: false
 
 splits:
@@ -44,6 +44,11 @@ modalities:
   - name: c2
     code: C2
     enabled: true
+  # used by processing.precache.crop_foreground as a crop source even when disabled.
+  # when disabled, it is loaded for CropForegroundd and dropped before the cached sample.
+  - name: segmentations
+    code: seg
+    enabled: false
 
 limit_samples:
   train: null

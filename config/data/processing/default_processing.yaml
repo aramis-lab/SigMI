@@ -12,6 +12,12 @@ backend:
   scipy_lazy: true
   resolve_io: z_slab # mmap | z_slab
 
+precache:
+  crop_foreground:
+    enabled: false
+    source_key: segmentations
+    margin: 0
+
 spacing:
   train:
     mode: cont # const | disc | cont

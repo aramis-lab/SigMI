@@ -27,7 +27,15 @@ from torchdata.stateful_dataloader import StatefulDataLoader
 from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
-from data.dataset import create_metadata, get_train_ds, get_val_ds, get_cbr_ds
+from data.dataset import (
+    _get_cache_dir,
+    _get_base_ds,
+    _monai_ds_data,
+    create_metadata,
+    get_train_ds,
+    get_val_ds,
+    get_cbr_ds,
+)
 from data.transforms import (
     AddAllNegativeIndicesB,
     AddDerangedNegativeIndicesB,
@@ -411,6 +419,13 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                         "scipy_lazy": scipy_lazy,
                         "resolve_io": "z_slab",
                     },
+                    "precache": {
+                        "crop_foreground": {
+                            "enabled": False,
+                            "source_key": "segmentations",
+                            "margin": 0,
+                        },
+                    },
                     "grouping": {
                         "group_size": 2,
                         "keep_volume_patches_together": False,
@@ -512,6 +527,164 @@ def _write_dummy_metadata(tmp_path):
     metadata_path = tmp_path / "metadata.json"
     metadata_path.write_text('{"categories": {}}')
     return metadata_path
+
+
+def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
+    metadata = {
+        "categories": {
+            "synthetic": {
+                "splits": {
+                    "train": {
+                        "samples": [
+                            {
+                                "id": 0,
+                                "orig_id": "0000",
+                                "category": "synthetic",
+                                "modality_relfiles": {
+                                    "c1": "sample_C1.nii.gz",
+                                    "c2": "sample_C2.nii.gz",
+                                    "segmentations": "sample_seg.nii.gz",
+                                },
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    cfg = OmegaConf.create(
+        {
+            "data": {
+                "root_dir": str(tmp_path),
+                "processing": {
+                    "precache": {
+                        "crop_foreground": {
+                            "enabled": True,
+                            "source_key": "segmentations",
+                        },
+                    }
+                },
+                "categories": [
+                    {"name": "synthetic", "enabled": True},
+                ],
+                "modalities": [
+                    {"name": "c1", "enabled": True},
+                    {"name": "c2", "enabled": True},
+                    {"name": "segmentations", "enabled": False},
+                ],
+            }
+        }
+    )
+
+    samples, image_keys = _monai_ds_data(cfg, metadata, split="train")
+
+    assert image_keys == ["c1", "c2"]
+    assert set(samples[0]) == {
+        "c1",
+        "c2",
+        "segmentations",
+        "id",
+        "orig_id",
+        "category",
+    }
+
+
+def test_base_cache_dir_uses_cropped_and_uncropped_subdirs(tmp_path):
+    cfg = OmegaConf.create(
+        {
+            "data": {
+                "cache": {"dir": str(tmp_path / "cache")},
+                "processing": {
+                    "precache": {
+                        "crop_foreground": {
+                            "enabled": False,
+                        },
+                    }
+                },
+            }
+        }
+    )
+
+    assert _get_cache_dir(cfg) == tmp_path / "cache" / "uncropped"
+
+    cfg.data.processing.precache.crop_foreground.enabled = True
+    assert _get_cache_dir(cfg) == tmp_path / "cache" / "cropped_foreground"
+
+
+def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
+    captured = {}
+
+    class CapturingDataset:
+        def __init__(self, data, transform, cache_dir, track_meta, weights_only):
+            captured["transform_names"] = [
+                transform.__class__.__name__ for transform in transform.transforms
+            ]
+            captured["cache_dir"] = cache_dir
+
+    monkeypatch.setattr("data.dataset.NpyPersistentDataset", CapturingDataset)
+    metadata = {
+        "categories": {
+            "synthetic": {
+                "splits": {
+                    "train": {
+                        "samples": [
+                            {
+                                "id": 0,
+                                "orig_id": "0000",
+                                "category": "synthetic",
+                                "modality_relfiles": {
+                                    "c1": "sample_C1.nii.gz",
+                                    "c2": "sample_C2.nii.gz",
+                                    "segmentations": "sample_seg.nii.gz",
+                                },
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    cfg = OmegaConf.create(
+        {
+            "data": {
+                "root_dir": str(tmp_path),
+                "cache": {"dir": str(tmp_path / "cache")},
+                "limit_samples": {"train": None},
+                "processing": {
+                    "backend": {
+                        "memmap_dataset": True,
+                    },
+                    "precache": {
+                        "crop_foreground": {
+                            "enabled": True,
+                            "source_key": "segmentations",
+                            "margin": 0,
+                        },
+                    },
+                },
+                "categories": [
+                    {"name": "synthetic", "enabled": True},
+                ],
+                "modalities": [
+                    {"name": "c1", "enabled": True},
+                    {"name": "c2", "enabled": True},
+                    {"name": "segmentations", "enabled": False},
+                ],
+            }
+        }
+    )
+
+    _get_base_ds(cfg, metadata, split="train")
+
+    assert captured["transform_names"] == [
+        "LoadImaged",
+        "EnsureChannelFirstd",
+        "EnsureTyped",
+        "Orientationd",
+        "ScaleIntensityd",
+        "CropForegroundd",
+        "DeleteItemsd",
+    ]
 
 
 def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
@@ -625,7 +798,9 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
         if isinstance(transform, mT.EnsureTyped)
     )
     affine_index = next(
-        i for i, transform in enumerate(transforms) if isinstance(transform, mT.RandAffined)
+        i
+        for i, transform in enumerate(transforms)
+        if isinstance(transform, mT.RandAffined)
     )
     noise_index = next(
         i
@@ -728,9 +903,7 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     assert torch.unique(batch[0]["spacing"]).numel() == 1
 
 
-def test_val_ds_discrete_spacing_assignment_is_grouped(
-    tmp_path, monkeypatch
-):
+def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
     cfg.train.val_loader_kwargs.batch_size = 6
     cfg.data.processing.spacing.val.pixdims = [

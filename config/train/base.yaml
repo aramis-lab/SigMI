@@ -23,7 +23,7 @@ val_loader_kwargs:
   drop_last: true
 
 trainer_kwargs:
-  max_steps: 50000
+  max_steps: 25000
   check_val_every_n_epoch: null # step based instead of epoch based
   accumulate_grad_batches: 4
   val_check_interval: ${oc.eval:500 * ${train.trainer_kwargs.accumulate_grad_batches}}

@@ -333,6 +333,11 @@ def _monai_ds_data(
 
     enabled_categories = [c.name for c in cfg.data.categories if c.enabled]
     enabled_modalities = [m.name for m in cfg.data.modalities if m.enabled]
+    required_modalities = enabled_modalities.copy()
+    if cfg.data.processing.precache.crop_foreground.enabled:
+        crop_source_key = cfg.data.processing.precache.crop_foreground.source_key
+        if crop_source_key not in required_modalities:
+            required_modalities.append(crop_source_key)
     samples = []
 
     for c in enabled_categories:
@@ -341,7 +346,7 @@ def _monai_ds_data(
         for s in category_metadata["splits"][split]["samples"]:
             # skip this if missing modalities
             if filter_partial_modalities and not all(
-                modality in s["modality_relfiles"] for modality in enabled_modalities
+                modality in s["modality_relfiles"] for modality in required_modalities
             ):
                 continue
 
@@ -349,7 +354,7 @@ def _monai_ds_data(
             sample = {
                 mod: ds_root / path
                 for mod, path in s["modality_relfiles"].items()
-                if mod in enabled_modalities
+                if mod in required_modalities
             }
 
             # other metadata
@@ -363,6 +368,18 @@ def _monai_ds_data(
     return samples, image_keys
 
 
+def _get_cache_dir(cfg):
+    """
+    keep cropped and uncropped persistent caches physically separate.
+    """
+    cache_subdir = (
+        "cropped_foreground"
+        if cfg.data.processing.precache.crop_foreground.enabled
+        else "uncropped"
+    )
+    return Path(cfg.data.cache.dir) / cache_subdir
+
+
 def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     """
     dataset cached with deterministic transforms
@@ -373,21 +390,40 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     if cfg.data.limit_samples[split] and cfg.data.limit_samples[split] > 0:
         ds_data = ds_data[: cfg.data.limit_samples[split]]
 
+    crop_source_key = cfg.data.processing.precache.crop_foreground.source_key
+    cache_keys = image_keys.copy()
+    if (
+        cfg.data.processing.precache.crop_foreground.enabled
+        and crop_source_key not in cache_keys
+    ):
+        cache_keys.append(crop_source_key)
+
     # deterministic transforms
     transforms = [
-        mT.LoadImaged(image_keys),
-        mT.EnsureChannelFirstd(image_keys),
-        mT.EnsureTyped(image_keys, track_meta=True),
-        mT.Orientationd(image_keys, axcodes="RAS"),
+        mT.LoadImaged(cache_keys),
+        mT.EnsureChannelFirstd(cache_keys),
+        mT.EnsureTyped(cache_keys, track_meta=True),
+        mT.Orientationd(cache_keys, axcodes="RAS"),
         mT.ScaleIntensityd(image_keys),
     ]
+    if cfg.data.processing.precache.crop_foreground.enabled:
+        transforms.append(
+            mT.CropForegroundd(
+                keys=cache_keys,
+                source_key=crop_source_key,
+                margin=cfg.data.processing.precache.crop_foreground.margin,
+            )
+        )
+        if crop_source_key not in image_keys:
+            transforms.append(mT.DeleteItemsd(keys=[crop_source_key]))
 
     # cache
+    cache_dir = _get_cache_dir(cfg)
     if cfg.data.processing.backend.memmap_dataset:
         ds = NpyPersistentDataset(
             data=ds_data,
             transform=mT.Compose(transforms),
-            cache_dir=cfg.data.cache.dir,
+            cache_dir=cache_dir,
             track_meta=True,
             weights_only=False,
         )
@@ -395,7 +431,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
         ds = PersistentDataset(
             data=ds_data,
             transform=mT.Compose(transforms),
-            cache_dir=cfg.data.cache.dir,
+            cache_dir=cache_dir,
             track_meta=True,
             weights_only=False,
         )
@@ -403,7 +439,9 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     return ds, image_keys
 
 
-def get_train_ds(cfg, metadata_path, split: Literal["train", "val", "test"], group_size):
+def get_train_ds(
+    cfg, metadata_path, split: Literal["train", "val", "test"], group_size
+):
     """
     dataset for training a discriminator
     """
