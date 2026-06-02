@@ -1,0 +1,4 @@
+# @package _global_
+
+defaults:
+  - /ablations/patches_per_volume@_global_: ???

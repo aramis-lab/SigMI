@@ -2,12 +2,12 @@ grouping:
   group_size: 16
 
 patching:
-  count: 8
+  count: 4
   strategy: random_non_overlapping # random_non_overlapping | adjacent
   fill_mode: duplicate # duplicate | leave_empty
   count_bins: # numbers below computed for romain's synthetic data
-    - count: 8
-      upper: ${oc.eval:"1.87 if ${data.processing.precache.crop_foreground.enabled} else 2.48"}
+    # - count: 8
+    #   upper: ${oc.eval:"1.87 if ${data.processing.precache.crop_foreground.enabled} else 2.48"}
     - count: 4
       upper: ${oc.eval:"1.98 if ${data.processing.precache.crop_foreground.enabled} else 2.60"}
     - count: 2
