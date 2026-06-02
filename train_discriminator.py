@@ -25,7 +25,6 @@ from utils.determinism import (
 )
 from utils.runtime import log_traceback_and_finish_wandb
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -46,24 +45,20 @@ def _get_dataloaders(cfg):
         create_metadata(cfg, metadata_path)
 
     # datasets
-    configured_group_size = cfg.data.processing.grouping.group_size
-    train_group_size = configured_group_size
-    if configured_group_size == -1:
-        train_group_size = cfg.train.train_loader_kwargs.batch_size
     assert (
-        cfg.train.train_loader_kwargs.batch_size % train_group_size == 0
-    ), f"train batch_size must be divisible by group_size ({train_group_size})"
+        cfg.train.micro_batch_size % cfg.data.processing.grouping.group_size == 0
+    ), f"train batch_size must be divisible by group_size ({cfg.data.processing.grouping.group_size})"
     train_ds = get_train_ds(
-        cfg, metadata_path, split="train", group_size=train_group_size
+        cfg,
+        metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
     )
     val_ds = get_val_ds(cfg, metadata_path, split="val")
     seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
     seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 
-    # When patches_per_volume > 1, batch transforms expand each scan into
-    # patches_per_volume copies, so the DataLoader must draw batch_size // patches_per_volume
-    # scans to keep the model batch size equal to batch_size.
-    ppv = cfg.data.patches_per_volume
+    patch_count = cfg.data.processing.patching.count
     train_loader_kwargs = OmegaConf.to_container(
         cfg.train.train_loader_kwargs, resolve=True
     )
@@ -71,13 +66,11 @@ def _get_dataloaders(cfg):
         cfg.train.val_loader_kwargs, resolve=True
     )
     assert (
-        train_loader_kwargs["batch_size"] % ppv == 0
-    ), f"train batch_size must be divisible by patches_per_volume ({ppv})"
+        train_loader_kwargs["batch_size"] * patch_count == cfg.train.micro_batch_size
+    ), "train_loader_kwargs.batch_size must match micro_batch_size // patching.count"
     assert (
-        val_loader_kwargs["batch_size"] % ppv == 0
-    ), f"val batch_size must be divisible by patches_per_volume ({ppv})"
-    train_loader_kwargs["batch_size"] //= ppv
-    val_loader_kwargs["batch_size"] //= ppv
+        val_loader_kwargs["batch_size"] == cfg.train.val_batch_size
+    ), "val_loader_kwargs.batch_size must match val_batch_size"
 
     # dataloaders (stateful since we might checkpoint mid epoch)
     train_loader = StatefulDataLoader(
@@ -224,7 +217,11 @@ def _get_profiler(cfg, output_dir):
     return AdvancedProfiler(dirpath=output_dir / "profiler", filename="cprofile")
 
 
-@hydra.main(version_base="1.3", config_path=str(Path(__file__).parent / "config"), config_name="pipeline")
+@hydra.main(
+    version_base="1.3",
+    config_path=str(Path(__file__).parent / "config"),
+    config_name="pipeline",
+)
 def main(cfg):
     with log_traceback_and_finish_wandb(
         logger=logger,

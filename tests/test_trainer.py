@@ -96,6 +96,7 @@ def _trainer_cfg(
             },
             "train": {
                 "effective_train_batch_size": 2,
+                "micro_batch_size": 2,
                 "train_loader_kwargs": {
                     "batch_size": 2,
                 },

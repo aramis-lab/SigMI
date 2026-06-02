@@ -47,6 +47,7 @@ def _cfg(
                 },
             },
             "train": {
+                "micro_batch_size": 8,
                 "train_loader_kwargs": {
                     "batch_size": 8,
                 },
@@ -199,7 +200,7 @@ def test_siglip_auto_bias_uses_all_negative_group_size():
     cfg = _cfg("densenet121", 16, architecture="siglip")
     cfg.data.processing.neg_construction.mode = "all"
     cfg.data.processing.grouping.group_size = -1
-    cfg.train.train_loader_kwargs.batch_size = 8
+    cfg.train.micro_batch_size = 8
 
     model = Discriminator(cfg)
 

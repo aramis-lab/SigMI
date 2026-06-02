@@ -41,12 +41,13 @@ from data.dataset import (
 )
 from data.transforms import (
     AddAllNegativeIndicesB,
+    AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
-    DuplicateSamplesB,
     FixedDiscreteSpacingGroupedB,
     RandomContinuousSpacingGroupedB,
+    RandomNonOverlappingPatchesB,
     SpacingB,
 )
 from data.wrappers import RepeatedDataset
@@ -599,7 +600,10 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                     },
                     "grouping": {
                         "group_size": 2,
-                        "keep_volume_patches_together": False,
+                    },
+                    "patching": {
+                        "count": 2,
+                        "strategy": "random_non_overlapping",
                     },
                     "neg_construction": {
                         "mode": "random",
@@ -673,11 +677,12 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                         },
                     },
                 },
-                "patches_per_volume": 2,
             },
             "train": {
+                "micro_batch_size": 4,
+                "val_batch_size": 4,
                 "train_loader_kwargs": {
-                    "batch_size": 4,
+                    "batch_size": 2,
                 },
                 "val_loader_kwargs": {
                     "batch_size": 4,
@@ -1018,6 +1023,25 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
     assert shared_noise_keys == [("c1", "c2")]
 
 
+def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.data.processing.patching.strategy = "adjacent"
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+
+    assert any(
+        isinstance(transform, AdjacentPatchesB)
+        for transform in ds.batch_transform.transforms
+    )
+
+
 @pytest.mark.parametrize("memmap_dataset", [False, True])
 @pytest.mark.parametrize("scipy_lazy", [False, True])
 def test_val_ds_backend_and_compose_lazy_policy(
@@ -1038,6 +1062,25 @@ def test_val_ds_backend_and_compose_lazy_policy(
     assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+
+
+def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.data.processing.patching.count = 4
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_val_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="val",
+    )
+
+    assert not any(
+        isinstance(transform, (RandomNonOverlappingPatchesB, AdjacentPatchesB))
+        for transform in ds.batch_transform.transforms
+    )
+    assert isinstance(ds.post_transform.transforms[0], mT.ResizeWithPadOrCropd)
 
 
 def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
@@ -1076,6 +1119,7 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
 
 def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg.train.val_batch_size = 6
     cfg.train.val_loader_kwargs.batch_size = 6
     cfg.data.processing.spacing.val.pixdims = [
         [1.0, 1.0, 1.0],
@@ -1117,7 +1161,9 @@ def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
 def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch):
     cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
     cfg.data.processing.grouping.group_size = -1
-    cfg.train.train_loader_kwargs.batch_size = 64
+    cfg.train.micro_batch_size = 64
+    cfg.train.train_loader_kwargs.batch_size = 32
+    cfg.train.val_batch_size = 8
     cfg.train.val_loader_kwargs.batch_size = 8
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1126,7 +1172,7 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
         cfg=cfg,
         metadata_path=metadata_path,
         split="train",
-        group_size=cfg.train.train_loader_kwargs.batch_size,
+        group_size=cfg.train.micro_batch_size,
     )
     val_ds = get_val_ds(
         cfg=cfg,
@@ -1144,7 +1190,7 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
         for transform in val_ds.batch_transform.transforms
         if isinstance(transform, AddGroupIndexB)
     )
-    assert train_group.group_size == 64
+    assert train_group.group_size == 32
     assert val_group.group_size == 8
 
 
@@ -1237,22 +1283,21 @@ def _make_batch_transform_dataset():
         )
 
     batch_transforms = [
-        DuplicateSamplesB(repeats=2, key="patch_id"),
-        AddGroupIndexB(key="group_idx", group_size=2),
+        AddGroupIndexB(key="group_idx", group_size=1),
+        SpacingB(keys=["c1", "c2"], pixdim=[1.0, 1.0, 1.0], spacing_key="spacing"),
+        RandomNonOverlappingPatchesB(
+            keys=["c1", "c2"],
+            patch_size=[8, 8, 8],
+            count=2,
+            lazy=True,
+        ),
         AddRandomNegativeIndicesB(
             key="neg_indices",
             n_negatives_per_positive=1,
             group_key="group_idx",
         ),
-        SpacingB(keys=["c1", "c2"], pixdim=[1.0, 1.0, 1.0], spacing_key="spacing"),
     ]
     post_transforms = [
-        mT.RandSpatialCropd(
-            keys=["c1", "c2"],
-            roi_size=[8, 8, 8],
-            random_size=False,
-            lazy=True,
-        ),
         mT.ResizeWithPadOrCropd(
             keys=["c1", "c2"],
             spatial_size=[8, 8, 8],
@@ -1306,54 +1351,165 @@ class TestBatchTransformDataLoader:
         assert torch.all((batch["neg_indices"] >= 0) & (batch["neg_indices"] < 4))
 
 
-def test_grouping_can_keep_volume_patches_together():
-    batch_list = []
-    for sample_id in range(4):
-        for patch_id in range(2):
-            batch_list.append({"id": sample_id, "patch_id": patch_id})
+def _boxes_from_locations(locations, patch_size):
+    boxes = []
+    for location in locations:
+        start = tuple(int(v) for v in location.tolist())
+        end = tuple(start_axis + size for start_axis, size in zip(start, patch_size))
+        boxes.append((start, end))
+    return boxes
 
-    transform = AddGroupIndexB(
-        key="group_idx",
-        group_size=4,
-        atomic_key="id",
+
+def _assert_boxes_do_not_overlap(boxes):
+    for left_idx, (left_start, left_end) in enumerate(boxes):
+        for right_start, right_end in boxes[left_idx + 1 :]:
+            overlaps = all(
+                left_start[axis] < right_end[axis]
+                and right_start[axis] < left_end[axis]
+                for axis in range(3)
+            )
+            assert not overlaps
+
+
+def _assert_grid_connected(locations, patch_size):
+    grid_indices = {
+        tuple(int(v) // size for v, size in zip(location.tolist(), patch_size))
+        for location in locations
+    }
+    visited = {next(iter(grid_indices))}
+    frontier = set(visited)
+    while frontier:
+        grid_index = frontier.pop()
+        for axis in range(3):
+            for delta in [-1, 1]:
+                neighbor = list(grid_index)
+                neighbor[axis] += delta
+                neighbor = tuple(neighbor)
+                if neighbor in grid_indices and neighbor not in visited:
+                    visited.add(neighbor)
+                    frontier.add(neighbor)
+
+    assert visited == grid_indices
+
+
+def test_sample_patches_keeps_volume_patches_in_same_group():
+    batch_list = [
+        {"c1": make_metatensor((1, 16, 16, 16)), "group_idx": sample_idx}
+        for sample_idx in range(2)
+    ]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=2,
+        lazy=True,
     )
     transform.set_random_state(seed=0)
-    batch_list = transform(batch_list)
 
-    for sample_id in range(4):
-        group_indices = {
-            sample["group_idx"] for sample in batch_list if sample["id"] == sample_id
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 4
+    assert [sample["patch_id"] for sample in flattened] == [0, 1, 0, 1]
+    assert [sample["group_idx"] for sample in flattened] == [0, 0, 1, 1]
+
+
+def test_sample_patches_random_strategy_is_non_overlapping():
+    patch_size = [8, 8, 8]
+    batch_list = [{"c1": make_metatensor((1, 24, 24, 24))}]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=patch_size,
+        count=4,
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+
+    flattened = transform(batch_list)
+
+    locations = [sample["patch_location"] for sample in flattened]
+    _assert_boxes_do_not_overlap(_boxes_from_locations(locations, patch_size))
+
+
+def test_sample_patches_adjacent_strategy_is_connected():
+    patch_size = [8, 8, 8]
+    batch_list = [{"c1": make_metatensor((1, 24, 24, 24))}]
+    transform = AdjacentPatchesB(
+        keys=["c1"],
+        patch_size=patch_size,
+        count=5,
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+
+    flattened = transform(batch_list)
+
+    locations = [sample["patch_location"] for sample in flattened]
+    _assert_boxes_do_not_overlap(_boxes_from_locations(locations, patch_size))
+    _assert_grid_connected(locations, patch_size)
+
+
+def test_sample_patches_impossible_count_raises():
+    batch_list = [{"c1": make_metatensor((1, 8, 8, 8))}]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=2,
+        lazy=True,
+    )
+
+    with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
+        transform(batch_list)
+
+
+def test_sample_patches_uses_same_location_for_modalities():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 16, 16, 16)),
+            "c2": make_metatensor((1, 16, 16, 16)),
         }
-        assert len(group_indices) == 1
+    ]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1", "c2"],
+        patch_size=[8, 8, 8],
+        count=2,
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
 
-    for group_idx in {sample["group_idx"] for sample in batch_list}:
-        group_samples = [
-            sample for sample in batch_list if sample["group_idx"] == group_idx
-        ]
-        assert len(group_samples) == 4
+    flattened = transform(batch_list)
+
+    for sample in flattened:
+        c1_roi = sample["c1"].pending_operations[-1]["extra_info"]["cropped"]
+        c2_roi = sample["c2"].pending_operations[-1]["extra_info"]["cropped"]
+        assert c1_roi == c2_roi
 
 
-def test_duplicate_samples_copies_metatensor_wrappers_without_copying_storage():
-    transform = DuplicateSamplesB(repeats=2, key="patch_id")
+def test_sample_patches_copies_metatensor_wrappers_without_copying_storage():
+    transform = AdjacentPatchesB(
+        keys=["c1"],
+        patch_size=[4, 4, 4],
+        count=2,
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
     mt = make_metatensor((1, 8, 8, 8))
     batch_list = [{"c1": mt, "id": 0}]
 
-    duplicated = transform(batch_list)
+    flattened = transform(batch_list)
 
-    assert duplicated[0]["c1"] is not duplicated[1]["c1"]
+    assert flattened[0]["c1"] is not flattened[1]["c1"]
     assert (
-        duplicated[0]["c1"].as_tensor().data_ptr()
-        == duplicated[1]["c1"].as_tensor().data_ptr()
+        flattened[0]["c1"].as_tensor().data_ptr()
+        == flattened[1]["c1"].as_tensor().data_ptr()
     )
-    duplicated[0]["c1"].push_pending_operation(
+    flattened[0]["c1"].push_pending_operation(
         {
             "class": "test",
-            "lazy_shape": (8, 8, 8),
+            "lazy_shape": (4, 4, 4),
             "lazy_affine": torch.eye(4, dtype=torch.float64),
         }
     )
-    assert len(duplicated[0]["c1"].pending_operations) == 1
-    assert duplicated[1]["c1"].pending_operations == []
+    assert len(flattened[0]["c1"].pending_operations) == 2
+    assert len(flattened[1]["c1"].pending_operations) == 1
 
 
 def test_deranged_negative_indices_are_within_group_without_fixed_points():

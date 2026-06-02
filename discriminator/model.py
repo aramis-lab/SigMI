@@ -248,8 +248,6 @@ def _negatives_per_positive(cfg):
         n_negatives = 1
     elif neg_construction_cfg.mode == "all":
         group_size = int(cfg.data.processing.grouping.group_size)
-        if group_size == -1:
-            group_size = int(cfg.train.train_loader_kwargs.batch_size)
         n_negatives = group_size - 1
     else:
         raise ValueError(

@@ -1,5 +1,7 @@
 import copy
+import itertools
 
+import numpy as np
 import torch
 from monai.data import MetaTensor
 from monai.transforms import (
@@ -7,7 +9,9 @@ from monai.transforms import (
     MapTransform,
     RandomizableTransform,
     LazyTransform,
+    SpatialCropd,
 )
+from monai.utils.enums import PatchKeys
 
 
 def _copy_patch_sample(sample):
@@ -28,29 +32,6 @@ def _copy_patch_sample(sample):
     return copied
 
 
-class DuplicateSamplesB:
-    def __init__(self, repeats: int, key: str):
-        """
-        duplicate every sample in a batch a fixed number of times.
-        writes the duplicate index into key, used for patch ids.
-        """
-        assert repeats >= 1, "repeats must be >= 1"
-        self.repeats = repeats
-        self.key = key
-
-    def __call__(self, batch_list):
-        if self.repeats == 1:
-            return batch_list
-
-        duplicated = []
-        for sample in batch_list:
-            for patch_idx in range(self.repeats):
-                patch_sample = _copy_patch_sample(sample)
-                patch_sample[self.key] = patch_idx
-                duplicated.append(patch_sample)
-        return duplicated
-
-
 class AddGroupIndexB(RandomizableTransform):
     def __init__(self, key, group_size, atomic_key=None):
         """
@@ -61,7 +42,7 @@ class AddGroupIndexB(RandomizableTransform):
         self.key = key
         self.group_size = group_size
         self.atomic_key = atomic_key
-        assert self.group_size > 1, "group size must be > 1"
+        assert self.group_size >= 1, "group size must be >= 1"
 
     def random_group_indices(self, units):
         n_samples = sum(len(unit) for unit in units)
@@ -105,6 +86,214 @@ class AddGroupIndexB(RandomizableTransform):
             batch_list[i][self.key] = group_indices[i]
 
         return batch_list
+
+
+class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
+    def __init__(
+        self,
+        keys,
+        patch_size,
+        count,
+        patch_id_key="patch_id",
+        patch_location_key="patch_location",
+        allow_missing_keys: bool = False,
+        lazy: bool = False,
+    ):
+        """
+        sample multiple non-overlapping patches per volume and flatten the batch.
+        patch locations are chosen on the post-spacing voxel grid.
+        """
+        MapTransform.__init__(self, keys, allow_missing_keys)
+        RandomizableTransform.__init__(self)
+        LazyTransform.__init__(self, lazy=lazy)
+
+        self.patch_size = tuple(int(v) for v in patch_size)
+        self.count = int(count)
+        self.patch_id_key = patch_id_key
+        self.patch_location_key = patch_location_key
+
+        assert self.count >= 1, "patching.count must be >= 1"
+        assert len(self.patch_size) == 3, "patching expects 3D patch_size"
+        assert all(v > 0 for v in self.patch_size), "patch_size values must be > 0"
+
+    def _spatial_shape(self, sample):
+        shapes = []
+        for key in self.keys:
+            value = sample[key]
+            if isinstance(value, MetaTensor):
+                shape = tuple(int(v) for v in value.peek_pending_shape())
+            else:
+                shape = tuple(int(v) for v in value.shape[1:])
+            assert len(shape) == 3, f"patching expects 3D image shape, got {shape}"
+            shapes.append(shape)
+
+        first_shape = shapes[0]
+        assert all(shape == first_shape for shape in shapes), (
+            f"patching requires matching modality shapes, got {shapes}"
+        )
+        return first_shape
+
+    def _axis_offsets(self, spatial_shape):
+        offsets = []
+        for axis_size, patch_axis_size in zip(spatial_shape, self.patch_size):
+            if axis_size < patch_axis_size:
+                raise ValueError(
+                    f"Cannot sample patch_size {self.patch_size} from shape "
+                    f"{spatial_shape}"
+                )
+            max_offset = min(patch_axis_size - 1, axis_size - patch_axis_size)
+            offsets.append(list(range(max_offset + 1)))
+        return offsets
+
+    def _grid_shape(self, spatial_shape, offset):
+        return tuple(
+            1 + (axis_size - patch_axis_size - axis_offset) // patch_axis_size
+            for axis_size, patch_axis_size, axis_offset in zip(
+                spatial_shape, self.patch_size, offset
+            )
+        )
+
+    def _sample_offset_and_grid_shape(self, spatial_shape):
+        feasible = []
+        for offset in itertools.product(*self._axis_offsets(spatial_shape)):
+            grid_shape = self._grid_shape(spatial_shape, offset)
+            if np.prod(grid_shape) >= self.count:
+                feasible.append((offset, grid_shape))
+
+        if not feasible:
+            raise ValueError(
+                f"Cannot sample {self.count} non-overlapping patches of size "
+                f"{self.patch_size} from shape {spatial_shape}"
+            )
+
+        idx = self.R.randint(len(feasible))
+        return feasible[idx]
+
+    def _all_grid_indices(self, grid_shape):
+        return list(itertools.product(*(range(axis_size) for axis_size in grid_shape)))
+
+    def _neighbors(self, grid_index, grid_shape):
+        neighbors = []
+        for axis in range(3):
+            for delta in [-1, 1]:
+                neighbor = list(grid_index)
+                neighbor[axis] += delta
+                if 0 <= neighbor[axis] < grid_shape[axis]:
+                    neighbors.append(tuple(neighbor))
+        return neighbors
+
+    def _grid_to_start(self, offset, grid_index):
+        return tuple(
+            int(axis_offset + axis_grid_idx * patch_axis_size)
+            for axis_offset, axis_grid_idx, patch_axis_size in zip(
+                offset, grid_index, self.patch_size
+            )
+        )
+
+    def _assert_non_overlapping(self, starts):
+        for left_idx, left_start in enumerate(starts):
+            left_end = tuple(
+                start + size for start, size in zip(left_start, self.patch_size)
+            )
+            for right_start in starts[left_idx + 1 :]:
+                right_end = tuple(
+                    start + size
+                    for start, size in zip(right_start, self.patch_size)
+                )
+                overlaps = all(
+                    left_start[axis] < right_end[axis]
+                    and right_start[axis] < left_end[axis]
+                    for axis in range(3)
+                )
+                if overlaps:
+                    raise ValueError(
+                        f"Sampled overlapping patches at {left_start} and "
+                        f"{right_start}"
+                    )
+
+    def _sample_grid_indices(self, grid_shape):
+        raise NotImplementedError
+
+    def _sample_starts(self, spatial_shape):
+        offset, grid_shape = self._sample_offset_and_grid_shape(spatial_shape)
+        grid_indices = self._sample_grid_indices(grid_shape)
+        starts = [self._grid_to_start(offset, grid_index) for grid_index in grid_indices]
+        self._assert_non_overlapping(starts)
+        return starts
+
+    def _set_patch_meta(self, sample, start):
+        location = np.asarray(start, dtype=np.int64).reshape(3, 1)
+        for key in self.keys:
+            value = sample[key]
+            if isinstance(value, MetaTensor):
+                value.meta[PatchKeys.LOCATION] = location
+                value.meta[PatchKeys.COUNT] = self.count
+
+    def __call__(self, batch_list, lazy=None):
+        flattened = []
+        lazy_ = self.lazy if lazy is None else lazy
+        for sample in batch_list:
+            spatial_shape = self._spatial_shape(sample)
+            starts = self._sample_starts(spatial_shape)
+            for patch_idx, start in enumerate(starts):
+                end = tuple(
+                    axis_start + axis_size
+                    for axis_start, axis_size in zip(start, self.patch_size)
+                )
+                patch_sample = _copy_patch_sample(sample)
+                crop = SpatialCropd(
+                    keys=self.keys,
+                    roi_start=start,
+                    roi_end=end,
+                    lazy=lazy_,
+                )
+                patch_sample = crop(patch_sample)
+                patch_sample[self.patch_id_key] = patch_idx
+                patch_sample[self.patch_location_key] = torch.as_tensor(
+                    start, dtype=torch.long
+                )
+                self._set_patch_meta(patch_sample, start)
+                flattened.append(patch_sample)
+
+        return flattened
+
+
+class RandomNonOverlappingPatchesB(_PatchSamplerB):
+    def _sample_grid_indices(self, grid_shape):
+        grid_indices = self._all_grid_indices(grid_shape)
+        chosen_positions = self.R.choice(
+            len(grid_indices),
+            size=self.count,
+            replace=False,
+        )
+        return [grid_indices[int(pos)] for pos in chosen_positions]
+
+
+class AdjacentPatchesB(_PatchSamplerB):
+    def _sample_grid_indices(self, grid_shape):
+        grid_indices = self._all_grid_indices(grid_shape)
+        start_idx = self.R.randint(len(grid_indices))
+        selected = [grid_indices[start_idx]]
+        selected_set = {selected[0]}
+        frontier = {
+            neighbor
+            for neighbor in self._neighbors(selected[0], grid_shape)
+            if neighbor not in selected_set
+        }
+
+        while len(selected) < self.count:
+            assert frontier, "adjacent patch sampling lost connectivity frontier"
+            frontier_list = sorted(frontier)
+            next_idx = self.R.randint(len(frontier_list))
+            grid_index = frontier_list[next_idx]
+            frontier.remove(grid_index)
+            selected.append(grid_index)
+            selected_set.add(grid_index)
+            for neighbor in self._neighbors(grid_index, grid_shape):
+                if neighbor not in selected_set:
+                    frontier.add(neighbor)
+
+        return selected
 
 
 class AddRandomNegativeIndicesB(RandomizableTransform):

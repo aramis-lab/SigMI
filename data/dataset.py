@@ -15,11 +15,12 @@ from monai_npy.dataset import NpyPersistentDataset
 from data.wrappers import RepeatedDataset
 from data.batch_transform import BatchTransformCompose, BatchTransformDataset
 from data.transforms import (
-    DuplicateSamplesB,
     AddAllNegativeIndicesB,
+    AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
+    RandomNonOverlappingPatchesB,
     SpacingB,
     FixedDiscreteSpacingGroupedB,
     RandomSpacingB,
@@ -29,6 +30,24 @@ from data.transforms import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _get_patch_transform(cfg, image_keys, count):
+    patch_kwargs = {
+        "keys": image_keys,
+        "patch_size": OmegaConf.to_container(
+            cfg.data.processing.patch_size, resolve=True
+        ),
+        "count": count,
+        "lazy": True,
+    }
+    if cfg.data.processing.patching.strategy == "random_non_overlapping":
+        return RandomNonOverlappingPatchesB(**patch_kwargs)
+    if cfg.data.processing.patching.strategy == "adjacent":
+        return AdjacentPatchesB(**patch_kwargs)
+    raise ValueError(
+        f"Unsupported patching strategy: {cfg.data.processing.patching.strategy}"
+    )
 
 
 def _get_negative_indices_transform(cfg):
@@ -450,46 +469,33 @@ def get_train_ds(
         metadata = json.load(f)
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
-    keep_volume_patches_together = (
-        cfg.data.processing.grouping.keep_volume_patches_together
-    )
+    patch_count = cfg.data.processing.patching.count
     assert (
-        cfg.train.train_loader_kwargs.batch_size % group_size == 0
+        cfg.train.micro_batch_size % group_size == 0
     ), f"train batch_size must be divisible by group_size ({group_size})"
-    if keep_volume_patches_together:
-        assert (
-            group_size % cfg.data.patches_per_volume == 0
-        ), "group_size must be a multiple of patches_per_volume"
+    assert (
+        group_size % patch_count == 0
+    ), f"group_size must be divisible by patching.count ({patch_count})"
+    volume_group_size = group_size // patch_count
 
     # grouping and negative pair construction
     add_group_idx = AddGroupIndexB(
         key="group_idx",
-        group_size=group_size,
-        atomic_key="id" if keep_volume_patches_together else None,
+        group_size=volume_group_size,
     )
     add_neg_indices = _get_negative_indices_transform(cfg)
 
     spacing = _get_train_spacing_transform(cfg, image_keys)
+    patching = _get_patch_transform(cfg, image_keys, count=patch_count)
 
     batch = [
-        DuplicateSamplesB(
-            repeats=cfg.data.patches_per_volume,
-            key="patch_id",
-        ),
         add_group_idx,
         spacing,
+        patching,
         add_neg_indices,
     ]
 
     post = [
-        mT.RandSpatialCropd(
-            keys=image_keys,
-            roi_size=OmegaConf.to_container(
-                cfg.data.processing.patch_size, resolve=True
-            ),
-            random_size=False,
-            lazy=True,
-        ),
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
             spatial_size=OmegaConf.to_container(
@@ -567,23 +573,16 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     pixdim_choices = OmegaConf.to_container(
         cfg.data.processing.spacing.val.pixdims, resolve=True
     )
-    assert cfg.train.val_loader_kwargs.batch_size % len(pixdim_choices) == 0, (
+    assert cfg.train.val_batch_size % len(pixdim_choices) == 0, (
         f"val batch_size must be divisible by the number of pixdim choices "
         f"({len(pixdim_choices)})"
     )
-    val_group_size = cfg.train.val_loader_kwargs.batch_size // len(pixdim_choices)
-    keep_volume_patches_together = (
-        cfg.data.processing.grouping.keep_volume_patches_together
-    )
-    if keep_volume_patches_together:
-        assert (
-            val_group_size % cfg.data.patches_per_volume == 0
-        ), "val group size must be a multiple of patches_per_volume"
+    val_group_size = cfg.train.val_batch_size // len(pixdim_choices)
+    volume_group_size = val_group_size
 
     add_group_idx = AddGroupIndexB(
         key="group_idx",
-        group_size=val_group_size,
-        atomic_key="id" if keep_volume_patches_together else None,
+        group_size=volume_group_size,
     )
     spacing = FixedDiscreteSpacingGroupedB(
         keys=image_keys,
@@ -598,10 +597,6 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     )
 
     batch = [
-        DuplicateSamplesB(
-            repeats=cfg.data.patches_per_volume,
-            key="patch_id",
-        ),
         add_group_idx,
         spacing,
         add_neg_indices,
