@@ -1466,6 +1466,46 @@ def test_sample_patches_impossible_count_raises():
         transform(batch_list)
 
 
+def test_sample_patches_allows_single_patch_smaller_than_patch_size():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 30, 39, 35)),
+            "spacing": torch.tensor([8.0, 8.0, 8.0]),
+        }
+    ]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[32, 32, 32],
+        count=1,
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 1
+    assert flattened[0]["patch_location"].shape == torch.Size([3])
+
+
+def test_sample_patches_undersized_shape_still_raises_for_impossible_count():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 30, 39, 35)),
+            "spacing": torch.tensor([8.0, 8.0, 8.0]),
+        }
+    ]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[32, 32, 32],
+        count=2,
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+
+    with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
+        transform(batch_list)
+
+
 def test_sample_patches_bins_can_leave_empty_group_slots():
     batch_list = [
         {

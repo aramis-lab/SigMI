@@ -153,18 +153,16 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
     def _axis_offsets(self, spatial_shape):
         offsets = []
         for axis_size, patch_axis_size in zip(spatial_shape, self.patch_size):
-            if axis_size < patch_axis_size:
-                raise ValueError(
-                    f"Cannot sample patch_size {self.patch_size} from shape "
-                    f"{spatial_shape}"
-                )
+            if axis_size <= patch_axis_size:
+                offsets.append([0])
+                continue
             max_offset = min(patch_axis_size - 1, axis_size - patch_axis_size)
             offsets.append(list(range(max_offset + 1)))
         return offsets
 
     def _grid_shape(self, spatial_shape, offset):
         return tuple(
-            1 + (axis_size - patch_axis_size - axis_offset) // patch_axis_size
+            max(1, 1 + (axis_size - patch_axis_size - axis_offset) // patch_axis_size)
             for axis_size, patch_axis_size, axis_offset in zip(
                 spatial_shape, self.patch_size, offset
             )
