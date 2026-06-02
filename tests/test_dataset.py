@@ -13,6 +13,7 @@ Verifies that:
 """
 
 import json
+import os
 import pickle
 import warnings
 
@@ -22,8 +23,10 @@ import torch
 import monai.transforms as mT
 from monai.data import MetaTensor, PersistentDataset
 from omegaconf import OmegaConf
+from torch.utils.data import DataLoader, default_collate
 from torchdata.stateful_dataloader import StatefulDataLoader
 
+from monai_npy.backend import ScipyLazyBackend
 from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
@@ -88,6 +91,55 @@ def _spacing_transform():
             mT.EnsureTyped(["c1", "c2"], dtype=torch.float32, track_meta=True),
         ]
     )
+
+
+class _LazyWorkerCollate:
+    def __init__(self, backend="monai", resolve_io="z_slab"):
+        assert backend in {"monai", "scipy"}, f"Unsupported backend: {backend}"
+        self.backend = backend
+        self.resolve_io = resolve_io
+        self.transform = mT.Compose(
+            [
+                mT.Spacingd(
+                    ["c1", "c2"],
+                    pixdim=[2.0, 2.0, 2.0],
+                    mode=("bilinear", "bilinear"),
+                    lazy=True,
+                ),
+                mT.CenterSpatialCropd(["c1", "c2"], roi_size=[8, 8, 8], lazy=True),
+                mT.ResizeWithPadOrCropd(
+                    ["c1", "c2"], spatial_size=[8, 8, 8], lazy=True
+                ),
+                mT.EnsureTyped(["c1", "c2"], track_meta=False),
+            ],
+            lazy=None,
+        )
+
+    def __call__(self, batch_list):
+        """resolve lazy transforms in the worker."""
+        worker_pid = os.getpid()
+        resolved = []
+        if self.backend == "scipy":
+            context = ScipyLazyBackend(resolve_io=self.resolve_io)
+            with context:
+                for sample in batch_list:
+                    had_npy_meta = all(
+                        "_npy_path" in sample[key].meta for key in ("c1", "c2")
+                    )
+                    sample = self.transform(sample)
+                    sample["worker_pid"] = worker_pid
+                    sample["had_npy_meta"] = torch.tensor(had_npy_meta)
+                    resolved.append(sample)
+        else:
+            for sample in batch_list:
+                had_npy_meta = all(
+                    "_npy_path" in sample[key].meta for key in ("c1", "c2")
+                )
+                sample = self.transform(sample)
+                sample["worker_pid"] = worker_pid
+                sample["had_npy_meta"] = torch.tensor(had_npy_meta)
+                resolved.append(sample)
+        return default_collate(resolved)
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +335,125 @@ class TestMemmap:
         assert delta_bytes < 5 * full_vol_bytes * 2, (  # *2 for both channels
             f"Loading from npy cache increased RSS by {delta_bytes/1024:.0f} KB, "
             f"suggesting full volumes were loaded"
+        )
+
+    @pytest.mark.parametrize("persistent_workers", [False, True])
+    def test_plain_monai_lazy_resolve_with_worker_memmaps(
+        self, tmp_path, rng, persistent_workers
+    ):
+        """
+        stock monai lazy resolution must work from dataloader workers on npy
+        cache hits, and it must match the plain persistentdataset path.
+        """
+        data = _make_data(n=4, rng=rng)
+        npy_dir = tmp_path / "npy"
+        pt_dir = tmp_path / "pt"
+        npy_dir.mkdir()
+        pt_dir.mkdir()
+
+        npy_ds = NpyPersistentDataset(
+            data,
+            transform=_identity_transform(),
+            cache_dir=npy_dir,
+            track_meta=True,
+            weights_only=False,
+        )
+        pt_ds = PersistentDataset(
+            data,
+            transform=_identity_transform(),
+            cache_dir=pt_dir,
+            track_meta=True,
+            weights_only=False,
+        )
+        for index in range(len(data)):
+            _ = npy_ds[index]
+            _ = pt_ds[index]
+
+        npy_loader = DataLoader(
+            npy_ds,
+            batch_size=2,
+            num_workers=2,
+            persistent_workers=persistent_workers,
+            shuffle=False,
+            collate_fn=_LazyWorkerCollate(),
+        )
+        pt_loader = DataLoader(
+            pt_ds,
+            batch_size=2,
+            num_workers=2,
+            persistent_workers=persistent_workers,
+            shuffle=False,
+            collate_fn=_LazyWorkerCollate(),
+        )
+
+        npy_batch = next(iter(npy_loader))
+        pt_batch = next(iter(pt_loader))
+
+        assert npy_batch["worker_pid"].unique().numel() == 1
+        assert int(npy_batch["worker_pid"][0]) != os.getpid()
+        assert torch.all(npy_batch["had_npy_meta"])
+        assert not torch.any(pt_batch["had_npy_meta"])
+        torch.testing.assert_close(npy_batch["c1"], pt_batch["c1"])
+        torch.testing.assert_close(npy_batch["c2"], pt_batch["c2"])
+
+    @pytest.mark.parametrize("resolve_io", ["mmap", "z_slab", "full"])
+    def test_scipy_lazy_resolve_with_worker_memmaps_matches_plain_monai(
+        self, tmp_path, rng, resolve_io
+    ):
+        """
+        scipy worker resolution must stay allclose to plain monai persistent
+        lazy resolution for both full-mmap and z-slab source reads.
+        """
+        data = _make_data(n=4, rng=rng)
+        npy_dir = tmp_path / "npy"
+        pt_dir = tmp_path / "pt"
+        npy_dir.mkdir()
+        pt_dir.mkdir()
+
+        npy_ds = NpyPersistentDataset(
+            data,
+            transform=_identity_transform(),
+            cache_dir=npy_dir,
+            track_meta=True,
+            weights_only=False,
+        )
+        pt_ds = PersistentDataset(
+            data,
+            transform=_identity_transform(),
+            cache_dir=pt_dir,
+            track_meta=True,
+            weights_only=False,
+        )
+        for index in range(len(data)):
+            _ = npy_ds[index]
+            _ = pt_ds[index]
+
+        npy_loader = DataLoader(
+            npy_ds,
+            batch_size=2,
+            num_workers=2,
+            persistent_workers=True,
+            shuffle=False,
+            collate_fn=_LazyWorkerCollate(backend="scipy", resolve_io=resolve_io),
+        )
+        pt_loader = DataLoader(
+            pt_ds,
+            batch_size=2,
+            num_workers=2,
+            persistent_workers=True,
+            shuffle=False,
+            collate_fn=_LazyWorkerCollate(),
+        )
+
+        npy_batch = next(iter(npy_loader))
+        pt_batch = next(iter(pt_loader))
+
+        assert torch.all(npy_batch["had_npy_meta"])
+        torch.testing.assert_close(
+            npy_batch["c1"].float(), pt_batch["c1"].float(), atol=1e-2, rtol=1e-2
+        )
+        torch.testing.assert_close(
+            npy_batch["c2"].float(), pt_batch["c2"].float(), atol=1e-2, rtol=1e-2
         )
 
 
@@ -1160,6 +1331,29 @@ def test_grouping_can_keep_volume_patches_together():
             sample for sample in batch_list if sample["group_idx"] == group_idx
         ]
         assert len(group_samples) == 4
+
+
+def test_duplicate_samples_copies_metatensor_wrappers_without_copying_storage():
+    transform = DuplicateSamplesB(repeats=2, key="patch_id")
+    mt = make_metatensor((1, 8, 8, 8))
+    batch_list = [{"c1": mt, "id": 0}]
+
+    duplicated = transform(batch_list)
+
+    assert duplicated[0]["c1"] is not duplicated[1]["c1"]
+    assert (
+        duplicated[0]["c1"].as_tensor().data_ptr()
+        == duplicated[1]["c1"].as_tensor().data_ptr()
+    )
+    duplicated[0]["c1"].push_pending_operation(
+        {
+            "class": "test",
+            "lazy_shape": (8, 8, 8),
+            "lazy_affine": torch.eye(4, dtype=torch.float64),
+        }
+    )
+    assert len(duplicated[0]["c1"].pending_operations) == 1
+    assert duplicated[1]["c1"].pending_operations == []
 
 
 def test_deranged_negative_indices_are_within_group_without_fixed_points():

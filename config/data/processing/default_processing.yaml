@@ -10,7 +10,7 @@ neg_construction: # applied within groups
 backend:
   memmap_dataset: true
   scipy_lazy: true
-  resolve_io: z_slab # mmap | z_slab
+  resolve_io: ${oc.eval:"'full' if ${data.patches_per_volume} > 2 else 'z_slab'"} # mmap | z_slab | full
 
 precache:
   crop_foreground:

@@ -32,6 +32,7 @@ from monai_npy.backend import (
     scipy_resample,
     _compute_source_bbox,
     _read_npy_zslab,
+    _read_npy_zslab_cached,
 )
 from monai_npy.dataset import NpyPersistentDataset
 from tests.conftest import make_metatensor
@@ -488,6 +489,32 @@ class TestReadNpyZslab:
         sub, _ = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
         assert sub.flags["C_CONTIGUOUS"]
 
+    def test_cached_reader_does_not_reread_overlapping_z_planes(self, tmp_path, rng):
+        arr, path, hdr = self._make_npy(tmp_path, rng, shape=(1, 16, 16, 16))
+        cache = {}
+
+        first, _ = _read_npy_zslab_cached(
+            cache,
+            path,
+            hdr,
+            arr.shape,
+            np.array([2, 0, 0]),
+            np.array([10, 16, 16]),
+        )
+        second, _ = _read_npy_zslab_cached(
+            cache,
+            path,
+            hdr,
+            arr.shape,
+            np.array([6, 0, 0]),
+            np.array([14, 16, 16]),
+        )
+
+        np.testing.assert_array_equal(first[0], arr[0, 2:10])
+        np.testing.assert_array_equal(second[0], arr[0, 6:14])
+        cached_z_planes = sum(entry["z1"] - entry["z0"] for entry in cache[path])
+        assert cached_z_planes == 12
+
 
 # ---------------------------------------------------------------------------
 # Partial-read path integration
@@ -509,7 +536,7 @@ class TestPartialReadPath:
         return mt, arr
 
     def test_partial_read_path_is_invoked(self, tmp_path, rng):
-        """_read_npy_zslab must be called when _npy_path is present in meta."""
+        """_read_npy_zslab_cached must be called when _npy_path is present in meta."""
         from unittest.mock import patch
 
         mt, _ = self._make_metatensor_with_npy_meta(tmp_path, rng)
@@ -520,17 +547,45 @@ class TestPartialReadPath:
         import monai_npy.backend as _backend_module
 
         call_count = []
-        original_read = _backend_module._read_npy_zslab
+        original_read = _backend_module._read_npy_zslab_cached
 
         def counting_read(*args, **kwargs):
             call_count.append(1)
             return original_read(*args, **kwargs)
 
-        with patch.object(_backend_module, "_read_npy_zslab", side_effect=counting_read):
+        with patch.object(
+            _backend_module, "_read_npy_zslab_cached", side_effect=counting_read
+        ):
             with ScipyLazyBackend():
                 apply_pending(sample["img"])
 
-        assert len(call_count) == 1, "_read_npy_zslab was not called exactly once"
+        assert (
+            len(call_count) == 1
+        ), "_read_npy_zslab_cached was not called exactly once"
+
+    def test_partial_read_cache_reuses_identical_z_slab(self, tmp_path, rng):
+        """repeated patches from one npy file should reuse the context z-slab cache."""
+        mt_a, _ = self._make_metatensor_with_npy_meta(tmp_path, rng)
+        mt_b = MetaTensor(mt_a.as_tensor(), affine=mt_a.affine)
+        mt_b.meta = mt_a.meta.copy()
+
+        transforms = [
+            mT.Spacingd(KEYS, pixdim=[2.0, 2.0, 2.0], mode="trilinear", lazy=True),
+            mT.CenterSpatialCropd(KEYS, roi_size=[16, 16, 12], lazy=True),
+        ]
+        sample_a = {"img": mt_a}
+        sample_b = {"img": mt_b}
+        for transform in transforms:
+            sample_a = transform(sample_a)
+            sample_b = transform(sample_b)
+
+        backend = ScipyLazyBackend()
+        with backend:
+            out_a, _ = apply_pending(sample_a["img"])
+            out_b, _ = apply_pending(sample_b["img"])
+
+        assert sum(len(entries) for entries in backend._z_slab_cache.values()) == 1
+        torch.testing.assert_close(out_a.as_tensor(), out_b.as_tensor())
 
     def test_partial_read_matches_full_mmap_numerically(self, tmp_path, rng):
         """Partial-read output must match the full mmap output within float32 tolerance."""

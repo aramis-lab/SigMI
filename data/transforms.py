@@ -1,10 +1,31 @@
+import copy
+
 import torch
+from monai.data import MetaTensor
 from monai.transforms import (
     Spacingd,
     MapTransform,
     RandomizableTransform,
     LazyTransform,
 )
+
+
+def _copy_patch_sample(sample):
+    """
+    copy a sample for another patch without copying image storage.
+    metatensor wrappers need independent lazy queues but can share the mmap tensor.
+    """
+    copied = {}
+    for key, value in sample.items():
+        if isinstance(value, MetaTensor):
+            metatensor = value
+            value = MetaTensor(metatensor.as_tensor(), affine=metatensor.affine)
+            value.meta = copy.copy(metatensor.meta)
+            value.applied_operations = list(metatensor.applied_operations)
+            for operation in metatensor.pending_operations:
+                value.push_pending_operation(copy.copy(operation))
+        copied[key] = value
+    return copied
 
 
 class DuplicateSamplesB:
@@ -21,11 +42,13 @@ class DuplicateSamplesB:
         if self.repeats == 1:
             return batch_list
 
-        return [
-            {**sample, self.key: patch_idx}
-            for sample in batch_list
-            for patch_idx in range(self.repeats)
-        ]
+        duplicated = []
+        for sample in batch_list:
+            for patch_idx in range(self.repeats):
+                patch_sample = _copy_patch_sample(sample)
+                patch_sample[self.key] = patch_idx
+                duplicated.append(patch_sample)
+        return duplicated
 
 
 class AddGroupIndexB(RandomizableTransform):
