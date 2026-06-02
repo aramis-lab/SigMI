@@ -18,6 +18,7 @@ from data.transforms import (
     AddAllNegativeIndicesB,
     AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
+    FillPatchGroupsB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     RandomNonOverlappingPatchesB,
@@ -39,6 +40,10 @@ def _get_patch_transform(cfg, image_keys, count):
             cfg.data.processing.patch_size, resolve=True
         ),
         "count": count,
+        "count_bins": OmegaConf.to_container(
+            cfg.data.processing.patching.count_bins,
+            resolve=True,
+        ),
         "lazy": True,
     }
     if cfg.data.processing.patching.strategy == "random_non_overlapping":
@@ -487,13 +492,26 @@ def get_train_ds(
 
     spacing = _get_train_spacing_transform(cfg, image_keys)
     patching = _get_patch_transform(cfg, image_keys, count=patch_count)
+    if cfg.data.processing.patching.fill_mode == "duplicate":
+        fill_patches = FillPatchGroupsB(
+            group_key="group_idx",
+            target_group_size=group_size,
+        )
+    elif cfg.data.processing.patching.fill_mode == "leave_empty":
+        fill_patches = None
+    else:
+        raise ValueError(
+            f"Unsupported patch fill_mode: {cfg.data.processing.patching.fill_mode}"
+        )
 
     batch = [
         add_group_idx,
         spacing,
         patching,
-        add_neg_indices,
     ]
+    if fill_patches is not None:
+        batch.append(fill_patches)
+    batch.append(add_neg_indices)
 
     post = [
         mT.ResizeWithPadOrCropd(

@@ -43,6 +43,7 @@ from data.transforms import (
     AddAllNegativeIndicesB,
     AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
+    FillPatchGroupsB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     FixedDiscreteSpacingGroupedB,
@@ -604,6 +605,11 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                     "patching": {
                         "count": 2,
                         "strategy": "random_non_overlapping",
+                        "fill_mode": "duplicate",
+                        "count_bins": [
+                            {"count": 2, "upper": 8.0},
+                            {"count": 1, "upper": 16.0},
+                        ],
                     },
                     "neg_construction": {
                         "mode": "random",
@@ -1458,6 +1464,77 @@ def test_sample_patches_impossible_count_raises():
 
     with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
         transform(batch_list)
+
+
+def test_sample_patches_bins_can_leave_empty_group_slots():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 16, 16, 16)),
+            "group_idx": 0,
+            "spacing": torch.tensor([4.0, 4.0, 4.0]),
+        }
+    ]
+    transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=2,
+        count_bins=[
+            {"count": 2, "upper": 2.0},
+            {"count": 1, "upper": 8.0},
+        ],
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 1
+    assert flattened[0]["patch_id"] == 0
+
+
+def test_fill_patch_groups_duplicates_to_target_group_size():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 16, 16, 16)),
+            "group_idx": 0,
+            "spacing": torch.tensor([4.0, 4.0, 4.0]),
+        }
+    ]
+    patch_transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=2,
+        count_bins=[
+            {"count": 2, "upper": 2.0},
+            {"count": 1, "upper": 8.0},
+        ],
+        lazy=True,
+    )
+    patch_transform.set_random_state(seed=0)
+    fill_transform = FillPatchGroupsB(
+        group_key="group_idx",
+        target_group_size=4,
+    )
+
+    flattened = fill_transform(patch_transform(batch_list))
+
+    assert len(flattened) == 4
+    assert [sample["patch_id"] for sample in flattened] == [0, 1, 2, 3]
+    assert flattened[0]["c1"] is not flattened[1]["c1"]
+    assert (
+        flattened[0]["c1"].as_tensor().data_ptr()
+        == flattened[1]["c1"].as_tensor().data_ptr()
+    )
+    assert flattened[0]["patch_location"].tolist() == flattened[1]["patch_location"].tolist()
+    flattened[0]["c1"].push_pending_operation(
+        {
+            "class": "test",
+            "lazy_shape": (8, 8, 8),
+            "lazy_affine": torch.eye(4, dtype=torch.float64),
+        }
+    )
+    assert len(flattened[0]["c1"].pending_operations) == 2
+    assert len(flattened[1]["c1"].pending_operations) == 1
 
 
 def test_sample_patches_uses_same_location_for_modalities():
