@@ -293,49 +293,6 @@ def _plot_auroc(analyses, path, x_column, title, x_label):
     plt.close(fig)
 
 
-def _format_table_value(value):
-    if pd.isna(value):
-        return ""
-    if isinstance(value, float):
-        return f"{value:.5f}"
-    return str(value)
-
-
-def _plot_table(df, path, title):
-    display_df = df.copy()
-    display_df = display_df.map(_format_table_value)
-
-    n_rows = len(display_df)
-    n_cols = len(display_df.columns)
-    width = max(12, min(36, 2.6 * n_cols))
-    height = max(3, min(28, 0.45 * (n_rows + 1) + 1.4))
-    fig, ax = plt.subplots(figsize=(width, height))
-    ax.axis("off")
-    ax.set_title(title, loc="left", fontweight="bold", pad=12)
-
-    table = ax.table(
-        cellText=display_df.values,
-        colLabels=display_df.columns,
-        cellLoc="left",
-        colLoc="left",
-        loc="upper left",
-        bbox=[0, 0, 1, 0.92],
-    )
-    table.auto_set_font_size(False)
-    table.set_fontsize(8)
-    table.scale(1, 1.25)
-
-    for (row_idx, _), cell in table.get_celld().items():
-        cell.set_edgecolor("#d9e2ec")
-        if row_idx == 0:
-            cell.set_facecolor("#f0f4f8")
-            cell.set_text_props(fontweight="bold")
-
-    fig.tight_layout()
-    fig.savefig(path, dpi=180)
-    plt.close(fig)
-
-
 def _summary_rows(analyses):
     return [
         {
@@ -460,8 +417,6 @@ def _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, conf
         "",
         "- [AUROC by step](auroc_curves.png)",
         "- [AUROC by wall time](auroc_curves_wall_time.png)",
-        "- [summary table image](summary.png)",
-        "- [config diff table image](config_diffs.png)",
         "",
         "## CSV Exports",
         "",
@@ -505,11 +460,9 @@ def main():
 
     summary_df = pd.DataFrame(_summary_rows(analyses))
     summary_df.to_csv(results_dir / "summary.csv", index=False)
-    _plot_table(summary_df, results_dir / "summary.png", "run summary")
 
     config_diff_df = pd.DataFrame(_config_diff_rows(analyses))
     config_diff_df.to_csv(results_dir / "config_diffs.csv", index=False)
-    _plot_table(config_diff_df, results_dir / "config_diffs.png", "differing config values")
     _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, config_diff_df)
 
     print(f"wrote {results_dir / 'report.md'}")
