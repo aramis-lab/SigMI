@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 from functools import partial
 
+from monai.data import MetaTensor
 from torch.utils.data import Dataset, default_collate
 
 from monai_npy.backend import ScipyLazyBackend
@@ -27,10 +28,33 @@ class BatchTransformCompose:
         return self
 
 
-def collate(batch_list, batch_transform, post_transform, scipy_lazy, resolve_io):
-    with ScipyLazyBackend(resolve_io=resolve_io) if scipy_lazy else nullcontext():
-        if batch_transform is not None:
-            batch_list = batch_transform(batch_list)
+def _count_npy_accesses(batch_list):
+    counts = {}
+    for sample in batch_list:
+        for value in sample.values():
+            if isinstance(value, MetaTensor) and "_npy_path" in value.meta:
+                npy_path = value.meta["_npy_path"]
+                counts[npy_path] = counts.get(npy_path, 0) + 1
+    return counts
+
+
+def collate(
+    batch_list,
+    batch_transform,
+    post_transform,
+    scipy_lazy,
+    resolve_io,
+):
+    if batch_transform is not None:
+        batch_list = batch_transform(batch_list)
+
+    cache_counts = _count_npy_accesses(batch_list)
+    context = (
+        ScipyLazyBackend(resolve_io=resolve_io, cache_counts=cache_counts)
+        if scipy_lazy
+        else nullcontext()
+    )
+    with context:
         if post_transform is not None:
             batch_list = [post_transform(sample) for sample in batch_list]
     return default_collate(batch_list)

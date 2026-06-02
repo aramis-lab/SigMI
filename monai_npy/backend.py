@@ -195,7 +195,7 @@ def _read_npy_zslab_cached(
     cache entries keep full z ranges for one file, so later requests contained
     in an existing range avoid another filesystem read and only slice in memory.
     """
-    _, D, H, W = source_shape
+    _, _, H, W = source_shape
     z0, y0, x0 = int(lo[0]), int(lo[1]), int(lo[2])
     z1, y1, x1 = int(hi[0]), int(hi[1]), int(hi[2])
 
@@ -267,6 +267,7 @@ def scipy_resample(
     kwargs: dict | None = None,
     resolve_io: str = "z_slab",
     z_slab_cache: dict[str, list[dict]] | None = None,
+    cache_counts: dict[str, int] | None = None,
 ) -> torch.Tensor:
     """
     scipy-based replacement for ``monai.transforms.lazy.utils.resample``.
@@ -372,12 +373,14 @@ def scipy_resample(
         npy_path = data.meta.get("_npy_path", None)
         header_size = data.meta.get("_npy_header_size", None)
 
+    cached_path = None
     if resolve_io == "z_slab" and npy_path is not None and spatial_rank == 3:
         src_spatial = tuple(int(s) for s in data.shape[1:])  # (D, H, W)
         lo, hi = _compute_source_bbox(scipy_mat, scipy_off, output_shape, src_spatial)
         if z_slab_cache is None:
             arr, origin = _read_npy_zslab(npy_path, int(header_size), data.shape, lo, hi)
         else:
+            cached_path = npy_path
             arr, origin = _read_npy_zslab_cached(
                 z_slab_cache,
                 npy_path,
@@ -391,6 +394,7 @@ def scipy_resample(
         if z_slab_cache is None:
             arr = np.load(npy_path)
         else:
+            cached_path = npy_path
             arr = _read_npy_full_cached(
                 z_slab_cache,
                 npy_path,
@@ -420,6 +424,14 @@ def scipy_resample(
 
     result_arr = np.stack(result_channels, axis=0).astype(np.float32)
     result_tensor = torch.from_numpy(result_arr.copy())
+
+    if cached_path is not None and cache_counts is not None:
+        assert cached_path in cache_counts, f"missing cache count for {cached_path}"
+        assert cache_counts[cached_path] > 0, f"cache count exhausted for {cached_path}"
+        cache_counts[cached_path] -= 1
+        if cache_counts[cached_path] == 0:
+            del cache_counts[cached_path]
+            del z_slab_cache[cached_path]
 
     # compute updated affine: dst_affine = src_affine @ matrix (pull convention)
     if isinstance(data, MetaTensor):
@@ -466,13 +478,16 @@ class ScipyLazyBackend:
     threads with different backends.
     """
 
-    def __init__(self, resolve_io: str = "z_slab") -> None:
+    def __init__(
+        self, resolve_io: str = "z_slab", cache_counts: dict[str, int] | None = None
+    ) -> None:
         assert resolve_io in {
             "mmap",
             "z_slab",
             "full",
         }, f"Unsupported resolve_io: {resolve_io}"
         self.resolve_io = resolve_io
+        self.cache_counts = dict(cache_counts) if cache_counts is not None else None
         self._z_slab_cache: dict[str, list[dict] | np.ndarray] = {}
 
         def _bound(data, matrix, kwargs=None):
@@ -482,6 +497,7 @@ class ScipyLazyBackend:
                 kwargs,
                 resolve_io=self.resolve_io,
                 z_slab_cache=self._z_slab_cache,
+                cache_counts=self.cache_counts,
             )
 
         self._bound_resample = _bound

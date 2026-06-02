@@ -587,6 +587,33 @@ class TestPartialReadPath:
         assert sum(len(entries) for entries in backend._z_slab_cache.values()) == 1
         torch.testing.assert_close(out_a.as_tensor(), out_b.as_tensor())
 
+    def test_counted_cache_evicts_after_last_planned_access(self, tmp_path, rng):
+        """batch workers should keep a cached volume only until its last access."""
+        mt_a, _ = self._make_metatensor_with_npy_meta(tmp_path, rng)
+        mt_b = MetaTensor(mt_a.as_tensor(), affine=mt_a.affine)
+        mt_b.meta = mt_a.meta.copy()
+        npy_path = mt_a.meta["_npy_path"]
+
+        transforms = [
+            mT.Spacingd(KEYS, pixdim=[2.0, 2.0, 2.0], mode="trilinear", lazy=True),
+            mT.CenterSpatialCropd(KEYS, roi_size=[16, 16, 12], lazy=True),
+        ]
+        sample_a = {"img": mt_a}
+        sample_b = {"img": mt_b}
+        for transform in transforms:
+            sample_a = transform(sample_a)
+            sample_b = transform(sample_b)
+
+        backend = ScipyLazyBackend(cache_counts={npy_path: 2})
+        with backend:
+            out_a, _ = apply_pending(sample_a["img"])
+            assert npy_path in backend._z_slab_cache
+            out_b, _ = apply_pending(sample_b["img"])
+
+        assert backend._z_slab_cache == {}
+        assert backend.cache_counts == {}
+        torch.testing.assert_close(out_a.as_tensor(), out_b.as_tensor())
+
     def test_partial_read_matches_full_mmap_numerically(self, tmp_path, rng):
         """Partial-read output must match the full mmap output within float32 tolerance."""
         arr = rng.random((1, 40, 40, 30), dtype=np.float32)
