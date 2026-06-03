@@ -118,7 +118,7 @@ def log_query_table(
     per_query_12_by_index = {int(row["query_index"]): row for row in per_query_12}
     per_query_21_by_index = {int(row["query_index"]): row for row in per_query_21}
 
-    table = wandb.Table(columns=columns)
+    table = wandb.Table(columns=columns) if wandb_run is not None else None
     local_rows = []
     local_table_dir = None
     if local_dir is not None:
@@ -133,7 +133,7 @@ def log_query_table(
             meta["c2"],
             example_idx=query_idx,
         )
-        image = wandb.Image(fig)
+        image = wandb.Image(fig) if wandb_run is not None else None
         local_image_path = None
         if local_table_dir is not None:
             local_image_path = (
@@ -153,7 +153,8 @@ def log_query_table(
             float(row_12["pred_p_paired"]),
             image,
         ]
-        table.add_data(*table_row)
+        if table is not None:
+            table.add_data(*table_row)
         local_row = table_row.copy()
         local_row[columns.index("visualization")] = (
             str(local_image_path.relative_to(local_table_dir))
@@ -162,7 +163,8 @@ def log_query_table(
         )
         local_rows.append(local_row)
 
-    wandb_run.log({table_key: table})
+    if wandb_run is not None:
+        wandb_run.log({table_key: table})
     if local_table_dir is not None:
         write_csv(local_table_dir / "table.csv", local_rows, columns)
 
@@ -197,7 +199,7 @@ def log_pair_table(
         "gt_score",
         "visualization",
     ]
-    table = wandb.Table(columns=columns)
+    table = wandb.Table(columns=columns) if wandb_run is not None else None
     local_rows = []
     local_table_dir = None
     if local_dir is not None:
@@ -233,7 +235,7 @@ def log_pair_table(
             rank_pos=rank_pos,
             is_positive_match=is_positive_match,
         )
-        image = wandb.Image(fig)
+        image = wandb.Image(fig) if wandb_run is not None else None
         local_image_path = None
         if local_table_dir is not None:
             correctness = "correct" if is_positive_match else "wrong"
@@ -267,7 +269,8 @@ def log_pair_table(
             gt_score,
             image,
         ]
-        table.add_data(*table_row)
+        if table is not None:
+            table.add_data(*table_row)
         local_row = table_row.copy()
         local_row[columns.index("visualization")] = (
             str(local_image_path.relative_to(local_table_dir))
@@ -276,7 +279,8 @@ def log_pair_table(
         )
         local_rows.append(local_row)
 
-    wandb_run.log({table_key: table})
+    if wandb_run is not None:
+        wandb_run.log({table_key: table})
     if local_table_dir is not None:
         write_csv(local_table_dir / "table.csv", local_rows, columns)
 
@@ -321,7 +325,8 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
         log_scalars[f"eval_cbr/{spacing_name}/avg/recall@{top_k}"] = avg_metrics[
             f"recall@{top_k}"
         ]
-    wandb_run.log(log_scalars)
+    if wandb_run is not None:
+        wandb_run.log(log_scalars)
     if local_dir is not None:
         spacing_dir = Path(local_dir) / spacing_name
         write_json(spacing_dir / "scalars.json", log_scalars)
@@ -377,14 +382,15 @@ def log_summary(cfg, all_results, wandb_run, local_dir):
         summary_log[f"eval_cbr_summary/{spacing_name}/avg/mean_rank"] = results["avg"][
             "mean_rank"
         ]
-    wandb_run.log(summary_log)
+    if wandb_run is not None:
+        wandb_run.log(summary_log)
     if local_dir is not None:
         write_json(Path(local_dir) / "summary" / "scalars.json", summary_log)
 
     columns = ["spacing", "num_queries", "mean_rank"] + [
         f"recall@{top_k}" for top_k in cfg.eval.cbr.top_ks
     ]
-    table = wandb.Table(columns=columns)
+    table = wandb.Table(columns=columns) if wandb_run is not None else None
     terminal_rows = []
     local_rows = []
 
@@ -399,7 +405,8 @@ def log_summary(cfg, all_results, wandb_run, local_dir):
             float(avg_metrics[f"recall@{top_k}"]) for top_k in cfg.eval.cbr.top_ks
         )
 
-        table.add_data(*row)
+        if table is not None:
+            table.add_data(*row)
         local_rows.append(row)
         terminal_rows.append(
             [
@@ -410,7 +417,8 @@ def log_summary(cfg, all_results, wandb_run, local_dir):
             ]
         )
 
-    wandb_run.log({"eval_cbr_summary/avg_table": table})
+    if wandb_run is not None:
+        wandb_run.log({"eval_cbr_summary/avg_table": table})
     if local_dir is not None:
         write_csv(Path(local_dir) / "summary" / "avg_table.csv", local_rows, columns)
 

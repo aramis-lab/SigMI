@@ -198,7 +198,7 @@ def log_batch_viz(
         "reconstruction_visualization",
         *metric_keys,
     ]
-    table = wandb.Table(columns=columns)
+    table = wandb.Table(columns=columns) if wandb_run is not None else None
     if local_dir is not None:
         local_call_dir = (
             Path(local_dir)
@@ -214,7 +214,7 @@ def log_batch_viz(
         pair_type = "positive" if idx_1 == idx_2 else "negative"
 
         fig = _build_pair_figure(c1_batch[idx_1], c2_batch[idx_2], row_idx)
-        image = wandb.Image(fig)
+        image = wandb.Image(fig) if wandb_run is not None else None
         if reconstructions is None:
             reconstruction_visualization = None
             reconstruction_fig = None
@@ -233,7 +233,9 @@ def log_batch_viz(
                 c2_recon[idx_2],
                 row_idx,
             )
-            reconstruction_visualization = wandb.Image(reconstruction_fig)
+            reconstruction_visualization = (
+                wandb.Image(reconstruction_fig) if wandb_run is not None else None
+            )
 
         sample_id_1 = int(ids[idx_1].item()) if ids is not None else None
         sample_id_2 = int(ids[idx_2].item()) if ids is not None else None
@@ -262,7 +264,8 @@ def log_batch_viz(
                 assert value_at_pair.numel() == 1, "Metric values must be scalar"
                 row.append(float(value_at_pair.detach().cpu().item()))
 
-        table.add_data(*row)
+        if table is not None:
+            table.add_data(*row)
         if local_dir is not None:
             local_stem = f"{pair_id}_{pair_type}"
             save_figure(fig, local_call_dir / f"{local_stem}.png")
@@ -291,11 +294,12 @@ def log_batch_viz(
         if reconstruction_fig is not None:
             plt.close(reconstruction_fig)
 
-    # how to display in wandb: https://github.com/wandb/wandb/issues/6286#issuecomment-2734616342
-    wandb_run.log(
-        {
-            f"{key_prefix}/pair_table": table,
-            f"{key_prefix}/iteration": iteration,
-            "trainer/global_step": global_step,
-        }
-    )
+    if wandb_run is not None:
+        # how to display in wandb: https://github.com/wandb/wandb/issues/6286#issuecomment-2734616342
+        wandb_run.log(
+            {
+                f"{key_prefix}/pair_table": table,
+                f"{key_prefix}/iteration": iteration,
+                "trainer/global_step": global_step,
+            }
+        )

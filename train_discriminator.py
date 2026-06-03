@@ -178,6 +178,7 @@ def _get_checkpoint(cfg, output_dir):
 
 def _get_wandb_logger(cfg):
     wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
+    del wandb_kwargs["enabled"]
     wandb_kwargs["group"] = (
         cfg.run.id
     )  # we want to set the same in validation runs later
@@ -198,7 +199,9 @@ def _get_wandb_logger(cfg):
 
 
 def _get_loggers(cfg, output_dir):
-    loggers = [_get_wandb_logger(cfg)]
+    loggers = []
+    if cfg.wandb.enabled:
+        loggers.append(_get_wandb_logger(cfg))
     if cfg.local_logging.csv.enabled:
         loggers.append(
             ResumableCSVLogger(
@@ -226,6 +229,7 @@ def main(cfg):
     with log_traceback_and_finish_wandb(
         logger=logger,
         error_message=f"Training job failed | run_id={cfg.run.id}",
+        finish_wandb=cfg.wandb.enabled,
     ):
         seed_everything(cfg)
         torch.set_float32_matmul_precision(cfg.train.matmul_precision)

@@ -22,6 +22,7 @@ OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 def _get_wandb_run(cfg):
     wandb_kwargs = OmegaConf.to_container(cfg.wandb, resolve=True)
+    del wandb_kwargs["enabled"]
     del wandb_kwargs["version"]
 
     if HydraConfig.get().mode.name == "MULTIRUN":
@@ -63,6 +64,7 @@ def main(cfg):
     with log_traceback_and_finish_wandb(
         logger=logger,
         error_message=f"CBR eval job failed | run_id={cfg.run.id}",
+        finish_wandb=cfg.wandb.enabled,
     ):
         seed_everything(cfg)
         output_dir = Path(HydraConfig.get().runtime.output_dir)
@@ -73,7 +75,7 @@ def main(cfg):
         if cfg.data.metadata.force_overwrite or not metadata_path.exists():
             create_metadata(cfg, metadata_path)
 
-        wandb_run = _get_wandb_run(cfg)
+        wandb_run = _get_wandb_run(cfg) if cfg.wandb.enabled else None
         model = _get_model(cfg)
 
         run_cbr_eval(

@@ -10,6 +10,7 @@ import wandb
 def log_traceback_and_finish_wandb(
     logger: logging.Logger,
     error_message: str,
+    finish_wandb: bool,
 ) -> None:
     """
     prevent hydra + submitit from only printing job exception tracebacks in the root process,
@@ -24,4 +25,5 @@ def log_traceback_and_finish_wandb(
         logger.exception(error_message)
         raise
     finally:
-        wandb.finish(exit_code=wandb_exit_code)
+        if finish_wandb:
+            wandb.finish(exit_code=wandb_exit_code)

@@ -212,6 +212,8 @@ class DiscriminatorTrainer(L.LightningModule):
 
     @property
     def wandb_run(self):
+        if not self.cfg.wandb.enabled:
+            return None
         for trainer_logger in self.trainer.loggers:
             if trainer_logger.__class__.__name__ == "WandbLogger":
                 return trainer_logger.experiment
