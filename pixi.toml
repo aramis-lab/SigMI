@@ -19,6 +19,9 @@ cmd = "python utils/scripts/analyze_multi.py"
 [tasks.acbr]
 cmd = "python utils/scripts/analyze_cbr.py"
 
+[tasks.akm]
+cmd = "python utils/scripts/analyze_km.py"
+
 [dependencies]
 python = "==3.12"
 

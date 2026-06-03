@@ -346,22 +346,17 @@ def _monai_ds_data(
     cfg,
     metadata,
     split: Literal["train", "val", "test"],
+    modalities,
     filter_partial_modalities=True,
 ):
     """
-    create monai flat list of dict pattern,
-    join splits over categories,
-    maybe filter samples with missing modalities
+    create monai flat list of dict pattern for the requested modalities.
+    higher-level dataset builders decide which modalities should be loaded.
     """
     ds_root = Path(cfg.data.root_dir)
 
     enabled_categories = [c.name for c in cfg.data.categories if c.enabled]
-    enabled_modalities = [m.name for m in cfg.data.modalities if m.enabled]
-    required_modalities = enabled_modalities.copy()
-    if cfg.data.processing.precache.crop_foreground.enabled:
-        crop_source_key = cfg.data.processing.precache.crop_foreground.source_key
-        if crop_source_key not in required_modalities:
-            required_modalities.append(crop_source_key)
+    modalities = list(modalities)
     samples = []
 
     for c in enabled_categories:
@@ -370,7 +365,7 @@ def _monai_ds_data(
         for s in category_metadata["splits"][split]["samples"]:
             # skip this if missing modalities
             if filter_partial_modalities and not all(
-                modality in s["modality_relfiles"] for modality in required_modalities
+                modality in s["modality_relfiles"] for modality in modalities
             ):
                 continue
 
@@ -378,7 +373,7 @@ def _monai_ds_data(
             sample = {
                 mod: ds_root / path
                 for mod, path in s["modality_relfiles"].items()
-                if mod in required_modalities
+                if mod in modalities
             }
 
             # other metadata
@@ -388,8 +383,7 @@ def _monai_ds_data(
 
             samples.append(sample)
 
-    image_keys = enabled_modalities
-    return samples, image_keys
+    return samples
 
 
 def _get_cache_dir(cfg):
@@ -408,19 +402,25 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
     """
     dataset cached with deterministic transforms
     """
-    ds_data, image_keys = _monai_ds_data(cfg, metadata, split)
+    crop_source_key = (
+        cfg.data.processing.precache.crop_foreground.source_key
+        if cfg.data.processing.precache.crop_foreground.enabled
+        else None
+    )
+    image_keys = [m.name for m in cfg.data.modalities if m.enabled]
+    cache_keys = image_keys.copy()
+    if crop_source_key is not None and crop_source_key not in cache_keys:
+        cache_keys.append(crop_source_key)
+    ds_data = _monai_ds_data(
+        cfg,
+        metadata,
+        split,
+        modalities=cache_keys,
+    )
 
     # limit samples if specified
     if cfg.data.limit_samples[split] and cfg.data.limit_samples[split] > 0:
         ds_data = ds_data[: cfg.data.limit_samples[split]]
-
-    crop_source_key = cfg.data.processing.precache.crop_foreground.source_key
-    cache_keys = image_keys.copy()
-    if (
-        cfg.data.processing.precache.crop_foreground.enabled
-        and crop_source_key not in cache_keys
-    ):
-        cache_keys.append(crop_source_key)
 
     # deterministic transforms
     transforms = [
@@ -430,7 +430,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
         mT.Orientationd(cache_keys, axcodes="RAS"),
         mT.ScaleIntensityd(image_keys),
     ]
-    if cfg.data.processing.precache.crop_foreground.enabled:
+    if crop_source_key is not None:
         transforms.append(
             mT.CropForegroundd(
                 keys=cache_keys,
@@ -710,6 +710,35 @@ def get_cbr_ds(
 
     cbr_ds = RepeatedDataset(cbr_ds, repeats=cfg.eval.cbr.patches_per_sample)
     return cbr_ds
+
+
+def get_km_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
+    """
+    native-resolution dataset for keypoint matching eval.
+    deterministic preprocessing crops foreground but does not resample.
+    """
+    assert (
+        cfg.data.processing.precache.crop_foreground.enabled
+    ), "KM eval requires data.processing.precache.crop_foreground.enabled=true"
+    with Path(metadata_path).open("r") as f:
+        metadata = json.load(f)
+
+    base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
+    km_ds = BatchTransformDataset(
+        base_dataset=base_ds,
+        pre_transform=mT.EnsureTyped(image_keys, track_meta=False),
+        batch_transform=None,
+        post_transform=None,
+        scipy_lazy=cfg.data.processing.backend.scipy_lazy,
+        resolve_io=cfg.data.processing.backend.resolve_io,
+    )
+
+    n_samples = cfg.eval.km.n_samples
+    if n_samples is not None:
+        n = min(int(n_samples), len(km_ds))
+        km_ds = Subset(km_ds, indices=range(n))
+
+    return km_ds
 
 
 def get_registration_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):

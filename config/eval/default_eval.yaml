@@ -1,5 +1,6 @@
 defaults:
   - cbr: default_cbr
+  - km: default_km
   - _self_
 
 split: val # val | test

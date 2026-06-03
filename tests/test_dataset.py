@@ -38,6 +38,7 @@ from data.dataset import (
     get_train_ds,
     get_val_ds,
     get_cbr_ds,
+    get_km_ds,
 )
 from data.transforms import (
     AddAllNegativeIndicesB,
@@ -758,9 +759,13 @@ def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
         }
     )
 
-    samples, image_keys = _monai_ds_data(cfg, metadata, split="train")
+    samples = _monai_ds_data(
+        cfg,
+        metadata,
+        split="train",
+        modalities=["c1", "c2", "segmentations"],
+    )
 
-    assert image_keys == ["c1", "c2"]
     assert set(samples[0]) == {
         "c1",
         "c2",
@@ -867,6 +872,102 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
         "CropForegroundd",
         "DeleteItemsd",
     ]
+
+
+def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monkeypatch):
+    captured = {}
+
+    class CapturingDataset:
+        def __init__(self, data, transform, cache_dir, track_meta, weights_only):
+            captured["data_keys"] = set(data[0])
+            captured["transform_names"] = [
+                transform.__class__.__name__ for transform in transform.transforms
+            ]
+            captured["cache_dir"] = cache_dir
+            captured["track_meta"] = track_meta
+
+    monkeypatch.setattr("data.dataset.NpyPersistentDataset", CapturingDataset)
+    metadata = {
+        "categories": {
+            "synthetic": {
+                "splits": {
+                    "val": {
+                        "samples": [
+                            {
+                                "id": 0,
+                                "orig_id": "0000",
+                                "category": "synthetic",
+                                "modality_relfiles": {
+                                    "c1": "sample_C1.nii.gz",
+                                    "c2": "sample_C2.nii.gz",
+                                    "segmentations": "sample_seg.nii.gz",
+                                },
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    metadata_path = tmp_path / "metadata.json"
+    metadata_path.write_text(json.dumps(metadata))
+    cfg = OmegaConf.create(
+        {
+            "eval": {
+                "km": {
+                    "n_samples": None,
+                }
+            },
+            "data": {
+                "root_dir": str(tmp_path),
+                "cache": {"dir": str(tmp_path / "cache")},
+                "processing": {
+                    "backend": {
+                        "memmap_dataset": True,
+                        "scipy_lazy": True,
+                        "resolve_io": "z_slab",
+                    },
+                    "precache": {
+                        "crop_foreground": {
+                            "enabled": True,
+                            "source_key": "segmentations",
+                            "margin": 0,
+                        },
+                    },
+                },
+                "categories": [
+                    {"name": "synthetic", "enabled": True},
+                ],
+                "modalities": [
+                    {"name": "c1", "enabled": True},
+                    {"name": "c2", "enabled": True},
+                    {"name": "segmentations", "enabled": False},
+                ],
+            },
+        }
+    )
+
+    get_km_ds(cfg, metadata_path=metadata_path, split="val")
+
+    assert captured["data_keys"] == {
+        "c1",
+        "c2",
+        "segmentations",
+        "id",
+        "orig_id",
+        "category",
+    }
+    assert captured["transform_names"] == [
+        "LoadImaged",
+        "EnsureChannelFirstd",
+        "EnsureTyped",
+        "Orientationd",
+        "ScaleIntensityd",
+        "CropForegroundd",
+        "DeleteItemsd",
+    ]
+    assert captured["cache_dir"] == tmp_path / "cache" / "cropped_foreground"
+    assert captured["track_meta"] is True
 
 
 def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):

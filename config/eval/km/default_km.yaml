@@ -1,0 +1,11 @@
+n_samples: null # use all samples from split
+
+include_edge_patches: true
+
+top_ks: [1, 3, 5, 10]
+
+batch_size_extract: 64
+num_workers: 4
+block_size: 128
+
+wandb_tags: ["eval", "km"]

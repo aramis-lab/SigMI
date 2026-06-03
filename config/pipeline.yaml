@@ -46,6 +46,9 @@ local_logging:
   cbr:
     enabled: true
     dir: cbr_eval
+  km:
+    enabled: true
+    dir: km_eval
 
 hydra:
   run:
