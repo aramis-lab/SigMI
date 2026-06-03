@@ -16,6 +16,9 @@ cmd = "python utils/scripts/sync_wandb.py --dry-run --run-id-prefix {{ run_id }}
 [tasks.amr]
 cmd = "python utils/scripts/analyze_multi.py"
 
+[tasks.acbr]
+cmd = "python utils/scripts/analyze_cbr.py"
+
 [dependencies]
 python = "==3.12"
 

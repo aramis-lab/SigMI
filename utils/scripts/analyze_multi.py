@@ -24,6 +24,15 @@ RESULTS_DIR_NAME = "mr_results"
 TIMESTAMP_RE = re.compile(r"^\[(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+\]")
 VAL_LOG_RE = re.compile(r"val at step (?P<step>\d+)")
 RUN_ID_DISPLAY_CHARS = 10
+LABEL_EXCLUDED_OVERRIDE_KEYS = {"train", "discriminator"}
+LABEL_CONFIG_KEYS = [
+    "data.processing.grouping.group_size",
+    "discriminator.embedding_dim",
+    "run.name",
+    "train.effective_train_batch_size",
+    "train.trainer_kwargs.accumulate_grad_batches",
+    "train.trainer_kwargs.max_steps",
+]
 
 
 @dataclass
@@ -42,6 +51,13 @@ class RunAnalysis:
     last_step: int | None
 
 
+@dataclass
+class RunSelection:
+    multirun_dir: Path
+    run_dirs: list[Path]
+    output_dir: Path
+
+
 def _parse_args():
     parser = argparse.ArgumentParser(
         description="analyze hydra multiruns from local csv logs"
@@ -49,25 +65,65 @@ def _parse_args():
     parser.add_argument(
         "run_ids",
         nargs="+",
-        help="directory names under outputs_multirun, or paths to multirun directories",
+        help=(
+            "multirun names, run names inside outputs_multirun, or paths to either"
+        ),
     )
     return parser.parse_args()
 
 
-def _multirun_dir(run_id):
-    path = Path(run_id)
-    if path.exists():
-        return path
-    return OUTPUTS_MULTIRUN_DIR / run_id
+def _is_hydra_run_dir(path):
+    return (
+        path.is_dir()
+        and (path / ".hydra").is_dir()
+        and path.name.split("_", maxsplit=1)[0].isdigit()
+    )
 
 
 def _run_dirs(multirun_dir):
     run_dirs = [
         path
         for path in multirun_dir.iterdir()
-        if path.is_dir() and path.name.split("_", maxsplit=1)[0].isdigit()
+        if _is_hydra_run_dir(path)
     ]
     return sorted(run_dirs, key=lambda path: int(path.name.split("_", maxsplit=1)[0]))
+
+
+def _resolve_run_name(run_name):
+    matches = [
+        multirun_dir / run_name
+        for multirun_dir in OUTPUTS_MULTIRUN_DIR.iterdir()
+        if (multirun_dir / run_name).exists()
+    ]
+    assert len(matches) > 0, f"run or multirun directory does not exist: {run_name}"
+    assert len(matches) == 1, f"run name is ambiguous across multiruns: {run_name}"
+    return matches[0]
+
+
+def _resolve_input(run_id):
+    path = Path(run_id)
+    if path.exists():
+        resolved_path = path
+    elif (OUTPUTS_MULTIRUN_DIR / run_id).exists():
+        resolved_path = OUTPUTS_MULTIRUN_DIR / run_id
+    else:
+        resolved_path = _resolve_run_name(run_id)
+
+    if _is_hydra_run_dir(resolved_path):
+        return RunSelection(
+            multirun_dir=resolved_path.parent,
+            run_dirs=[resolved_path],
+            output_dir=resolved_path,
+        )
+
+    assert resolved_path.is_dir(), f"input is not a directory: {resolved_path}"
+    run_dirs = _run_dirs(resolved_path)
+    assert len(run_dirs) > 0, f"no run directories found in {resolved_path}"
+    return RunSelection(
+        multirun_dir=resolved_path,
+        run_dirs=run_dirs,
+        output_dir=resolved_path,
+    )
 
 
 def _load_overrides(run_dir):
@@ -164,6 +220,15 @@ def _varying_override_keys(run_overrides):
     return varying_keys
 
 
+def _varying_config_label_keys(run_configs):
+    varying_keys = []
+    for key in LABEL_CONFIG_KEYS:
+        values = {config.get(key, "") for config in run_configs}
+        if len(values) > 1:
+            varying_keys.append(key)
+    return varying_keys
+
+
 def _short_key_names(keys):
     split_keys = {key: key.split(".") for key in keys}
     short_names = {}
@@ -181,12 +246,21 @@ def _short_key_names(keys):
     return short_names
 
 
-def _run_label(run_dir, overrides, varying_key_names):
+def _run_label(run_dir, overrides, config, varying_key_names):
     parts = [
-        f"{short_key}={overrides[key]}"
+        f"{short_key}={overrides[key] if key in overrides else config[key]}"
         for key, short_key in varying_key_names.items()
-        if key in overrides
+        if key in overrides or key in config
     ]
+    if len(parts) == 0:
+        fallback_keys = [
+            key for key in overrides if key not in LABEL_EXCLUDED_OVERRIDE_KEYS
+        ]
+        fallback_key_names = _short_key_names(fallback_keys)
+        parts = [
+            f"{fallback_key_names[key]}={overrides[key]}"
+            for key in fallback_keys
+        ]
     if len(parts) == 0:
         return _short_run_id(run_dir.name)
     return ", ".join(parts)
@@ -219,18 +293,25 @@ def _deduplicate_labels(labels, run_dirs):
 
 def _analyze_runs(run_dirs):
     run_overrides = [_load_overrides(run_dir) for run_dir in run_dirs]
-    varying_keys = _varying_override_keys(run_overrides)
+    run_configs = [_load_config(run_dir) for run_dir in run_dirs]
+    varying_keys = sorted(
+        set(_varying_override_keys(run_overrides))
+        | set(_varying_config_label_keys(run_configs))
+    )
     varying_key_names = _short_key_names(varying_keys)
     analyses = []
     labels = [
-        _run_label(run_dir, overrides, varying_key_names)
-        for run_dir, overrides in zip(run_dirs, run_overrides, strict=True)
+        _run_label(run_dir, overrides, config, varying_key_names)
+        for run_dir, overrides, config in zip(
+            run_dirs, run_overrides, run_configs, strict=True
+        )
     ]
     labels = _deduplicate_labels(labels, run_dirs)
 
-    for run_dir, overrides, label in zip(run_dirs, run_overrides, labels, strict=True):
+    for run_dir, overrides, config, label in zip(
+        run_dirs, run_overrides, run_configs, labels, strict=True
+    ):
         status, points = _read_metric_points(run_dir)
-        config = _load_config(run_dir)
 
         if len(points) == 0:
             max_value = None
@@ -363,7 +444,7 @@ def _format_markdown_float(value):
         return ""
     if isinstance(value, float):
         return f"{value:.5f}"
-    return str(value)
+    return str(value).replace("$", r"\$")
 
 
 def _markdown_table(df):
@@ -372,26 +453,36 @@ def _markdown_table(df):
     return display_df.to_markdown(index=False)
 
 
-def _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, config_diff_df):
-    report_path = output_multirun_dir / RESULTS_DIR_NAME / "report.md"
+def _selection_report_line(selection, labels_by_run_dir):
+    if len(selection.run_dirs) == 1:
+        run_dir = selection.run_dirs[0]
+        label = labels_by_run_dir[run_dir]
+        return f"- `{label}`: `{run_dir}`"
+    multirun_name = _short_multirun_name(selection.multirun_dir.name)
+    return f"- `{multirun_name}`: `{selection.multirun_dir}`"
+
+
+def _write_report(output_dir, selections, analyses, summary_df, config_diff_df):
+    report_path = output_dir / RESULTS_DIR_NAME / "report.md"
     best_df = _best_rows(summary_df)
     missing = summary_df[summary_df["status"] != "ok"]
-    multirun_lines = [
-        f"- `{_short_multirun_name(multirun_dir.name)}`: `{multirun_dir}`"
-        for multirun_dir in multirun_dirs
+    labels_by_run_dir = {analysis.run_dir: analysis.label for analysis in analyses}
+    input_lines = [
+        _selection_report_line(selection, labels_by_run_dir)
+        for selection in selections
     ]
 
     sections = [
-        f"# {_short_multirun_name(output_multirun_dir.name)} report",
+        f"# {_short_multirun_name(output_dir.name)} report",
         "",
-        f"- output multirun: `{output_multirun_dir}`",
+        f"- output directory: `{output_dir}`",
         f"- run dirs found: {len(analyses)}",
         f"- incomplete or missing metric logs: {len(missing)}",
-        f"- generated in: `{output_multirun_dir / RESULTS_DIR_NAME}`",
+        f"- generated in: `{output_dir / RESULTS_DIR_NAME}`",
         "",
-        "## Multiruns",
+        "## Inputs",
         "",
-        *multirun_lines,
+        *input_lines,
         "",
         "## Validation AUROC",
         "",
@@ -429,19 +520,15 @@ def _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, conf
 
 def main():
     args = _parse_args()
-    multirun_dirs = [_multirun_dir(run_id) for run_id in args.run_ids]
-    for multirun_dir in multirun_dirs:
-        assert multirun_dir.exists(), f"multirun directory does not exist: {multirun_dir}"
+    selections = [_resolve_input(run_id) for run_id in args.run_ids]
 
-    output_multirun_dir = multirun_dirs[0]
-    results_dir = output_multirun_dir / RESULTS_DIR_NAME
+    output_dir = selections[0].output_dir
+    results_dir = output_dir / RESULTS_DIR_NAME
     results_dir.mkdir(exist_ok=True)
 
-    run_dirs = [
-        run_dir for multirun_dir in multirun_dirs for run_dir in _run_dirs(multirun_dir)
-    ]
+    run_dirs = [run_dir for selection in selections for run_dir in selection.run_dirs]
     analyses = _analyze_runs(run_dirs)
-    assert len(analyses) > 0, f"no run directories found in {multirun_dirs}"
+    assert len(analyses) > 0, f"no run directories found in {args.run_ids}"
 
     _plot_auroc(
         analyses,
@@ -463,7 +550,7 @@ def main():
 
     config_diff_df = pd.DataFrame(_config_diff_rows(analyses))
     config_diff_df.to_csv(results_dir / "config_diffs.csv", index=False)
-    _write_report(output_multirun_dir, multirun_dirs, analyses, summary_df, config_diff_df)
+    _write_report(output_dir, selections, analyses, summary_df, config_diff_df)
 
     print(f"wrote {results_dir / 'report.md'}")
 
