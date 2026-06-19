@@ -3,7 +3,7 @@ defaults:
   - discriminator: siglip
   - train: siglip
   - eval: default_eval
-  - override hydra/launcher: h100_20h_32cpus
+  - override hydra/launcher: h100
   - _self_
 
 device: cuda:0

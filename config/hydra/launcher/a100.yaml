@@ -1,12 +1,16 @@
 defaults:
   - submitit_slurm
 
+# Jean Zay A100 / gpu_p5:
+# 8 GPUs/node, 64 CPU cores/node, 512 GB CPU RAM/node.
+# => CPUs per GPU = 64 / 8 = 8
+# => CPU RAM per GPU = 512 GB / 8 = 64 GB
 _target_: hydra_plugins.hydra_submitit_launcher.submitit_launcher.SlurmLauncher
-account: yll@h100
-constraint: h100
+account: yll@a100
+constraint: a100
 gres: gpu:1
-qos: qos_gpu_h100-dev
-timeout_min: ${oc.eval:60 * 2}
+qos: qos_gpu_a100-t3
+timeout_min: ${oc.eval:60 * 20}
 cpus_per_task: 8
 additional_parameters:
   signal: SIGUSR1@90
