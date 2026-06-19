@@ -1,14 +1,23 @@
 """
-Register MRI and US from ReMIND.
-Source: https://github.com/ReubenDo/MMHVAE/tree/main/data
+register MRI and US from ReMIND into pre-dura iUS space.
+source: https://github.com/ReubenDo/MMHVAE/tree/main/data
 """
+
+from pathlib import Path
 
 import SimpleITK as sitk
 import pandas as pd
 from tqdm import tqdm
-from pathlib import Path
 
-from utils.coregistration import select_highest, zero_mean, resample_seg
+from utils.coregistration import (
+    crop,
+    get_spacing,
+    resample,
+    resample_seg,
+    reshape,
+    select_highest,
+    zero_mean,
+)
 
 # configuration
 PATH_RAW = "./ds/remind/nrrd"
@@ -16,7 +25,7 @@ PATH_REG_AFFINE = "./ds/remind/registration/affine"
 PATH_REG_RIGID = "./ds/remind/registration/rigid"
 PATH_CHOICE_TARGET = "./ds/remind/choice_target.csv"
 PATH_REFS_FILES = "./ds/remind/refs_files.csv"
-PATH_OUT = "./ds/remind_preprocessed"
+PATH_OUT = "./ds/remind_preprocessed_us_space"
 
 path_folder = Path(PATH_RAW)
 output_path_reg_us = Path(PATH_REG_AFFINE)
@@ -32,24 +41,21 @@ print(f"Number of cases to register {len(cases_toregister)}")
 
 output_path_final.mkdir(parents=True, exist_ok=True)
 
-errors = []
 for case in tqdm(cases_toregister):
-    # Define folder paths for case
     path_premr = path_folder / case / "Preop-MR"
     path_intraus = path_folder / case / "Intraop-US"
     path_annotations = path_folder / case / "Annotations"
 
-    # Define ref images for case
-    img_path_mr = path_premr / path_imgs[case]["mr"]
     mr_flnm_or = path_imgs[case]["mr"].replace(".nrrd", "")
     img_path_us = path_intraus / path_imgs[case]["us"]
-    us_flnm_or = path_imgs[case]["us"].replace(".nrrd", "")
 
-    # Load ref images
-    img_mr_ref = sitk.ReadImage(img_path_mr)
     img_us = sitk.ReadImage(img_path_us)
 
-    # Load the transformation to align ref MRI and iUS
+    img_us = crop(img_us)
+    new_spacing = get_spacing(img_us.GetSpacing(), 0.5)
+    img_us = resample(img_us, new_spacing)
+    img_us = reshape(img_us)
+
     res_filnm = (
         output_path_reg_us
         / case
@@ -58,8 +64,7 @@ for case in tqdm(cases_toregister):
     transform_initial_inv = sitk.ReadTransform(res_filnm)  # from iUS to ref MRI
     transform_initial = transform_initial_inv.GetInverse()  # from ref MRI to iUS
 
-    # Select MRIs to register
-    T2s = [
+    t2s = [
         k
         for k in path_premr.iterdir()
         if k.is_file()
@@ -76,7 +81,7 @@ for case in tqdm(cases_toregister):
         and "flair" in k.name.lower()
         and "3d" in k.name.lower()
     ]
-    T1ce = [
+    t1ce = [
         k
         for k in path_premr.iterdir()
         if k.is_file()
@@ -85,18 +90,17 @@ for case in tqdm(cases_toregister):
         and "3d" in k.name.lower()
     ]
 
-    T2s = select_highest(T2s)
+    t2s = select_highest(t2s)
     flairs = select_highest(flairs)
-    T1ce = select_highest(T1ce)
+    t1ce = select_highest(t1ce)
 
-    T2s = [("t2", k) for k in T2s]
+    t2s = [("t2", k) for k in t2s]
     flairs = [("flair", k) for k in flairs]
-    T1ce = [("cet1", k) for k in T1ce]
+    t1ce = [("cet1", k) for k in t1ce]
 
-    mrs_to_register = T2s + T1ce + flairs
+    mrs_to_register = t2s + t1ce + flairs
 
     if len(mrs_to_register) > 0:
-        # 1. Resample all the MRI in the correct space
         for mod, mr_to_register in mrs_to_register:
             mr_to_register_flnm = mr_to_register.name.replace(".nrrd", "")
             if mr_flnm_or in mr_to_register_flnm:
@@ -111,21 +115,20 @@ for case in tqdm(cases_toregister):
                     res_filnm
                 ).GetInverse()  # from MRI to ref MRI
 
-            # We obtain the transformation for the MR to register
-            final_transform = sitk.CompositeTransform([mr_transformation])
+            final_transform = sitk.CompositeTransform(
+                [mr_transformation, transform_initial]
+            )
 
-            # Now, we resample the MR to register
             img_mr = sitk.ReadImage(mr_to_register)
             img_mr = zero_mean(img_mr)
             img_mr = sitk.Cast(img_mr, sitk.sitkFloat32)
             img_mr = sitk.Resample(
                 img_mr,
-                img_mr_ref,
+                img_us,
                 transform=final_transform,
                 interpolator=sitk.sitkLinear,
             )
 
-            # Save
             output_name = f"{case}-{mod}.nii.gz"
             sitk.WriteImage(
                 image=img_mr,
@@ -133,18 +136,12 @@ for case in tqdm(cases_toregister):
                 useCompression=True,
             )
 
-    # 2. Resample and save the iUS in the correct space
-    img_us_reg = sitk.Resample(
-        img_us, img_mr_ref, transform_initial_inv, sitk.sitkLinear
-    )
-
     sitk.WriteImage(
-        image=img_us_reg,
+        image=img_us,
         fileName=output_path_final / f"{case}-us.nii.gz",
         useCompression=True,
     )
 
-    # 3. Resample the segmentation of the target in the correct space
     seg_flnm = target_tumor[case]["target"]
     mr_ref_label = seg_flnm.replace("SEG-tumor_target-", "").replace("SEG-tumor-", "")
     if mr_flnm_or in mr_ref_label:
@@ -155,15 +152,13 @@ for case in tqdm(cases_toregister):
         )
         transform_label = sitk.ReadTransform(transform_label_filnm).GetInverse()
 
-    # We obtain the transformation for the seg to register
-    final_transform_label = transform_label
+    final_transform_label = sitk.CompositeTransform([transform_label, transform_initial])
 
-    # Now, we resample the segmentation
     path_seg = path_annotations / f"{seg_flnm}.nrrd"
     seg = sitk.ReadImage(path_seg)
 
     seg_resample = resample_seg(
-        original_lab=seg, target=img_mr_ref, transformation=final_transform_label
+        original_lab=seg, target=img_us, transformation=final_transform_label
     )
 
     sitk.WriteImage(
@@ -172,7 +167,4 @@ for case in tqdm(cases_toregister):
         useCompression=True,
     )
 
-if len(errors) > 0:
-    print(errors)
-else:
-    print("All good - the script worked on all the dataset!")
+print("All good - the script worked on all the dataset!")

@@ -3,16 +3,16 @@ defaults:
   - _self_
 
 # in
-root_dir: ds/remind_preprocessed
+root_dir: ds/remind_preprocessed_us_space
 sample_glob_pattern: "Case*-*.nii.gz"
 sample_regex_pattern: "(?P<orig_index>Case\\d+)-(?P<modality_code>[^.]+)\\.nii\\.gz"
 
 # out
 metadata:
-  file: ds/remind.json
+  file: ds/remind_us_space.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/remind_ras
+  dir: ${oc.env:SCRATCH}/cache/remind_us_space
   force_rebuild: false
 
 splits:

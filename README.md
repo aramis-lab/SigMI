@@ -12,7 +12,7 @@ No further setup is required, pixi will automatically ensure a correct environme
 
 ```bash
 # set constants at top of script
-pixi run python preprocess_remind.py
+pixi run python -m utils.scripts.preprocess_remind
 ```
 
 ### Run a script locally
