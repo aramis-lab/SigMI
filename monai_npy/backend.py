@@ -51,12 +51,18 @@ from monai.data import MetaTensor, to_affine_nd
 from monai.data.utils import AFFINE_TOL
 from monai.transforms.lazy.utils import (
     Affine,
+    affine_from_pending,
     requires_interp,
     resample as _monai_resample,
 )
-from monai.utils import LazyAttr, convert_to_numpy
+from monai.utils import LazyAttr, TraceKeys, convert_to_numpy
 
 from monai_npy._affine import matrix_to_scipy
+from monai_npy.nonlinear import (
+    evaluate_bspline_displacement,
+    has_pending_nonlinear,
+    pending_operation_info,
+)
 
 __all__ = ["ScipyLazyBackend", "scipy_resample"]
 
@@ -134,6 +140,24 @@ def _compute_source_bbox(
 
     lo = np.maximum(lo, 0)
     hi = np.minimum(hi, np.array(source_spatial_shape, dtype=int))
+    return lo, hi
+
+
+def _compute_coords_bbox(
+    coords: np.ndarray,
+    source_spatial_shape: tuple,
+    padding: int = 2,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    return a source-space AABB around an arbitrary dense pull-coordinate map.
+    nonlinear lazy chains use this for the same z-slab read path as affines.
+    """
+    flat = coords.reshape(coords.shape[0], -1)
+    lo = np.floor(flat.min(axis=1)).astype(int) - padding
+    hi = np.ceil(flat.max(axis=1)).astype(int) + padding + 1
+    lo = np.maximum(lo, 0)
+    hi = np.minimum(hi, np.array(source_spatial_shape, dtype=int))
+    assert np.all(lo < hi), f"empty nonlinear source bbox: lo={lo}, hi={hi}"
     return lo, hi
 
 
@@ -447,6 +471,203 @@ def scipy_resample(
     return result_tensor
 
 
+def _normalise_interp_order(interp_mode) -> int:
+    if isinstance(interp_mode, int):
+        return interp_mode
+    if interp_mode is None or interp_mode == "auto":
+        interp_mode = "bilinear"
+    order = _MODE_TO_ORDER.get(str(interp_mode))
+    assert order is not None, (
+        f"Unsupported interpolation mode for scipy nonlinear resample: {interp_mode}"
+    )
+    return order
+
+
+def _normalise_padding_mode(padding_mode) -> str:
+    if padding_mode is None:
+        padding_mode = "border"
+    if hasattr(padding_mode, "value"):
+        padding_mode = padding_mode.value
+    if str(padding_mode).endswith(".BORDER"):
+        padding_mode = "border"
+    if str(padding_mode).endswith(".ZEROS"):
+        padding_mode = "zeros"
+    if str(padding_mode).endswith(".REFLECTION"):
+        padding_mode = "reflection"
+    return _PAD_TO_SCIPY.get(str(padding_mode), "nearest")
+
+
+def _pending_shape(operation: dict, fallback: tuple[int, ...]) -> tuple[int, ...]:
+    shape = operation.get(LazyAttr.SHAPE, fallback)
+    return tuple(int(v) for v in shape)
+
+
+def _apply_affine_to_coords(matrix, coords: np.ndarray) -> np.ndarray:
+    matrix_np = convert_to_numpy(matrix, wrap_sequence=True).astype(np.float64)
+    spatial_rank = coords.shape[0]
+    matrix_np = matrix_np[: spatial_rank + 1, : spatial_rank + 1]
+    mat, off = matrix_to_scipy(matrix_np)
+    flat = coords.reshape(spatial_rank, -1)
+    mapped = mat @ flat + off[:, None]
+    return mapped.reshape(coords.shape).astype(np.float32)
+
+
+def _identity_coords(output_shape: tuple[int, ...]) -> np.ndarray:
+    return np.stack(
+        np.meshgrid(
+            *[np.arange(size, dtype=np.float32) for size in output_shape],
+            indexing="ij",
+        ),
+        axis=0,
+    )
+
+
+def _affine_product_from_pending(
+    pending: list,
+    spatial_rank: int,
+) -> np.ndarray:
+    cumulative = np.eye(spatial_rank + 1, dtype=np.float64)
+    for operation in pending:
+        matrix = affine_from_pending(operation)
+        matrix_np = convert_to_numpy(matrix, wrap_sequence=True).astype(np.float64)
+        matrix_np = matrix_np[: spatial_rank + 1, : spatial_rank + 1]
+        cumulative = cumulative @ matrix_np
+    return cumulative
+
+
+def scipy_resample_nonlinear(
+    data: torch.Tensor,
+    pending: list,
+    kwargs: dict | None = None,
+    resolve_io: str = "z_slab",
+    z_slab_cache: dict[str, list[dict]] | None = None,
+    cache_counts: dict[str, int] | None = None,
+) -> torch.Tensor:
+    """
+    resolve a lazy chain containing B-spline FFDs as one pull-coordinate map.
+    affine pending ops and nonlinear pending ops are composed in reverse order.
+    """
+    kwargs = kwargs or {}
+    assert resolve_io in {
+        "mmap",
+        "z_slab",
+        "full",
+    }, f"Unsupported resolve_io: {resolve_io}"
+    assert pending, "nonlinear resampling requires pending operations"
+
+    spatial_rank = len(data.shape) - 1
+    assert spatial_rank == 3, f"B-spline FFD lazy resolution expects 3D data, got {spatial_rank}D"
+    output_shape = _pending_shape(pending[-1], tuple(int(v) for v in data.shape[1:]))
+
+    interp_mode = kwargs.get(LazyAttr.INTERP_MODE, None)
+    padding_mode = kwargs.get(LazyAttr.PADDING_MODE, None)
+    for operation in pending:
+        interp_mode = operation.get(LazyAttr.INTERP_MODE, interp_mode)
+        padding_mode = operation.get(LazyAttr.PADDING_MODE, padding_mode)
+
+    order = _normalise_interp_order(interp_mode)
+    scipy_pad = _normalise_padding_mode(padding_mode)
+    cval = 0.0
+
+    coords = _identity_coords(output_shape)
+    current_shape = output_shape
+    for operation in reversed(pending):
+        nonlinear_info = pending_operation_info(operation)
+        if nonlinear_info is None:
+            coords = _apply_affine_to_coords(affine_from_pending(operation), coords)
+        else:
+            spatial_shape = tuple(int(v) for v in nonlinear_info["spatial_shape"])
+            assert current_shape == spatial_shape, (
+                f"nonlinear op shape mismatch: coords are in {current_shape}, "
+                f"but FFD is defined on {spatial_shape}"
+            )
+            displacement = evaluate_bspline_displacement(
+                control_points=nonlinear_info["control_points"],
+                spatial_shape=spatial_shape,
+                coords=coords,
+            )
+            coords = coords + displacement
+        current_shape = tuple(int(v) for v in operation.get(TraceKeys.ORIG_SIZE, data.shape[1:]))
+
+    npy_path = None
+    if isinstance(data, MetaTensor):
+        npy_path = data.meta.get("_npy_path", None)
+        header_size = data.meta.get("_npy_header_size", None)
+
+    cached_path = None
+    if resolve_io == "z_slab" and npy_path is not None:
+        src_spatial = tuple(int(s) for s in data.shape[1:])
+        lo, hi = _compute_coords_bbox(coords, src_spatial, padding=max(order + 1, 2))
+        if z_slab_cache is None:
+            arr, origin = _read_npy_zslab(npy_path, int(header_size), data.shape, lo, hi)
+        else:
+            cached_path = npy_path
+            arr, origin = _read_npy_zslab_cached(
+                z_slab_cache,
+                npy_path,
+                int(header_size),
+                data.shape,
+                lo,
+                hi,
+            )
+        sample_coords = coords - origin.reshape(3, 1, 1, 1)
+    elif resolve_io == "full" and npy_path is not None:
+        if z_slab_cache is None:
+            arr = np.load(npy_path)
+        else:
+            cached_path = npy_path
+            arr = _read_npy_full_cached(
+                z_slab_cache,
+                npy_path,
+                int(header_size),
+                data.shape,
+            )
+        sample_coords = coords
+    else:
+        arr = _to_numpy_array(data)
+        sample_coords = coords
+
+    result_arr = np.stack(
+        [
+            scipy.ndimage.map_coordinates(
+                arr[channel],
+                sample_coords,
+                order=order,
+                mode=scipy_pad,
+                cval=cval,
+                prefilter=(order > 1),
+            )
+            for channel in range(arr.shape[0])
+        ],
+        axis=0,
+    ).astype(np.float32)
+    result_tensor = torch.from_numpy(result_arr.copy())
+
+    if cached_path is not None and cache_counts is not None:
+        assert cached_path in cache_counts, f"missing cache count for {cached_path}"
+        assert cache_counts[cached_path] > 0, f"cache count exhausted for {cached_path}"
+        cache_counts[cached_path] -= 1
+        if cache_counts[cached_path] == 0:
+            del cache_counts[cached_path]
+            del z_slab_cache[cached_path]
+
+    if isinstance(data, MetaTensor):
+        init_affine_np = convert_to_numpy(
+            to_affine_nd(spatial_rank, data.affine), wrap_sequence=True
+        ).astype(np.float64)
+        dst_affine_np = init_affine_np @ _affine_product_from_pending(
+            pending, spatial_rank
+        )
+        out = MetaTensor(
+            result_tensor,
+            affine=torch.tensor(dst_affine_np, dtype=torch.float64),
+        )
+        out.applied_operations = list(data.applied_operations)
+        return out
+
+    return result_tensor
+
+
 def _to_numpy_array(data: torch.Tensor) -> np.ndarray:
     """
     Return a numpy view of data's underlying storage (zero-copy on CPU).
@@ -523,6 +744,37 @@ class ScipyLazyBackend:
         _lazy_functional.kwargs_from_pending = _kwargs_from_pending_with_extra_info
 
         def _apply_pending_with_mode_inference(data, pending=None, overrides=None):
+            pending_for_check = (
+                pending
+                if pending is not None
+                else getattr(data, "pending_operations", None)
+            )
+            if has_pending_nonlinear(pending_for_check):
+                overrides_ = {} if overrides is None else overrides.copy()
+                if isinstance(data, MetaTensor) and pending is None:
+                    pending_ = data.pending_operations.copy()
+                    data.clear_pending_operations()
+                else:
+                    pending_ = [] if pending is None else pending
+
+                kwargs = {}
+                if "mode" in overrides_:
+                    kwargs[LazyAttr.INTERP_MODE] = overrides_["mode"]
+                if "padding_mode" in overrides_:
+                    kwargs[LazyAttr.PADDING_MODE] = overrides_["padding_mode"]
+                result = scipy_resample_nonlinear(
+                    data,
+                    pending_,
+                    kwargs,
+                    resolve_io=self.resolve_io,
+                    z_slab_cache=self._z_slab_cache,
+                    cache_counts=self.cache_counts,
+                )
+                if isinstance(result, MetaTensor):
+                    for operation in pending_:
+                        result.push_applied_operation(operation)
+                return result, pending_
+
             inferred_mode = _infer_mode_from_pending(
                 pending if pending is not None else getattr(data, "pending_operations", None)
             )

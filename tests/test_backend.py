@@ -20,11 +20,11 @@ from copy import deepcopy
 
 import numpy as np
 import pytest
+import scipy.ndimage
 import torch
 import monai.transforms as mT
 import monai.transforms.lazy.functional as _lazy_functional
 from monai.data import MetaTensor
-from monai.transforms.lazy.functional import apply_pending
 
 from monai_npy.backend import (
     ScipyLazyBackend,
@@ -34,6 +34,11 @@ from monai_npy.backend import (
     _read_npy_zslab_cached,
 )
 from monai_npy.dataset import MemmappedPersistentDataset
+from monai_npy.nonlinear import (
+    BSplineFreeFormDeformationd,
+    evaluate_bspline_displacement,
+)
+from data.transforms import RandGaussianBSplineFreeFormDeformationd
 from tests.conftest import make_metatensor
 
 
@@ -52,14 +57,22 @@ def _apply(transforms, img: MetaTensor, use_scipy: bool) -> torch.Tensor:
     lazy_img = sample["img"]
     if use_scipy:
         with ScipyLazyBackend():
-            result, _ = apply_pending(lazy_img)
+            result, _ = _lazy_functional.apply_pending(lazy_img)
     else:
-        result, _ = apply_pending(lazy_img)
+        result, _ = _lazy_functional.apply_pending(lazy_img)
     return result.as_tensor() if isinstance(result, MetaTensor) else result
 
 
 def _close(a: torch.Tensor, b: torch.Tensor, atol=1e-3, rtol=1e-3) -> bool:
     return torch.allclose(a.float(), b.float(), atol=atol, rtol=rtol)
+
+
+def _smooth_control_points(scale: float = 0.75) -> np.ndarray:
+    control_points = np.zeros((3, 5, 5, 5), dtype=np.float32)
+    control_points[0, 2, 2, 2] = scale
+    control_points[1, 1:4, 2, 2] = -scale / 2
+    control_points[2, 2, 1:4, 2] = scale / 3
+    return control_points
 
 
 # ---------------------------------------------------------------------------
@@ -215,6 +228,267 @@ class TestNumericalCorrectnessVsMonai:
             ), f"shape mismatch for pixdim={pixdim}"
 
 
+class TestNonlinearBSplineLazy:
+    ATL = 1e-5
+
+    def test_zero_bspline_matches_monai_identity(self, rng):
+        img = make_metatensor((1, 16, 16, 16), rng=rng)
+        control_points = np.zeros((3, 5, 5, 5), dtype=np.float32)
+        tf = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=control_points,
+            mode="bilinear",
+            padding_mode="border",
+            lazy=True,
+        )
+
+        out = _apply([tf], img.clone(), use_scipy=True)
+
+        torch.testing.assert_close(
+            out.float(),
+            img.as_tensor().float(),
+            atol=self.ATL,
+            rtol=self.ATL,
+        )
+
+    def test_zero_bspline_matches_torchio_identity(self, rng):
+        import torchio as tio
+
+        img = make_metatensor((1, 12, 12, 12), rng=rng)
+        control_points = np.zeros((5, 5, 5, 3), dtype=np.float64)
+        subject = tio.Subject(
+            img=tio.ScalarImage(
+                tensor=img.as_tensor().clone(),
+                affine=np.eye(4, dtype=np.float64),
+            )
+        )
+        torchio_out = tio.ElasticDeformation(
+            control_points=control_points,
+            max_displacement=(0.0, 0.0, 0.0),
+            image_interpolation="linear",
+        )(subject).img.data
+
+        our_tf = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=np.moveaxis(control_points, -1, 0),
+            mode="bilinear",
+            padding_mode="border",
+            lazy=True,
+        )
+        our_out = _apply([our_tf], img.clone(), use_scipy=True)
+
+        torch.testing.assert_close(
+            our_out.float(),
+            torchio_out.float(),
+            atol=self.ATL,
+            rtol=self.ATL,
+        )
+
+    def test_bspline_lazy_matches_eager_single_op(self, rng):
+        img = make_metatensor((1, 18, 18, 18), rng=rng)
+        control_points = _smooth_control_points()
+        eager_tf = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=control_points,
+            mode="bilinear",
+            padding_mode="border",
+            lazy=False,
+        )
+        lazy_tf = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=control_points,
+            mode="bilinear",
+            padding_mode="border",
+            lazy=True,
+        )
+
+        eager = eager_tf({"img": img.clone()})["img"].as_tensor()
+        lazy = _apply([lazy_tf], img.clone(), use_scipy=True)
+
+        torch.testing.assert_close(
+            lazy.float(),
+            eager.float(),
+            atol=self.ATL,
+            rtol=self.ATL,
+        )
+
+    def test_bspline_crop_lazy_matches_eager_bspline_then_lazy_crop(self, rng):
+        img = make_metatensor((1, 20, 20, 20), rng=rng)
+        control_points = _smooth_control_points()
+        eager_bspline = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=control_points,
+            mode="bilinear",
+            padding_mode="border",
+            lazy=False,
+        )
+        crop = mT.CenterSpatialCropd(KEYS, roi_size=[10, 10, 10], lazy=True)
+
+        eager_sample = eager_bspline({"img": img.clone()})
+        eager = _apply([crop], eager_sample["img"], use_scipy=True)
+
+        lazy_bspline = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=control_points,
+            mode="bilinear",
+            padding_mode="border",
+            lazy=True,
+        )
+        lazy = _apply([lazy_bspline, crop], img.clone(), use_scipy=True)
+
+        torch.testing.assert_close(
+            lazy.float(),
+            eager.float(),
+            atol=self.ATL,
+            rtol=self.ATL,
+        )
+
+    def test_affine_bspline_crop_full_and_partial_paths_match(self, tmp_path, rng):
+        arr = rng.random((1, 24, 24, 24), dtype=np.float32)
+        npy_path = tmp_path / "vol.npy"
+        np.save(npy_path, arr)
+        header_size = npy_path.stat().st_size - arr.nbytes
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            mmap = np.load(npy_path, mmap_mode="r")
+
+        affine = torch.eye(4, dtype=torch.float64)
+        mt_partial = MetaTensor(torch.from_numpy(mmap.copy()), affine=affine)
+        mt_partial.meta["_npy_path"] = str(npy_path)
+        mt_partial.meta["_npy_header_size"] = header_size
+        mt_full = MetaTensor(torch.from_numpy(mmap.copy()), affine=affine)
+
+        transforms = [
+            mT.Spacingd(KEYS, pixdim=[1.5, 1.5, 1.5], mode="trilinear", lazy=True),
+            BSplineFreeFormDeformationd(
+                KEYS,
+                control_points=_smooth_control_points(scale=0.4),
+                mode="bilinear",
+                padding_mode="border",
+                lazy=True,
+            ),
+            mT.CenterSpatialCropd(KEYS, roi_size=[8, 8, 8], lazy=True),
+            mT.RandFlipd(KEYS, prob=1.0, spatial_axis=0, lazy=True),
+        ]
+
+        sample_partial = {"img": mt_partial}
+        sample_full = {"img": mt_full}
+        for tf in transforms:
+            sample_partial = tf(sample_partial)
+            sample_full = tf(sample_full)
+
+        with ScipyLazyBackend(resolve_io="z_slab"):
+            out_partial, _ = _lazy_functional.apply_pending(sample_partial["img"])
+        with ScipyLazyBackend(resolve_io="mmap"):
+            out_full, _ = _lazy_functional.apply_pending(sample_full["img"])
+
+        assert out_partial.shape == out_full.shape
+        torch.testing.assert_close(
+            out_partial.as_tensor().float(),
+            out_full.as_tensor().float(),
+            atol=self.ATL,
+            rtol=self.ATL,
+        )
+
+    def test_multiple_bspline_ops_at_different_chain_locations_full_and_partial_match(
+        self, tmp_path, rng
+    ):
+        arr = rng.random((1, 22, 22, 22), dtype=np.float32)
+        npy_path = tmp_path / "multi_ffd.npy"
+        np.save(npy_path, arr)
+        header_size = npy_path.stat().st_size - arr.nbytes
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            mmap = np.load(npy_path, mmap_mode="r")
+
+        affine = torch.eye(4, dtype=torch.float64)
+        mt_partial = MetaTensor(torch.from_numpy(mmap.copy()), affine=affine)
+        mt_partial.meta["_npy_path"] = str(npy_path)
+        mt_partial.meta["_npy_header_size"] = header_size
+        mt_full = MetaTensor(torch.from_numpy(mmap.copy()), affine=affine)
+
+        first_bspline = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=_smooth_control_points(scale=0.25),
+            mode="bilinear",
+            padding_mode="border",
+            lazy=True,
+        )
+        crop = mT.CenterSpatialCropd(KEYS, roi_size=[12, 12, 12], lazy=True)
+        second_bspline = BSplineFreeFormDeformationd(
+            KEYS,
+            control_points=_smooth_control_points(scale=-0.15),
+            mode="bilinear",
+            padding_mode="border",
+            lazy=True,
+        )
+        flip = mT.RandFlipd(KEYS, prob=1.0, spatial_axis=1, lazy=True)
+        transforms = [first_bspline, crop, second_bspline, flip]
+
+        partial_sample = {"img": mt_partial}
+        full_sample = {"img": mt_full}
+        for tf in transforms:
+            partial_sample = tf(partial_sample)
+            full_sample = tf(full_sample)
+        with ScipyLazyBackend(resolve_io="z_slab"):
+            partial, _ = _lazy_functional.apply_pending(partial_sample["img"])
+        with ScipyLazyBackend(resolve_io="mmap"):
+            full, _ = _lazy_functional.apply_pending(full_sample["img"])
+
+        torch.testing.assert_close(
+            partial.as_tensor().float(),
+            full.as_tensor().float(),
+            atol=self.ATL,
+            rtol=self.ATL,
+        )
+
+    def test_random_gaussian_bspline_samples_shared_control_points(self, rng):
+        img = make_metatensor((1, 16, 16, 16), rng=rng)
+        tf = RandGaussianBSplineFreeFormDeformationd(
+            KEYS,
+            control_grid_shape=[5, 5, 5],
+            sigma=0.2,
+            prob=1.0,
+            lazy=True,
+        )
+        tf.set_random_state(seed=17)
+        sample = tf({"img": img.clone()})
+        pending = sample["img"].pending_operations[-1]
+        control_points = pending["extra_info"]["control_points"]
+
+        assert control_points.shape == (3, 5, 5, 5)
+        assert not np.allclose(control_points, 0.0)
+        assert abs(float(control_points.mean())) < 0.1
+
+    def test_bspline_displacement_matches_scipy_cubic_coordinates(self):
+        control_points = _smooth_control_points(scale=1.0)
+        coords = np.stack(
+            np.meshgrid(
+                np.arange(7, dtype=np.float32),
+                np.arange(7, dtype=np.float32),
+                np.arange(7, dtype=np.float32),
+                indexing="ij",
+            ),
+            axis=0,
+        )
+        displacement = evaluate_bspline_displacement(
+            control_points=control_points,
+            spatial_shape=(7, 7, 7),
+            coords=coords,
+        )
+        expected_axis0 = scipy.ndimage.map_coordinates(
+            control_points[0],
+            [coords[0] * 4 / 6, coords[1] * 4 / 6, coords[2] * 4 / 6],
+            order=3,
+            mode="nearest",
+            prefilter=True,
+        )
+
+        np.testing.assert_allclose(displacement[0], expected_axis0, atol=self.ATL)
+
+
 # ---------------------------------------------------------------------------
 # Memmap-backed tensor handling
 # ---------------------------------------------------------------------------
@@ -243,7 +517,7 @@ class TestMemmapBacked:
         lazy_img = sample["img"]
 
         with ScipyLazyBackend():
-            result, _ = apply_pending(lazy_img)
+            result, _ = _lazy_functional.apply_pending(lazy_img)
 
         # verify shape matches MONAI's output (don't hardcode — MONAI's shape
         # computation uses compute_shape_offset which may round differently)
@@ -293,7 +567,7 @@ class TestMemmapBacked:
         rss_before = proc.memory_info().rss
 
         with ScipyLazyBackend():
-            result, _ = apply_pending(sample["img"])
+            result, _ = _lazy_functional.apply_pending(sample["img"])
 
         rss_after = proc.memory_info().rss
         full_vol_bytes = H * W * D * 4
@@ -333,14 +607,14 @@ class TestEdgeCases:
         # 2D spacing produces a 3x3 pending affine — should not crash
         sample = tf({"img": img})
         with ScipyLazyBackend():
-            result, _ = apply_pending(sample["img"])
+            result, _ = _lazy_functional.apply_pending(sample["img"])
         assert result.shape == (1, 20, 20)
 
     def test_no_pending_ops_is_noop(self, rng):
         """apply_pending with no pending ops should return the input unchanged."""
         img = make_metatensor((1, 40, 40, 30), rng=rng)
         with ScipyLazyBackend():
-            result, pending = apply_pending(img)
+            result, pending = _lazy_functional.apply_pending(img)
         assert pending == []
         torch.testing.assert_close(result.as_tensor(), img.as_tensor())
 
@@ -556,7 +830,7 @@ class TestPartialReadPath:
             _backend_module, "_read_npy_zslab_cached", side_effect=counting_read
         ):
             with ScipyLazyBackend():
-                apply_pending(sample["img"])
+                _lazy_functional.apply_pending(sample["img"])
 
         assert (
             len(call_count) == 1
@@ -580,8 +854,8 @@ class TestPartialReadPath:
 
         backend = ScipyLazyBackend()
         with backend:
-            out_a, _ = apply_pending(sample_a["img"])
-            out_b, _ = apply_pending(sample_b["img"])
+            out_a, _ = _lazy_functional.apply_pending(sample_a["img"])
+            out_b, _ = _lazy_functional.apply_pending(sample_b["img"])
 
         assert sum(len(entries) for entries in backend._z_slab_cache.values()) == 1
         torch.testing.assert_close(out_a.as_tensor(), out_b.as_tensor())
@@ -605,9 +879,9 @@ class TestPartialReadPath:
 
         backend = ScipyLazyBackend(cache_counts={npy_path: 2})
         with backend:
-            out_a, _ = apply_pending(sample_a["img"])
+            out_a, _ = _lazy_functional.apply_pending(sample_a["img"])
             assert npy_path in backend._z_slab_cache
-            out_b, _ = apply_pending(sample_b["img"])
+            out_b, _ = _lazy_functional.apply_pending(sample_b["img"])
 
         assert backend._z_slab_cache == {}
         assert backend.cache_counts == {}
@@ -640,9 +914,9 @@ class TestPartialReadPath:
         sample_f = tf({"img": mt_full})
 
         with ScipyLazyBackend():
-            out_partial, _ = apply_pending(sample_p["img"])
+            out_partial, _ = _lazy_functional.apply_pending(sample_p["img"])
         with ScipyLazyBackend():
-            out_full, _ = apply_pending(sample_f["img"])
+            out_full, _ = _lazy_functional.apply_pending(sample_f["img"])
 
         torch.testing.assert_close(
             out_partial.as_tensor().float(),
@@ -672,7 +946,7 @@ class TestPartialReadPath:
 
         with patch.object(_backend_module, "_read_npy_zslab", side_effect=counting_read):
             with ScipyLazyBackend():
-                apply_pending(sample["img"])
+                _lazy_functional.apply_pending(sample["img"])
 
         assert len(call_count) == 0, "_read_npy_zslab should not be called without _npy_path"
 
@@ -689,7 +963,7 @@ class TestPartialReadPath:
             sample = tf(sample)
 
         with ScipyLazyBackend():
-            result, _ = apply_pending(sample["img"])
+            result, _ = _lazy_functional.apply_pending(sample["img"])
 
         assert result.shape == (1, 16, 16, 12)
 
@@ -847,13 +1121,13 @@ class TestComprehensiveNumericalCorrectness:
             for tf in tfs:
                 npy_sample = tf(npy_sample)
             with ScipyLazyBackend():
-                npy_out, _ = apply_pending(npy_sample[key])
+                npy_out, _ = _lazy_functional.apply_pending(npy_sample[key])
 
             tfs[1].set_random_state(seed=3)
             expected_sample = {key: expected_item[key]}
             for tf in tfs:
                 expected_sample = tf(expected_sample)
-            expected_out, _ = apply_pending(expected_sample[key])
+            expected_out, _ = _lazy_functional.apply_pending(expected_sample[key])
 
             torch.testing.assert_close(
                 npy_out.as_tensor().float(),
@@ -907,9 +1181,9 @@ class TestComprehensiveNumericalCorrectness:
             sample_f = tf(sample_f)
 
         with ScipyLazyBackend():
-            out_partial, _ = apply_pending(sample_p["img"])
+            out_partial, _ = _lazy_functional.apply_pending(sample_p["img"])
         with ScipyLazyBackend():
-            out_full, _ = apply_pending(sample_f["img"])
+            out_full, _ = _lazy_functional.apply_pending(sample_f["img"])
 
         assert out_partial.shape == out_full.shape, (
             f"shape mismatch at pixdim={pixdim}: partial {out_partial.shape} vs full {out_full.shape}"

@@ -51,6 +51,7 @@ from data.transforms import (
     FixedDiscreteSpacingGroupedB,
     RandomContinuousSpacingGroupedB,
     RandomNonOverlappingPatchesB,
+    RandGaussianBSplineFreeFormDeformationd,
     SpacingB,
 )
 from data.wrappers import RepeatedDataset
@@ -609,6 +610,15 @@ def _minimal_cfg(scipy_lazy: bool):
                             "mode": "bilinear",
                             "padding_mode": "reflection",
                         },
+                        "bspline_ffd": {
+                            "enabled": False,
+                            "prob": 0.0,
+                            "control_grid_shape": [4, 4, 4],
+                            "sigma": 0.0,
+                            "sigma_scale": 1.0,
+                            "mode": "bilinear",
+                            "padding_mode": "border",
+                        },
                         "gaussian_noise": {
                             "prob": 0.0,
                             "mean": 0.0,
@@ -1041,6 +1051,28 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     assert affine_index < ensure_typed_index < noise_index
     assert transforms[affine_index].lazy
     assert tuple(transforms[affine_index].keys) == ("c1", "c2")
+
+
+def test_train_aug_keeps_bspline_ffd_out_of_pipeline(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.data.processing.train_aug.bspline_ffd.enabled = True
+    cfg.data.processing.train_aug.bspline_ffd.prob = 1.0
+    cfg.data.processing.train_aug.bspline_ffd.sigma = 0.1
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=cfg,
+        metadata_path=metadata_path,
+        split="train",
+        group_size=cfg.data.processing.grouping.group_size,
+    )
+
+    transforms = ds.post_transform.transforms
+    assert not any(
+        isinstance(transform, RandGaussianBSplineFreeFormDeformationd)
+        for transform in transforms
+    )
 
 
 def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):

@@ -11,6 +11,7 @@ from monai.transforms import (
     SpatialCropd,
 )
 from monai.utils.enums import PatchKeys
+from monai_npy.nonlinear import BSplineFreeFormDeformationd
 
 
 def _copy_patch_sample(sample):
@@ -85,6 +86,72 @@ class AddGroupIndexB(RandomizableTransform):
             batch_list[i][self.key] = group_indices[i]
 
         return batch_list
+
+
+class RandGaussianBSplineFreeFormDeformationd(
+    RandomizableTransform, MapTransform, LazyTransform
+):
+    def __init__(
+        self,
+        keys,
+        control_grid_shape,
+        sigma,
+        sigma_scale: float = 1.0,
+        prob: float = 0.1,
+        mode: str | int = "bilinear",
+        padding_mode: str = "border",
+        allow_missing_keys: bool = False,
+        lazy: bool = False,
+    ):
+        """
+        sample Gaussian B-spline control-point displacements.
+        this is a policy wrapper around the fixed B-spline lazy interface.
+        """
+        RandomizableTransform.__init__(self, prob=prob)
+        MapTransform.__init__(self, keys, allow_missing_keys)
+        LazyTransform.__init__(self, lazy=lazy)
+
+        self.control_grid_shape = tuple(int(v) for v in control_grid_shape)
+        self.sigma = float(sigma)
+        self.sigma_scale = float(sigma_scale)
+        self.mode = mode
+        self.padding_mode = padding_mode
+        self.control_points = None
+
+        assert len(self.control_grid_shape) == 3, (
+            f"control_grid_shape must be 3D, got {self.control_grid_shape}"
+        )
+        assert all(v >= 4 for v in self.control_grid_shape), (
+            "cubic B-spline sampling requires at least four control points per axis"
+        )
+        assert self.sigma >= 0.0, f"sigma must be non-negative, got {self.sigma}"
+        assert self.sigma_scale >= 0.0, (
+            f"sigma_scale must be non-negative, got {self.sigma_scale}"
+        )
+
+    def randomize(self, data=None) -> None:
+        super().randomize(data)
+        sigma_ffd = self.sigma * self.sigma_scale
+        self.control_points = self.R.normal(
+            loc=0.0,
+            scale=sigma_ffd,
+            size=(3, *self.control_grid_shape),
+        ).astype(np.float32)
+
+    def __call__(self, data, lazy=None):
+        self.randomize(None)
+        if not self._do_transform:
+            return dict(data)
+
+        transform = BSplineFreeFormDeformationd(
+            keys=self.keys,
+            control_points=self.control_points,
+            mode=self.mode,
+            padding_mode=self.padding_mode,
+            allow_missing_keys=self.allow_missing_keys,
+            lazy=self.lazy if lazy is None else lazy,
+        )
+        return transform(data)
 
 
 class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
