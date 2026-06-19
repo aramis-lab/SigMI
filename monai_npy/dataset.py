@@ -167,7 +167,7 @@ def _load_sample(base: Path) -> dict:
     return item
 
 
-class NpyPersistentDataset(PersistentDataset):
+class MemmappedPersistentDataset(PersistentDataset):
     """
     Drop-in replacement for ``monai.data.PersistentDataset`` that caches array
     data as memory-mappable ``.npy`` files.

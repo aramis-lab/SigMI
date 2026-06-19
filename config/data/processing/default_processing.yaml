@@ -21,7 +21,6 @@ neg_construction: # applied within groups
     n_negatives_per_positive: 1
 
 backend:
-  memmap_dataset: true
   scipy_lazy: true
   resolve_io: ${oc.eval:"'full' if ${data.processing.patching.count} > 2 else 'z_slab'"} # mmap | z_slab | full
 

@@ -6,12 +6,11 @@ from typing import Literal
 from pathlib import Path
 
 import nibabel as nib
-from monai.data.dataset import PersistentDataset
 import monai.transforms as mT
 from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
-from monai_npy.dataset import NpyPersistentDataset
+from monai_npy.dataset import MemmappedPersistentDataset
 from data.wrappers import RepeatedDataset
 from data.batch_transform import BatchTransformCompose, BatchTransformDataset
 from data.transforms import (
@@ -441,24 +440,14 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
         if crop_source_key not in image_keys:
             transforms.append(mT.DeleteItemsd(keys=[crop_source_key]))
 
-    # cache
     cache_dir = _get_cache_dir(cfg)
-    if cfg.data.processing.backend.memmap_dataset:
-        ds = NpyPersistentDataset(
-            data=ds_data,
-            transform=mT.Compose(transforms),
-            cache_dir=cache_dir,
-            track_meta=True,
-            weights_only=False,
-        )
-    else:
-        ds = PersistentDataset(
-            data=ds_data,
-            transform=mT.Compose(transforms),
-            cache_dir=cache_dir,
-            track_meta=True,
-            weights_only=False,
-        )
+    ds = MemmappedPersistentDataset(
+        data=ds_data,
+        transform=mT.Compose(transforms),
+        cache_dir=cache_dir,
+        track_meta=True,
+        weights_only=False,
+    )
 
     return ds, image_keys
 

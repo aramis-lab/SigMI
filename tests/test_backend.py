@@ -16,6 +16,7 @@ Verifies that:
 """
 
 import warnings
+from copy import deepcopy
 
 import numpy as np
 import pytest
@@ -25,8 +26,6 @@ import monai.transforms.lazy.functional as _lazy_functional
 from monai.data import MetaTensor
 from monai.transforms.lazy.functional import apply_pending
 
-from monai.data import PersistentDataset
-
 from monai_npy.backend import (
     ScipyLazyBackend,
     scipy_resample,
@@ -34,7 +33,7 @@ from monai_npy.backend import (
     _read_npy_zslab,
     _read_npy_zslab_cached,
 )
-from monai_npy.dataset import NpyPersistentDataset
+from monai_npy.dataset import MemmappedPersistentDataset
 from tests.conftest import make_metatensor
 
 
@@ -810,10 +809,10 @@ class TestComprehensiveNumericalCorrectness:
         assert torch_out.shape == scipy_out.shape
         assert _close(torch_out, scipy_out, atol=self.ATL, rtol=self.ATL)
 
-    def test_npy_cache_scipy_matches_pt_cache_torch(self, tmp_path, rng):
+    def test_npy_cache_scipy_matches_direct_monai_torch(self, tmp_path, rng):
         """
         Full pipeline allclose: NpyPersistentDataset + ScipyLazyBackend ≈
-        PersistentDataset + torch backend.
+        direct MONAI torch lazy resolution.
 
         This is the end-to-end test that exercises:
           cache write → mmap load → lazy Spacingd + Cropd → apply_pending
@@ -830,15 +829,12 @@ class TestComprehensiveNumericalCorrectness:
         )
 
         npy_dir = tmp_path / "npy"
-        pt_dir = tmp_path / "pt"
         npy_dir.mkdir()
-        pt_dir.mkdir()
 
-        npy_ds = NpyPersistentDataset(raw_data, transform=base_tf, cache_dir=npy_dir, track_meta=True, weights_only=False)
-        pt_ds = PersistentDataset(raw_data, transform=base_tf, cache_dir=pt_dir, track_meta=True, weights_only=False)
+        npy_ds = MemmappedPersistentDataset(raw_data, transform=base_tf, cache_dir=npy_dir, track_meta=True, weights_only=False)
 
         npy_item = npy_ds[0]
-        pt_item = pt_ds[0]
+        expected_item = base_tf(deepcopy(raw_data[0]))
 
         for key in ("c1", "c2"):
             tfs = [
@@ -854,17 +850,17 @@ class TestComprehensiveNumericalCorrectness:
                 npy_out, _ = apply_pending(npy_sample[key])
 
             tfs[1].set_random_state(seed=3)
-            pt_sample = {key: pt_item[key]}
+            expected_sample = {key: expected_item[key]}
             for tf in tfs:
-                pt_sample = tf(pt_sample)
-            pt_out, _ = apply_pending(pt_sample[key])
+                expected_sample = tf(expected_sample)
+            expected_out, _ = apply_pending(expected_sample[key])
 
             torch.testing.assert_close(
                 npy_out.as_tensor().float(),
-                pt_out.as_tensor().float(),
+                expected_out.as_tensor().float(),
                 atol=self.ATL,
                 rtol=self.ATL,
-                msg=f"npy+scipy vs pt+torch disagreement for key={key}",
+                msg=f"npy+scipy vs direct torch disagreement for key={key}",
             )
 
     @pytest.mark.parametrize("pixdim", [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0])

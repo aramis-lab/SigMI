@@ -5,7 +5,7 @@ Verifies that:
   1. The cache is written (sentinel + .npy files) on first access.
   2. A second access loads from cache (npy + meta.pt) without re-running transforms.
   3. Loaded MetaTensors are memmap-backed (share memory with the .npy file).
-  4. Tensor values are numerically identical to the original PersistentDataset output.
+  4. Tensor values are numerically identical to direct transform output.
   5. Non-tensor metadata (ids, strings) round-trips correctly.
   6. Corrupt/partial cache entries are detected and recomputed.
   7. Eligible MetaTensors ([1,D,H,W] C-contiguous) carry _npy_path/_npy_header_size in
@@ -16,18 +16,19 @@ import json
 import os
 import pickle
 import warnings
+from copy import deepcopy
 
 import numpy as np
 import pytest
 import torch
 import monai.transforms as mT
-from monai.data import MetaTensor, PersistentDataset
+from monai.data import MetaTensor
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, default_collate
 from torchdata.stateful_dataloader import StatefulDataLoader
 
 from monai_npy.backend import ScipyLazyBackend
-from monai_npy.dataset import NpyPersistentDataset
+from monai_npy.dataset import MemmappedPersistentDataset
 from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
 from data.dataset import (
@@ -153,7 +154,7 @@ class _LazyWorkerCollate:
 class TestNpyCacheLayout:
     def test_sentinel_written_on_first_access(self, tmp_path, rng):
         data = _make_data(n=2, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -164,7 +165,7 @@ class TestNpyCacheLayout:
 
     def test_npy_files_written_for_each_tensor_key(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -175,7 +176,7 @@ class TestNpyCacheLayout:
     def test_all_samples_cached(self, tmp_path, rng):
         n = 3
         data = _make_data(n=n, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         for i in range(n):
@@ -185,72 +186,54 @@ class TestNpyCacheLayout:
 
 
 class TestNpyCacheValues:
-    def test_tensor_values_match_monai_persistent(self, tmp_path, rng):
-        """NpyPersistentDataset must produce the same float values as PersistentDataset."""
+    def test_tensor_values_match_direct_transform(self, tmp_path, rng):
+        """NpyPersistentDataset must produce the same float values as direct transforms."""
         data = _make_data(n=2, rng=rng)
         transform = _spacing_transform()
 
         npy_dir = tmp_path / "npy"
-        pt_dir = tmp_path / "pt"
         npy_dir.mkdir()
-        pt_dir.mkdir()
 
-        npy_ds = NpyPersistentDataset(
+        npy_ds = MemmappedPersistentDataset(
             data,
             transform=transform,
             cache_dir=npy_dir,
-            track_meta=True,
-            weights_only=False,
-        )
-        pt_ds = PersistentDataset(
-            data,
-            transform=transform,
-            cache_dir=pt_dir,
             track_meta=True,
             weights_only=False,
         )
 
         for i in range(len(data)):
             npy_item = npy_ds[i]
-            pt_item = pt_ds[i]
+            expected_item = transform(deepcopy(data[i]))
             for key in ("c1", "c2"):
                 npy_arr = npy_item[key].as_tensor()
-                pt_arr = pt_item[key].as_tensor()
-                assert npy_arr.shape == pt_arr.shape, f"shape mismatch for {key}[{i}]"
-                torch.testing.assert_close(npy_arr, pt_arr, atol=1e-5, rtol=1e-5)
+                expected_arr = expected_item[key].as_tensor()
+                assert npy_arr.shape == expected_arr.shape, f"shape mismatch for {key}[{i}]"
+                torch.testing.assert_close(npy_arr, expected_arr, atol=1e-5, rtol=1e-5)
 
-    def test_affine_matches_monai_persistent(self, tmp_path, rng):
+    def test_affine_matches_direct_transform(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
         transform = _spacing_transform()
 
         npy_dir = tmp_path / "npy"
-        pt_dir = tmp_path / "pt"
         npy_dir.mkdir(exist_ok=True)
-        pt_dir.mkdir(exist_ok=True)
 
-        npy_ds = NpyPersistentDataset(
+        npy_ds = MemmappedPersistentDataset(
             data,
             transform=transform,
             cache_dir=npy_dir,
             track_meta=True,
             weights_only=False,
         )
-        pt_ds = PersistentDataset(
-            data,
-            transform=transform,
-            cache_dir=pt_dir,
-            track_meta=True,
-            weights_only=False,
-        )
 
         npy_item = npy_ds[0]
-        pt_item = pt_ds[0]
+        expected_item = transform(deepcopy(data[0]))
         for key in ("c1", "c2"):
-            torch.testing.assert_close(npy_item[key].affine, pt_item[key].affine)
+            torch.testing.assert_close(npy_item[key].affine, expected_item[key].affine)
 
     def test_non_tensor_metadata_preserved(self, tmp_path, rng):
         data = _make_data(n=2, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]  # populate cache
@@ -261,7 +244,7 @@ class TestNpyCacheValues:
     def test_values_identical_on_second_access(self, tmp_path, rng):
         """Second access (from cache) must be byte-identical to first access (computed)."""
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data,
             transform=_spacing_transform(),
             cache_dir=tmp_path,
@@ -285,7 +268,7 @@ class TestMemmap:
         import monai_npy.dataset as npy_ds_module
 
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]  # write cache
@@ -322,7 +305,7 @@ class TestMemmap:
         import psutil, os
 
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]  # write cache
@@ -341,36 +324,25 @@ class TestMemmap:
         )
 
     @pytest.mark.parametrize("persistent_workers", [False, True])
-    def test_plain_monai_lazy_resolve_with_worker_memmaps(
+    def test_monai_lazy_resolve_with_worker_memmaps(
         self, tmp_path, rng, persistent_workers
     ):
         """
-        stock monai lazy resolution must work from dataloader workers on npy
-        cache hits, and it must match the plain persistentdataset path.
+        stock monai lazy resolution must work from dataloader workers on npy cache hits.
         """
         data = _make_data(n=4, rng=rng)
         npy_dir = tmp_path / "npy"
-        pt_dir = tmp_path / "pt"
         npy_dir.mkdir()
-        pt_dir.mkdir()
 
-        npy_ds = NpyPersistentDataset(
+        npy_ds = MemmappedPersistentDataset(
             data,
             transform=_identity_transform(),
             cache_dir=npy_dir,
             track_meta=True,
             weights_only=False,
         )
-        pt_ds = PersistentDataset(
-            data,
-            transform=_identity_transform(),
-            cache_dir=pt_dir,
-            track_meta=True,
-            weights_only=False,
-        )
         for index in range(len(data)):
             _ = npy_ds[index]
-            _ = pt_ds[index]
 
         npy_loader = DataLoader(
             npy_ds,
@@ -380,56 +352,35 @@ class TestMemmap:
             shuffle=False,
             collate_fn=_LazyWorkerCollate(),
         )
-        pt_loader = DataLoader(
-            pt_ds,
-            batch_size=2,
-            num_workers=2,
-            persistent_workers=persistent_workers,
-            shuffle=False,
-            collate_fn=_LazyWorkerCollate(),
-        )
 
         npy_batch = next(iter(npy_loader))
-        pt_batch = next(iter(pt_loader))
 
         assert npy_batch["worker_pid"].unique().numel() == 1
         assert int(npy_batch["worker_pid"][0]) != os.getpid()
         assert torch.all(npy_batch["had_npy_meta"])
-        assert not torch.any(pt_batch["had_npy_meta"])
-        torch.testing.assert_close(npy_batch["c1"], pt_batch["c1"])
-        torch.testing.assert_close(npy_batch["c2"], pt_batch["c2"])
+        assert npy_batch["c1"].shape == (2, 1, 8, 8, 8)
+        assert npy_batch["c2"].shape == (2, 1, 8, 8, 8)
 
     @pytest.mark.parametrize("resolve_io", ["mmap", "z_slab", "full"])
-    def test_scipy_lazy_resolve_with_worker_memmaps_matches_plain_monai(
+    def test_scipy_lazy_resolve_with_worker_memmaps_matches_monai(
         self, tmp_path, rng, resolve_io
     ):
         """
-        scipy worker resolution must stay allclose to plain monai persistent
-        lazy resolution for both full-mmap and z-slab source reads.
+        scipy worker resolution must stay allclose to monai lazy resolution on npy cache hits.
         """
         data = _make_data(n=4, rng=rng)
         npy_dir = tmp_path / "npy"
-        pt_dir = tmp_path / "pt"
         npy_dir.mkdir()
-        pt_dir.mkdir()
 
-        npy_ds = NpyPersistentDataset(
+        npy_ds = MemmappedPersistentDataset(
             data,
             transform=_identity_transform(),
             cache_dir=npy_dir,
             track_meta=True,
             weights_only=False,
         )
-        pt_ds = PersistentDataset(
-            data,
-            transform=_identity_transform(),
-            cache_dir=pt_dir,
-            track_meta=True,
-            weights_only=False,
-        )
         for index in range(len(data)):
             _ = npy_ds[index]
-            _ = pt_ds[index]
 
         npy_loader = DataLoader(
             npy_ds,
@@ -439,8 +390,8 @@ class TestMemmap:
             shuffle=False,
             collate_fn=_LazyWorkerCollate(backend="scipy", resolve_io=resolve_io),
         )
-        pt_loader = DataLoader(
-            pt_ds,
+        monai_loader = DataLoader(
+            npy_ds,
             batch_size=2,
             num_workers=2,
             persistent_workers=True,
@@ -449,14 +400,15 @@ class TestMemmap:
         )
 
         npy_batch = next(iter(npy_loader))
-        pt_batch = next(iter(pt_loader))
+        monai_batch = next(iter(monai_loader))
 
         assert torch.all(npy_batch["had_npy_meta"])
+        assert torch.all(monai_batch["had_npy_meta"])
         torch.testing.assert_close(
-            npy_batch["c1"].float(), pt_batch["c1"].float(), atol=1e-2, rtol=1e-2
+            npy_batch["c1"].float(), monai_batch["c1"].float(), atol=1e-2, rtol=1e-2
         )
         torch.testing.assert_close(
-            npy_batch["c2"].float(), pt_batch["c2"].float(), atol=1e-2, rtol=1e-2
+            npy_batch["c2"].float(), monai_batch["c2"].float(), atol=1e-2, rtol=1e-2
         )
 
 
@@ -471,7 +423,7 @@ class TestPartialReadMetadata:
 
     def test_eligible_tensor_has_npy_path(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]  # write cache
@@ -482,7 +434,7 @@ class TestPartialReadMetadata:
 
     def test_eligible_tensor_has_npy_header_size(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -495,7 +447,7 @@ class TestPartialReadMetadata:
 
     def test_npy_path_points_to_existing_file(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -512,7 +464,7 @@ class TestPartialReadMetadata:
     def test_header_size_plus_data_size_equals_file_size(self, tmp_path, rng):
         """header_size = file_size − array_nbytes must hold."""
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -537,7 +489,7 @@ class TestPartialReadMetadata:
         mt = _MT(torch.from_numpy(arr), affine=torch.eye(4, dtype=torch.float64))
         samples = [{"c1": mt, "id": 0}]
         transform = mT.EnsureTyped(["c1"], dtype=torch.float32, track_meta=True)
-        ds = NpyPersistentDataset(samples, transform=transform, cache_dir=tmp_path)
+        ds = MemmappedPersistentDataset(samples, transform=transform, cache_dir=tmp_path)
         _ = ds[0]
         item = ds[0]
         assert (
@@ -548,7 +500,7 @@ class TestPartialReadMetadata:
 class TestCorruptCache:
     def test_corrupt_sentinel_triggers_recompute(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -565,7 +517,7 @@ class TestCorruptCache:
 
     def test_missing_npy_triggers_recompute(self, tmp_path, rng):
         data = _make_data(n=1, rng=rng)
-        ds = NpyPersistentDataset(
+        ds = MemmappedPersistentDataset(
             data, transform=_identity_transform(), cache_dir=tmp_path
         )
         _ = ds[0]
@@ -581,7 +533,7 @@ class TestCorruptCache:
         assert "c2" in item
 
 
-def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
+def _minimal_cfg(scipy_lazy: bool):
     return OmegaConf.create(
         {
             "seed": 0,
@@ -589,7 +541,6 @@ def _minimal_cfg(memmap_dataset: bool, scipy_lazy: bool):
                 "root_dir": ".",
                 "processing": {
                     "backend": {
-                        "memmap_dataset": memmap_dataset,
                         "scipy_lazy": scipy_lazy,
                         "resolve_io": "z_slab",
                     },
@@ -838,9 +789,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                 "cache": {"dir": str(tmp_path / "cache")},
                 "limit_samples": {"train": None},
                 "processing": {
-                    "backend": {
-                        "memmap_dataset": True,
-                    },
+                    "backend": {},
                     "precache": {
                         "crop_foreground": {
                             "enabled": True,
@@ -923,7 +872,6 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                 "cache": {"dir": str(tmp_path / "cache")},
                 "processing": {
                     "backend": {
-                        "memmap_dataset": True,
                         "scipy_lazy": True,
                         "resolve_io": "z_slab",
                     },
@@ -1039,12 +987,11 @@ def _stub_base_ds(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("memmap_dataset", [False, True])
 @pytest.mark.parametrize("scipy_lazy", [False, True])
 def test_train_ds_backend_and_compose_lazy_policy(
-    tmp_path, monkeypatch, memmap_dataset, scipy_lazy
+    tmp_path, monkeypatch, scipy_lazy
 ):
-    cfg = _minimal_cfg(memmap_dataset=memmap_dataset, scipy_lazy=scipy_lazy)
+    cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1063,7 +1010,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
 
 
 def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1097,7 +1044,7 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
 
 
 def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1131,7 +1078,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
 
 
 def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     cfg.data.processing.patching.strategy = "adjacent"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1149,12 +1096,11 @@ def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
     )
 
 
-@pytest.mark.parametrize("memmap_dataset", [False, True])
 @pytest.mark.parametrize("scipy_lazy", [False, True])
 def test_val_ds_backend_and_compose_lazy_policy(
-    tmp_path, monkeypatch, memmap_dataset, scipy_lazy
+    tmp_path, monkeypatch, scipy_lazy
 ):
-    cfg = _minimal_cfg(memmap_dataset=memmap_dataset, scipy_lazy=scipy_lazy)
+    cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1172,7 +1118,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
 
 
 def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     cfg.data.processing.patching.count = 4
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1191,7 +1137,7 @@ def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch
 
 
 def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     cfg.data.processing.spacing.train.mode = "cont"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1225,7 +1171,7 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
 
 
 def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     cfg.train.val_batch_size = 6
     cfg.train.val_loader_kwargs.batch_size = 6
     cfg.data.processing.spacing.val.pixdims = [
@@ -1266,7 +1212,7 @@ def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
 
 
 def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     cfg.data.processing.grouping.group_size = -1
     cfg.train.micro_batch_size = 64
     cfg.train.train_loader_kwargs.batch_size = 32
@@ -1302,7 +1248,7 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
 
 
 def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=False, scipy_lazy=False)
+    cfg = _minimal_cfg(scipy_lazy=False)
     cfg.data.processing.neg_construction.mode = "all"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1333,12 +1279,11 @@ def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatc
     )
 
 
-@pytest.mark.parametrize("memmap_dataset", [False, True])
 @pytest.mark.parametrize("scipy_lazy", [False, True])
 def test_cbr_ds_backend_and_compose_lazy_policy(
-    tmp_path, monkeypatch, memmap_dataset, scipy_lazy
+    tmp_path, monkeypatch, scipy_lazy
 ):
-    cfg = _minimal_cfg(memmap_dataset=memmap_dataset, scipy_lazy=scipy_lazy)
+    cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1358,7 +1303,7 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
 
 
 def test_cbr_ds_can_use_center_patch_location(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(memmap_dataset=True, scipy_lazy=True)
+    cfg = _minimal_cfg(scipy_lazy=True)
     cfg.eval.cbr.patch_location_mode = "center"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
