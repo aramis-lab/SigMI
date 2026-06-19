@@ -116,29 +116,6 @@ def _bce_with_logits_loss(logits, labels, batch_size, normalization):
     )
 
 
-def sobel_gradient_magnitude(x):
-    """compute a per-channel 3d sobel gradient magnitude volume.
-    the returned tensor has the same shape as the input
-    """
-    assert x.ndim == 5, "sobel_gradient_magnitude expects B x C x Z x Y x X"
-    batch_size, n_channels, z_size, y_size, x_size = x.shape
-    device = x.device
-    dtype = x.dtype
-
-    h = torch.tensor([1, 2, 1], dtype=dtype, device=device)
-    h_tick = torch.tensor([-1, 0, 1], dtype=dtype, device=device)
-    gz_kernel = h_tick.view(3, 1, 1) * h.view(1, 3, 1) * h.view(1, 1, 3)
-    gy_kernel = h.view(3, 1, 1) * h_tick.view(1, 3, 1) * h.view(1, 1, 3)
-    gx_kernel = h.view(3, 1, 1) * h.view(1, 3, 1) * h_tick.view(1, 1, 3)
-    sobel_kernel = torch.stack([gz_kernel, gy_kernel, gx_kernel], dim=0).unsqueeze(1)
-    sobel_kernel = sobel_kernel / sobel_kernel.abs().sum(dim=(1, 2, 3, 4), keepdim=True)
-
-    x_reshaped = x.reshape(batch_size * n_channels, 1, z_size, y_size, x_size)
-    gradient = F.conv3d(x_reshaped, sobel_kernel, padding=1)
-    magnitude = torch.linalg.vector_norm(gradient, dim=1)
-    return magnitude.reshape(batch_size, n_channels, z_size, y_size, x_size)
-
-
 class DiscriminatorTrainer(L.LightningModule):
     def __init__(self, cfg, discriminator: Discriminator):
         super().__init__()
@@ -173,18 +150,6 @@ class DiscriminatorTrainer(L.LightningModule):
             cfg.train.batch_viz.max_samples <= cfg.train.micro_batch_size
         ), "batch_viz.max_samples must be <= train micro batch size"
         assert (
-            cfg.train.loss.reconstruction.weight == 0.0
-            or discriminator.architecture == "mlp_head"
-        ), "reconstruction loss is only supported for mlp_head"
-        assert cfg.train.loss.reconstruction.loss_type in [
-            "l1",
-            "l2",
-        ], "reconstruction loss_type must be l1 or l2"
-        assert cfg.train.loss.reconstruction.target in [
-            "raw_input",
-            "sobel_gradient_magnitude",
-        ], "reconstruction target must be raw_input or sobel_gradient_magnitude"
-        assert (
             cfg.train.loss.infonce.temperature > 0.0
         ), "InfoNCE temperature must be > 0"
         assert (
@@ -201,13 +166,9 @@ class DiscriminatorTrainer(L.LightningModule):
             assert (
                 cfg.train.loss.infonce.weight > 0.0
             ), "clip requires infonce.weight > 0.0"
-            assert (
-                cfg.train.loss.reconstruction.weight == 0.0
-            ), "clip uses pure InfoNCE; set reconstruction.weight=0.0"
         assert (
             cfg.train.loss.discriminator_ce.weight > 0.0
             or cfg.train.loss.infonce.weight > 0.0
-            or cfg.train.loss.reconstruction.weight > 0.0
         ), "at least one loss component must have positive weight"
 
     @property
@@ -228,19 +189,11 @@ class DiscriminatorTrainer(L.LightningModule):
         )
         logits = self.discriminator.discriminate_logits(left, right)
         pred_p_paired = self.discriminator.logits_to_probabilities(logits)
-        if self.discriminator.decoder_enabled:
-            reconstruction = {
-                "c1": self.discriminator.reconstruct(emb_c1),
-                "c2": self.discriminator.reconstruct(emb_c2),
-            }
-        else:
-            reconstruction = None
         return (
             pred_p_paired,
             labels,
             indices_1,
             indices_2,
-            reconstruction,
             emb_c1,
             emb_c2,
             logits,
@@ -254,7 +207,7 @@ class DiscriminatorTrainer(L.LightningModule):
         )
         logits = self.discriminator.discriminate_logits(left, right)
         pred_p_paired = self.discriminator.logits_to_probabilities(logits)
-        return pred_p_paired, labels, indices_1, indices_2, None, None, None, logits
+        return pred_p_paired, labels, indices_1, indices_2, None, None, logits
 
     def _predict_pair_batch(self, c1, c2, neg_indices):
         if self.discriminator.architecture in [
@@ -277,7 +230,6 @@ class DiscriminatorTrainer(L.LightningModule):
         pred_p_paired,
         indices_1,
         indices_2,
-        reconstruction,
     ):
         if split == "train":
             self.train_batch_iteration += 1
@@ -302,13 +254,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 "is_correct": (pred_label == labels).float(),
             },
         }
-        if reconstruction is not None:
-            samplewise_info["reconstructions"] = reconstruction
-            samplewise_info["reconstruction_targets"] = {
-                "c1": self._reconstruction_target(batch["c1"]),
-                "c2": self._reconstruction_target(batch["c2"]),
-            }
-
         log_batch_viz(
             samplewise_info=samplewise_info,
             batch=batch,
@@ -324,37 +269,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 else None
             ),
         )
-
-    def _reconstruction_target(self, x):
-        reconstruction_target = self.cfg.train.loss.reconstruction.target
-        if reconstruction_target == "raw_input":
-            return x
-        if reconstruction_target == "sobel_gradient_magnitude":
-            return sobel_gradient_magnitude(x)
-        raise ValueError(
-            "reconstruction target must be raw_input or sobel_gradient_magnitude"
-        )
-
-    def _single_reconstruction_loss(self, prediction, target):
-        assert (
-            prediction.shape == target.shape
-        ), "reconstruction prediction and target shapes must match"
-        if self.cfg.train.loss.reconstruction.loss_type == "l1":
-            return F.l1_loss(prediction, target)
-        if self.cfg.train.loss.reconstruction.loss_type == "l2":
-            return F.mse_loss(prediction, target)
-        raise ValueError("reconstruction loss_type must be l1 or l2")
-
-    def _compute_reconstruction_loss(self, c1, c2, reconstruction):
-        c1_loss = self._single_reconstruction_loss(
-            reconstruction["c1"],
-            self._reconstruction_target(c1),
-        )
-        c2_loss = self._single_reconstruction_loss(
-            reconstruction["c2"],
-            self._reconstruction_target(c2),
-        )
-        return 0.5 * (c1_loss + c2_loss)
 
     def _compute_infonce_loss(self, emb_c1, emb_c2, group_idx):
         if self.cfg.train.loss.infonce.weight == 0.0:
@@ -374,9 +288,6 @@ class DiscriminatorTrainer(L.LightningModule):
         logits,
         labels,
         batch_size,
-        c1,
-        c2,
-        reconstruction,
         emb_c1,
         emb_c2,
         group_idx,
@@ -385,7 +296,6 @@ class DiscriminatorTrainer(L.LightningModule):
             loss_weight > 0.0
             for loss_weight in [
                 self.cfg.train.loss.discriminator_ce.weight,
-                self.cfg.train.loss.reconstruction.weight,
                 self.cfg.train.loss.infonce.weight,
             ]
         ), "at least one loss component must be enabled"
@@ -402,18 +312,6 @@ class DiscriminatorTrainer(L.LightningModule):
             )
             loss = loss + self.cfg.train.loss.discriminator_ce.weight * discriminator_loss
 
-        reconstruction_loss = None
-        if self.cfg.train.loss.reconstruction.weight > 0.0:
-            assert reconstruction is not None, "reconstruction loss requires decoder output"
-            reconstruction_loss = self._compute_reconstruction_loss(
-                c1,
-                c2,
-                reconstruction,
-            )
-            loss = loss + (
-                self.cfg.train.loss.reconstruction.weight * reconstruction_loss
-            )
-
         infonce_loss = None
         if self.cfg.train.loss.infonce.weight > 0.0:
             infonce_loss = self._compute_infonce_loss(emb_c1, emb_c2, group_idx)
@@ -423,7 +321,6 @@ class DiscriminatorTrainer(L.LightningModule):
             "loss": loss,
             "discriminator_loss": discriminator_loss,
             "per_pair_bce_loss": per_pair_bce_loss,
-            "reconstruction_loss": reconstruction_loss,
             "infonce_loss": infonce_loss,
         }
 
@@ -439,7 +336,6 @@ class DiscriminatorTrainer(L.LightningModule):
             labels,
             indices_1,
             indices_2,
-            reconstruction,
             emb_c1,
             emb_c2,
             logits,
@@ -452,31 +348,18 @@ class DiscriminatorTrainer(L.LightningModule):
             logits=logits,
             labels=labels,
             batch_size=batch_size,
-            c1=c1,
-            c2=c2,
-            reconstruction=reconstruction,
             emb_c1=emb_c1,
             emb_c2=emb_c2,
             group_idx=batch["group_idx"],
         )
         loss = losses["loss"]
         discriminator_loss = losses["discriminator_loss"]
-        reconstruction_loss = losses["reconstruction_loss"]
         infonce_loss = losses["infonce_loss"]
 
         if discriminator_loss is not None:
             self.log(
                 "train/bce_loss",
                 discriminator_loss,
-                on_step=True,
-                prog_bar=True,
-                logger=True,
-                batch_size=batch_size,
-            )
-        if reconstruction_loss is not None:
-            self.log(
-                "train/reconstruction_loss",
-                reconstruction_loss,
                 on_step=True,
                 prog_bar=True,
                 logger=True,
@@ -507,7 +390,6 @@ class DiscriminatorTrainer(L.LightningModule):
             pred_p_paired=pred_p_paired,
             indices_1=indices_1,
             indices_2=indices_2,
-            reconstruction=reconstruction,
         )
 
         return loss
@@ -524,7 +406,6 @@ class DiscriminatorTrainer(L.LightningModule):
             labels,
             indices_1,
             indices_2,
-            reconstruction,
             emb_c1,
             emb_c2,
             logits,
@@ -537,9 +418,6 @@ class DiscriminatorTrainer(L.LightningModule):
             logits=logits,
             labels=labels,
             batch_size=batch_size,
-            c1=c1,
-            c2=c2,
-            reconstruction=reconstruction,
             emb_c1=emb_c1,
             emb_c2=emb_c2,
             group_idx=batch["group_idx"],
@@ -547,7 +425,6 @@ class DiscriminatorTrainer(L.LightningModule):
         loss = losses["loss"]
         discriminator_loss = losses["discriminator_loss"]
         per_pair_bce_loss = losses["per_pair_bce_loss"]
-        reconstruction_loss = losses["reconstruction_loss"]
         infonce_loss = losses["infonce_loss"]
 
         labels_int = labels.long()
@@ -572,13 +449,6 @@ class DiscriminatorTrainer(L.LightningModule):
             self.log(
                 "val/bce_loss",
                 discriminator_loss,
-                prog_bar=True,
-                batch_size=batch_size,
-            )
-        if reconstruction_loss is not None:
-            self.log(
-                "val/reconstruction_loss",
-                reconstruction_loss,
                 prog_bar=True,
                 batch_size=batch_size,
             )
@@ -625,7 +495,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 pred_p_paired=pred_p_paired,
                 indices_1=indices_1,
                 indices_2=indices_2,
-                reconstruction=reconstruction,
             )
 
         return loss

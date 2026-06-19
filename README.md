@@ -56,13 +56,13 @@ pixi run python utils/scripts/sync_wandb.py
 Limit a sync to one run or multirun by its run id prefix:
 
 ```bash
-pixi run wsync rec_loss_02_higherweight_largerdec_20260520_115608
+pixi run wsync my_multirun_20260619_120000
 ```
 
 Use `--dry-run` first to print the planned `wandb sync` commands:
 
 ```bash
-pixi run wsync-dry-run rec_loss_02_higherweight_largerdec_20260520_115608
+pixi run wsync-dry-run my_multirun_20260619_120000
 ```
 
 ### Restart a job from a multirun snapshot

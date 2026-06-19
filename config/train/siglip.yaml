@@ -11,5 +11,3 @@ train:
       normalization: batch_size
     infonce:
       weight: 0.0
-    reconstruction:
-      weight: 0.0

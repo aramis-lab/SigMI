@@ -8,11 +8,9 @@ from utils.offline_logging import plot_metric_curves, read_metric_history
 LOSS_COMPONENT_METRICS = [
     "train/bce_loss",
     "train/infonce_loss",
-    "train/reconstruction_loss",
     "train/loss",
     "val/bce_loss",
     "val/infonce_loss",
-    "val/reconstruction_loss",
     "val/loss",
 ]
 MAIN_CURVE_METRICS = [
@@ -58,7 +56,7 @@ class LocalCurvePlotCallback(Callback):
         self._plot_curves(
             curves_dir / "loss_components.png",
             LOSS_COMPONENT_METRICS,
-            "ce, infonce, reconstruction, and total loss",
+            "ce, infonce, and total loss",
             history,
         )
         self._plot_curves(

@@ -6,7 +6,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import monai
-from monai.networks.blocks import ResidualUnit
 from monai.networks.nets.efficientnet import efficientnet_params
 
 logger = logging.getLogger(__name__)
@@ -161,81 +160,6 @@ def _build_disc_head(emb_dim, mlp_hidden_dims, mlp_dropout):
     return nn.Sequential(*layers)
 
 
-class ResNetEmbeddingDecoder(nn.Module):
-    """decode a single embedding back into the input patch space.
-
-    the only information path is the embedding vector, so this stays useful as
-    an auxiliary pressure on the representation instead of an image skip path.
-    """
-
-    def __init__(self, emb_dim, out_channels, img_size, base_channels):
-        super().__init__()
-        assert len(img_size) == 3, "decoder img_size must be 3d"
-        assert (
-            img_size[0] == img_size[1] == img_size[2]
-        ), "decoder expects cubic patches"
-        assert img_size[0] in [
-            16,
-            32,
-            64,
-        ], "decoder supports patch sizes 16, 32, and 64"
-
-        self.img_size = tuple(img_size)
-        n_upsamples = {16: 2, 32: 3, 64: 4}[img_size[0]]
-        start_size = 4
-        start_channels = max(emb_dim, base_channels * (2 ** (n_upsamples - 1)))
-
-        self.proj = nn.Sequential(
-            nn.Linear(emb_dim, start_channels * start_size**3),
-            nn.ReLU(inplace=True),
-        )
-        self.start_channels = start_channels
-        self.start_size = start_size
-
-        blocks = []
-        in_channels = start_channels
-        for _ in range(n_upsamples):
-            out_block_channels = max(base_channels, in_channels // 2)
-            blocks.append(
-                nn.Sequential(
-                    nn.ConvTranspose3d(
-                        in_channels,
-                        out_block_channels,
-                        kernel_size=2,
-                        stride=2,
-                    ),
-                    nn.InstanceNorm3d(out_block_channels),
-                    nn.ReLU(inplace=True),
-                    ResidualUnit(
-                        spatial_dims=3,
-                        in_channels=out_block_channels,
-                        out_channels=out_block_channels,
-                        strides=1,
-                        subunits=2,
-                        act="RELU",
-                        norm="INSTANCE",
-                    ),
-                )
-            )
-            in_channels = out_block_channels
-        self.blocks = nn.Sequential(*blocks)
-        self.out = nn.Conv3d(in_channels, out_channels, kernel_size=1)
-
-    def forward(self, emb):
-        x = self.proj(emb)
-        x = x.view(
-            emb.shape[0],
-            self.start_channels,
-            self.start_size,
-            self.start_size,
-            self.start_size,
-        )
-        x = self.blocks(x)
-        out = self.out(x)
-        assert out.shape[2:] == self.img_size, "decoder output shape must match input"
-        return out
-
-
 def _normalize_embeddings(emb):
     return emb / torch.linalg.vector_norm(emb, dim=-1, keepdim=True)
 
@@ -271,7 +195,7 @@ def _sigmoid_init_values(cfg):
 
 def _parameter_summary_modules(discriminator):
     modules = {}
-    for name in ["encoder", "disc_head", "decoder"]:
+    for name in ["encoder", "disc_head"]:
         if hasattr(discriminator, name):
             modules[name] = getattr(discriminator, name)
     return modules
@@ -333,7 +257,7 @@ def _leaf_modules(module):
 def _module_shape_summary(name, module, args):
     """summarize executed leaf modules with forward tensor shapes.
 
-    this stays generic across monai backbones and the local mlp/decoder modules.
+    this stays generic across monai backbones and the local mlp modules.
     """
     rows = []
     hooks = []
@@ -404,10 +328,6 @@ def _shape_summary_inputs(discriminator, patch_size):
     if hasattr(discriminator, "disc_head"):
         dummy_embedding = torch.zeros(1, discriminator.disc_head[0].in_features)
         summaries["disc_head"] = (discriminator.disc_head, (dummy_embedding,))
-
-    if hasattr(discriminator, "decoder"):
-        dummy_embedding = torch.zeros(1, discriminator.embedding_dim)
-        summaries["decoder"] = (discriminator.decoder, (dummy_embedding,))
 
     return summaries
 
@@ -495,19 +415,11 @@ class BaseEmbeddingDiscriminator(nn.Module):
         emb_dim = cfg.discriminator.embedding_dim
         self.embedding_dim = emb_dim
         self.normalize_embeddings = cfg.discriminator.normalize_embeddings
-        self.decoder_enabled = cfg.discriminator.decoder.enabled
         self.encoder = build_encoder(
             cfg.discriminator.encoder,
             in_channels=1,
             out_dim=emb_dim,
         )
-        if self.decoder_enabled:
-            self.decoder = ResNetEmbeddingDecoder(
-                emb_dim=emb_dim,
-                out_channels=1,
-                img_size=list(cfg.data.processing.patch_size),
-                base_channels=cfg.discriminator.decoder.base_channels,
-            )
 
     def encode_multiple(self, multiple_imgs):
         # list_of_imgs: sequence of (B, C, H, W, D)
@@ -527,10 +439,6 @@ class BaseEmbeddingDiscriminator(nn.Module):
         if self.normalize_embeddings:
             emb = _normalize_embeddings(emb)
         return emb
-
-    def reconstruct(self, emb):
-        assert self.decoder_enabled, "decoder is disabled"
-        return self.decoder(emb)
 
     def forward(self, x):
         raise NotImplementedError("Use encode() and discriminate()")

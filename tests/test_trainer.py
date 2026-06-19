@@ -7,7 +7,6 @@ from train.trainer import (
     _bce_with_logits_loss,
     _build_pairs,
     _symmetric_group_infonce_loss,
-    sobel_gradient_magnitude,
 )
 
 
@@ -25,9 +24,8 @@ TRAINING_SPACINGS = [
 class FakeMLPHeadDiscriminator(torch.nn.Module):
     architecture = "mlp_head"
 
-    def __init__(self, decoder_enabled):
+    def __init__(self):
         super().__init__()
-        self.decoder_enabled = decoder_enabled
 
     def encode_multiple(self, multiple_imgs):
         return tuple(
@@ -42,9 +40,6 @@ class FakeMLPHeadDiscriminator(torch.nn.Module):
 
     def discriminate(self, a, b):
         return self.logits_to_probabilities(self.discriminate_logits(a, b))
-
-    def reconstruct(self, emb):
-        return emb[:, :1, None, None, None].expand(-1, 1, 16, 16, 16)
 
 
 class FakeCLIPDiscriminator(FakeMLPHeadDiscriminator):
@@ -71,9 +66,6 @@ class FakeSiglipDiscriminator(FakeMLPHeadDiscriminator):
 
 
 def _trainer_cfg(
-    reconstruction_weight,
-    reconstruction_loss_type="l2",
-    reconstruction_target="raw_input",
     infonce_weight=0.0,
     infonce_temperature=0.1,
     discriminator_ce_weight=1.0,
@@ -117,11 +109,6 @@ def _trainer_cfg(
                     "infonce": {
                         "weight": infonce_weight,
                         "temperature": infonce_temperature,
-                    },
-                    "reconstruction": {
-                        "weight": reconstruction_weight,
-                        "loss_type": reconstruction_loss_type,
-                        "target": reconstruction_target,
                     },
                 },
                 "batch_viz": {
@@ -182,14 +169,10 @@ def test_build_pairs_supports_multiple_negative_indices():
 
 @torch.no_grad()
 @pytest.mark.parametrize("spacing", TRAINING_SPACINGS)
-@pytest.mark.parametrize("decoder_enabled", [False, True])
-def test_mlp_head_prediction_reconstructs_only_when_enabled(
-    spacing,
-    decoder_enabled,
-):
-    discriminator = FakeMLPHeadDiscriminator(decoder_enabled=decoder_enabled)
+def test_mlp_head_prediction_returns_pairwise_outputs(spacing):
+    discriminator = FakeMLPHeadDiscriminator()
     trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(float(decoder_enabled)),
+        cfg=_trainer_cfg(),
         discriminator=discriminator,
     )
     c1 = torch.randn(2, 1, 16, 16, 16) * float(spacing[0])
@@ -201,7 +184,6 @@ def test_mlp_head_prediction_reconstructs_only_when_enabled(
         labels,
         indices_1,
         indices_2,
-        reconstruction,
         emb_c1,
         emb_c2,
         logits,
@@ -217,21 +199,6 @@ def test_mlp_head_prediction_reconstructs_only_when_enabled(
     torch.testing.assert_close(pred_p_paired, torch.sigmoid(logits))
     assert indices_1.tolist() == [0, 1, 0, 1]
     assert indices_2.tolist() == [0, 1, 1, 0]
-    if decoder_enabled:
-        assert reconstruction["c1"].shape == c1.shape
-        assert reconstruction["c2"].shape == c2.shape
-    else:
-        assert reconstruction is None
-
-
-def test_sobel_gradient_magnitude_preserves_input_shape():
-    x = torch.zeros(2, 3, 16, 16, 16)
-    x[:, :, 8:] = 1.0
-
-    magnitude = sobel_gradient_magnitude(x)
-
-    assert magnitude.shape == x.shape
-    assert float(magnitude.max()) > 0.0
 
 
 def test_symmetric_group_infonce_loss_is_low_for_matched_embeddings():
@@ -307,10 +274,9 @@ def test_bce_with_logits_loss_supports_pair_count_normalization():
 def test_discriminator_loss_normalization_comes_from_config():
     trainer = DiscriminatorTrainer(
         cfg=_trainer_cfg(
-            reconstruction_weight=0.0,
             discriminator_ce_normalization="batch_size",
         ),
-        discriminator=FakeMLPHeadDiscriminator(decoder_enabled=False),
+        discriminator=FakeMLPHeadDiscriminator(),
     )
     logits = torch.tensor([[1.0], [-1.0], [0.0], [2.0]])
     labels = torch.tensor([[1.0], [0.0], [1.0], [0.0]])
@@ -334,11 +300,10 @@ def test_discriminator_loss_normalization_comes_from_config():
 def test_compute_loss_allows_absent_discriminator_loss():
     trainer = DiscriminatorTrainer(
         cfg=_trainer_cfg(
-            reconstruction_weight=0.0,
             discriminator_ce_weight=0.0,
             infonce_weight=1.5,
         ),
-        discriminator=FakeMLPHeadDiscriminator(decoder_enabled=False),
+        discriminator=FakeMLPHeadDiscriminator(),
     )
     emb_c1 = torch.eye(2)
     emb_c2 = torch.eye(2)
@@ -347,16 +312,12 @@ def test_compute_loss_allows_absent_discriminator_loss():
         logits=torch.empty(0, 1),
         labels=torch.empty(0, 1),
         batch_size=2,
-        c1=torch.empty(2, 1, 1, 1, 1),
-        c2=torch.empty(2, 1, 1, 1, 1),
-        reconstruction=None,
         emb_c1=emb_c1,
         emb_c2=emb_c2,
         group_idx=torch.tensor([0, 0]),
     )
 
     assert losses["discriminator_loss"] is None
-    assert losses["reconstruction_loss"] is None
     assert losses["infonce_loss"] is not None
     torch.testing.assert_close(
         losses["loss"],
@@ -365,9 +326,9 @@ def test_compute_loss_allows_absent_discriminator_loss():
 
 
 def test_siglip_prediction_uses_logits_with_existing_negative_indices():
-    discriminator = FakeSiglipDiscriminator(decoder_enabled=False)
+    discriminator = FakeSiglipDiscriminator()
     trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(reconstruction_weight=0.0),
+        cfg=_trainer_cfg(),
         discriminator=discriminator,
     )
     c1 = torch.tensor([1.0, 2.0, 3.0]).view(3, 1, 1, 1, 1)
@@ -381,7 +342,6 @@ def test_siglip_prediction_uses_logits_with_existing_negative_indices():
         indices_2,
         _,
         _,
-        _,
         logits,
     ) = trainer._predict_pair_batch(c1, c2, neg_indices)
 
@@ -392,10 +352,9 @@ def test_siglip_prediction_uses_logits_with_existing_negative_indices():
 
 
 def test_clip_prediction_uses_range_mapped_cosine_probabilities():
-    discriminator = FakeCLIPDiscriminator(decoder_enabled=False)
+    discriminator = FakeCLIPDiscriminator()
     trainer = DiscriminatorTrainer(
         cfg=_trainer_cfg(
-            reconstruction_weight=0.0,
             discriminator_ce_weight=0.0,
             infonce_weight=1.0,
         ),
@@ -412,7 +371,6 @@ def test_clip_prediction_uses_range_mapped_cosine_probabilities():
         _,
         _,
         _,
-        _,
         logits,
     ) = trainer._predict_pair_batch(c1, c2, neg_indices)
 
@@ -421,92 +379,11 @@ def test_clip_prediction_uses_range_mapped_cosine_probabilities():
     assert not torch.equal(pred_p_paired, torch.sigmoid(logits))
 
 
-def test_sobel_gradient_magnitude_uses_normalized_kernels():
-    x = torch.zeros(1, 1, 16, 16, 16)
-    x[:, :, 8:] = 1.0
-
-    magnitude = sobel_gradient_magnitude(x)
-
-    assert float(magnitude.max()) <= 1.0
-
-
-def test_reconstruction_target_can_use_raw_input():
-    discriminator = FakeMLPHeadDiscriminator(decoder_enabled=True)
-    trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(
-            reconstruction_weight=1.0,
-            reconstruction_target="raw_input",
-        ),
-        discriminator=discriminator,
-    )
-    x = torch.randn(2, 1, 16, 16, 16)
-
-    target = trainer._reconstruction_target(x)
-
-    assert torch.equal(target, x)
-
-
-def test_reconstruction_target_can_use_sobel_gradient_magnitude():
-    discriminator = FakeMLPHeadDiscriminator(decoder_enabled=True)
-    trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(
-            reconstruction_weight=1.0,
-            reconstruction_target="sobel_gradient_magnitude",
-        ),
-        discriminator=discriminator,
-    )
-    x = torch.zeros(1, 1, 16, 16, 16)
-    x[:, :, 8:] = 1.0
-
-    target = trainer._reconstruction_target(x)
-
-    assert torch.equal(target, sobel_gradient_magnitude(x))
-    assert target.shape == x.shape
-
-
-@pytest.mark.parametrize(
-    ("loss_type", "expected"),
-    [
-        ("l1", 2.0),
-        ("l2", 4.0),
-    ],
-)
-def test_reconstruction_loss_type_controls_pointwise_loss(loss_type, expected):
-    discriminator = FakeMLPHeadDiscriminator(decoder_enabled=True)
-    trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(
-            reconstruction_weight=1.0,
-            reconstruction_loss_type=loss_type,
-        ),
-        discriminator=discriminator,
-    )
-    prediction = torch.zeros(1, 1, 16, 16, 16)
-    target = torch.full((1, 1, 16, 16, 16), 2.0)
-
-    loss = trainer._single_reconstruction_loss(prediction, target)
-
-    assert loss.item() == expected
-
-
-def test_reconstruction_target_config_requires_known_mode():
-    discriminator = FakeMLPHeadDiscriminator(decoder_enabled=True)
-
-    with pytest.raises(AssertionError, match="reconstruction target"):
-        DiscriminatorTrainer(
-            cfg=_trainer_cfg(
-                reconstruction_weight=1.0,
-                reconstruction_target="unknown",
-            ),
-            discriminator=discriminator,
-        )
-
-
 def test_clip_discriminator_requires_pure_infonce_training():
-    discriminator = FakeCLIPDiscriminator(decoder_enabled=False)
+    discriminator = FakeCLIPDiscriminator()
 
     DiscriminatorTrainer(
         cfg=_trainer_cfg(
-            reconstruction_weight=0.0,
             discriminator_ce_weight=0.0,
             infonce_weight=1.0,
         ),
@@ -516,7 +393,6 @@ def test_clip_discriminator_requires_pure_infonce_training():
     with pytest.raises(AssertionError, match="pure InfoNCE"):
         DiscriminatorTrainer(
             cfg=_trainer_cfg(
-                reconstruction_weight=0.0,
                 discriminator_ce_weight=1.0,
                 infonce_weight=1.0,
             ),

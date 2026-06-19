@@ -13,6 +13,7 @@ dev.ipynb
 .pixi/
 .wandb_cache/
 .wandb_data/
+.tmp/
 
 outputs/
 outputs_multirun/

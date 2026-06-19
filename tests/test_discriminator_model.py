@@ -13,7 +13,6 @@ from discriminator.model import (
     VIT_PRESETS,
     Discriminator,
     PairedChannelDiscriminator,
-    ResNetEmbeddingDecoder,
     MLPHeadDiscriminator,
     SiglipDiscriminator,
     log_model_info,
@@ -25,7 +24,6 @@ def _cfg(
     img_size,
     architecture="mlp_head",
     mlp_hidden_dims=None,
-    decoder_enabled=False,
 ):
     if mlp_hidden_dims is None:
         mlp_hidden_dims = [13, 13]
@@ -59,10 +57,6 @@ def _cfg(
                 "mlp": {
                     "dropout": 0.0,
                     "hidden_dims": mlp_hidden_dims,
-                },
-                "decoder": {
-                    "enabled": decoder_enabled,
-                    "base_channels": 4,
                 },
                 "encoder": {
                     "type": encoder_type,
@@ -221,64 +215,9 @@ def test_mlp_head_disc_head_uses_configured_hidden_dims():
     assert [layer.out_features for layer in linear_layers] == [17, 7, 3, 1]
 
 
-@pytest.mark.parametrize("img_size", [16, 32, 64])
-def test_resnet_embedding_decoder_outputs_input_patch_shape(img_size):
-    torch.set_num_threads(1)
-    decoder = ResNetEmbeddingDecoder(
-        emb_dim=13,
-        out_channels=1,
-        img_size=[img_size, img_size, img_size],
-        base_channels=4,
-    ).eval()
-    emb = torch.randn(2, 13)
-
-    with torch.no_grad():
-        reconstruction = decoder(emb)
-
-    assert reconstruction.shape == (2, 1, img_size, img_size, img_size)
-
-
-@pytest.mark.parametrize("img_size", [16, 32, 64])
-def test_mlp_head_decoder_reconstructs_current_patch_size(img_size):
-    torch.set_num_threads(1)
-    model = Discriminator(
-        _cfg("densenet121", img_size, decoder_enabled=True)
-    ).eval()
-    imgs = torch.randn(2, 1, img_size, img_size, img_size)
-
-    with torch.no_grad():
-        emb = model.encode(imgs)
-        reconstruction = model.reconstruct(emb)
-
-    assert reconstruction.shape == imgs.shape
-
-
-@pytest.mark.parametrize("decoder_enabled", [False, True])
-def test_mlp_head_decoder_is_configured_explicitly(decoder_enabled):
-    model = Discriminator(
-        _cfg("densenet121", 16, decoder_enabled=decoder_enabled)
-    )
-
-    assert hasattr(model, "decoder") == decoder_enabled
-    assert model.decoder_enabled == decoder_enabled
-
-
-def test_decoder_expands_from_embedding_bottleneck():
-    decoder = ResNetEmbeddingDecoder(
-        emb_dim=13,
-        out_channels=1,
-        img_size=[16, 16, 16],
-        base_channels=4,
-    )
-
-    assert decoder.start_channels >= 13
-
-
 def test_model_info_dumps_shape_summaries_with_input_sources(tmp_path):
     torch.set_num_threads(1)
-    model = Discriminator(
-        _cfg("densenet121", 16, decoder_enabled=True)
-    ).eval()
+    model = Discriminator(_cfg("densenet121", 16)).eval()
 
     log_model_info(
         discriminator=model,
@@ -288,15 +227,11 @@ def test_model_info_dumps_shape_summaries_with_input_sources(tmp_path):
 
     summary_dir = tmp_path / "model_architecture"
     encoder_summary = (summary_dir / "encoder.txt").read_text()
-    decoder_summary = (summary_dir / "decoder.txt").read_text()
     disc_head_summary = (summary_dir / "disc_head.txt").read_text()
 
     assert "encoder summary" in encoder_summary
-    assert "decoder summary" in decoder_summary
     assert "disc_head summary" in disc_head_summary
-    assert "input sources" in decoder_summary
-    assert "module_input" in decoder_summary
-    assert "[1, 13]" in decoder_summary
+    assert not (summary_dir / "decoder.txt").exists()
 
 
 def test_all_configured_encoder_variants_are_exposed():

@@ -11,5 +11,3 @@ train:
       normalization: pair_count
     infonce:
       weight: 1.0
-    reconstruction:
-      weight: 0.0
