@@ -23,6 +23,7 @@ slurm_logs/
 wandb/
 dev/cache_npy/
 dev/cache_pt/
+tmp_figures/
 
 # ============== gitignore.io python template
 

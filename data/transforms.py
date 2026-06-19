@@ -1,5 +1,4 @@
 import copy
-import itertools
 
 import numpy as np
 import torch
@@ -123,6 +122,7 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         )
         self.patch_id_key = patch_id_key
         self.patch_location_key = patch_location_key
+        self._offset_grid_cache = {}
 
         assert self.count >= 1, "patching.count must be >= 1"
         assert len(self.patch_size) == 3, "patching expects 3D patch_size"
@@ -150,42 +150,105 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         )
         return first_shape
 
-    def _axis_offsets(self, spatial_shape):
-        offsets = []
-        for axis_size, patch_axis_size in zip(spatial_shape, self.patch_size):
-            if axis_size <= patch_axis_size:
-                offsets.append([0])
-                continue
-            max_offset = min(patch_axis_size - 1, axis_size - patch_axis_size)
-            offsets.append(list(range(max_offset + 1)))
-        return offsets
+    def _axis_offset_buckets(self, axis_size, patch_axis_size):
+        if axis_size <= patch_axis_size:
+            return [(1, 0, 1)]
 
-    def _grid_shape(self, spatial_shape, offset):
-        return tuple(
-            max(1, 1 + (axis_size - patch_axis_size - axis_offset) // patch_axis_size)
-            for axis_size, patch_axis_size, axis_offset in zip(
-                spatial_shape, self.patch_size, offset
-            )
-        )
+        max_offset = min(patch_axis_size - 1, axis_size - patch_axis_size)
+        high_grid_size = 1 + (axis_size - patch_axis_size) // patch_axis_size
+        remainder = (axis_size - patch_axis_size) % patch_axis_size
+        split = min(remainder, max_offset) + 1
 
-    def _sample_offset_and_grid_shape(self, spatial_shape, count):
-        feasible = []
-        for offset in itertools.product(*self._axis_offsets(spatial_shape)):
-            grid_shape = self._grid_shape(spatial_shape, offset)
-            if np.prod(grid_shape) >= count:
-                feasible.append((offset, grid_shape))
+        buckets = [(high_grid_size, 0, split)]
+        if split <= max_offset:
+            buckets.append((high_grid_size - 1, split, max_offset + 1))
+        return buckets
 
-        if not feasible:
+    def _offset_grid_candidates(self, spatial_shape, count):
+        cache_key = (spatial_shape, count)
+        if cache_key in self._offset_grid_cache:
+            return self._offset_grid_cache[cache_key]
+
+        axis_buckets = [
+            self._axis_offset_buckets(axis_size, patch_axis_size)
+            for axis_size, patch_axis_size in zip(spatial_shape, self.patch_size)
+        ]
+        candidates = []
+        cumulative_weights = []
+        total_weight = 0
+        for z_bucket in axis_buckets[0]:
+            for y_bucket in axis_buckets[1]:
+                for x_bucket in axis_buckets[2]:
+                    grid_shape = (z_bucket[0], y_bucket[0], x_bucket[0])
+                    if np.prod(grid_shape) < count:
+                        continue
+                    weight = (
+                        (z_bucket[2] - z_bucket[1])
+                        * (y_bucket[2] - y_bucket[1])
+                        * (x_bucket[2] - x_bucket[1])
+                    )
+                    total_weight += weight
+                    candidates.append((z_bucket, y_bucket, x_bucket, grid_shape))
+                    cumulative_weights.append(total_weight)
+
+        if not candidates:
             raise ValueError(
                 f"Cannot sample {count} non-overlapping patches of size "
                 f"{self.patch_size} from shape {spatial_shape}"
             )
 
-        idx = self.R.randint(len(feasible))
-        return feasible[idx]
+        cached = (candidates, cumulative_weights, total_weight)
+        self._offset_grid_cache[cache_key] = cached
+        return cached
 
-    def _all_grid_indices(self, grid_shape):
-        return list(itertools.product(*(range(axis_size) for axis_size in grid_shape)))
+    def _sample_offset_and_grid_shape(self, spatial_shape, count):
+        candidates, cumulative_weights, total_weight = self._offset_grid_candidates(
+            spatial_shape=spatial_shape,
+            count=count,
+        )
+        random_weight = self.R.randint(total_weight)
+        candidate_idx = int(
+            np.searchsorted(cumulative_weights, random_weight, side="right")
+        )
+        z_bucket, y_bucket, x_bucket, grid_shape = candidates[candidate_idx]
+        offset = (
+            int(self.R.randint(z_bucket[1], z_bucket[2])),
+            int(self.R.randint(y_bucket[1], y_bucket[2])),
+            int(self.R.randint(x_bucket[1], x_bucket[2])),
+        )
+        return offset, grid_shape
+
+    def _flat_to_grid_index(self, flat_idx, grid_shape):
+        axis_1 = grid_shape[1]
+        axis_2 = grid_shape[2]
+        grid_idx_0 = flat_idx // (axis_1 * axis_2)
+        rem = flat_idx % (axis_1 * axis_2)
+        return (
+            int(grid_idx_0),
+            int(rem // axis_2),
+            int(rem % axis_2),
+        )
+
+    def _sample_unique_grid_indices(self, grid_shape, count):
+        total = int(np.prod(grid_shape))
+        assert count <= total, (
+            f"cannot sample {count} grid indices from grid shape {grid_shape}"
+        )
+
+        selected = set()
+        while len(selected) < count:
+            selected.add(int(self.R.randint(total)))
+        return [
+            self._flat_to_grid_index(flat_idx=flat_idx, grid_shape=grid_shape)
+            for flat_idx in selected
+        ]
+
+    def _sample_grid_index(self, grid_shape):
+        total = int(np.prod(grid_shape))
+        return self._flat_to_grid_index(
+            flat_idx=int(self.R.randint(total)),
+            grid_shape=grid_shape,
+        )
 
     def _neighbors(self, grid_index, grid_shape):
         neighbors = []
@@ -332,20 +395,12 @@ class FillPatchGroupsB:
 
 class RandomNonOverlappingPatchesB(_PatchSamplerB):
     def _sample_grid_indices(self, grid_shape, count):
-        grid_indices = self._all_grid_indices(grid_shape)
-        chosen_positions = self.R.choice(
-            len(grid_indices),
-            size=count,
-            replace=False,
-        )
-        return [grid_indices[int(pos)] for pos in chosen_positions]
+        return self._sample_unique_grid_indices(grid_shape, count)
 
 
 class AdjacentPatchesB(_PatchSamplerB):
     def _sample_grid_indices(self, grid_shape, count):
-        grid_indices = self._all_grid_indices(grid_shape)
-        start_idx = self.R.randint(len(grid_indices))
-        selected = [grid_indices[start_idx]]
+        selected = [self._sample_grid_index(grid_shape)]
         selected_set = {selected[0]}
         frontier = {
             neighbor
