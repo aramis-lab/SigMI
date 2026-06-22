@@ -592,33 +592,35 @@ def _minimal_cfg(scipy_lazy: bool):
                     },
                     "patch_size": [8, 8, 8],
                     "deformation_augmentation_joint": {
-                        "enabled": False,
+                        "affine": {
+                            "enabled": False,
+                            "rotation": {
+                                "enabled": True,
+                                "sigma_multiplier": 0.174533,
+                            },
+                            "scaling": {
+                                "enabled": True,
+                                "sigma_multiplier": 0.08,
+                            },
+                            "shear": {
+                                "enabled": True,
+                                "sigma_multiplier": 0.04,
+                            },
+                            "translation": {
+                                "enabled": True,
+                                "sigma_multiplier": 3.0,
+                            },
+                        },
+                        "non_linear": {
+                            "enabled": False,
+                            "sigma_multiplier": 2.0,
+                            "n_control_points": [4, 4, 4],
+                        },
                         "deform_schedule": {
                             "alpha": 0.3,
                             "sigma_min": 0.05,
                             "sigma_max": 1.0,
                             "shape": "log_uniform",
-                        },
-                        "rotation": {
-                            "enabled": True,
-                            "sigma_multiplier": 0.174533,
-                        },
-                        "scaling": {
-                            "enabled": True,
-                            "sigma_multiplier": 0.08,
-                        },
-                        "shear": {
-                            "enabled": True,
-                            "sigma_multiplier": 0.04,
-                        },
-                        "translation": {
-                            "enabled": True,
-                            "sigma_multiplier": 3.0,
-                        },
-                        "non_linear": {
-                            "enabled": True,
-                            "sigma_multiplier": 2.0,
-                            "n_control_points": [4, 4, 4],
                         },
                         "mode": "bilinear",
                         "padding_mode": "border",
@@ -1093,7 +1095,7 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
 
 def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.deformation_augmentation_joint.enabled = True
+    cfg.data.processing.deformation_augmentation_joint.affine.enabled = True
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1127,6 +1129,7 @@ def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
         sigma_min=1.0,
         sigma_max=1.0,
         schedule="uniform",
+        affine_enabled=True,
         rotation_enabled=False,
         rotation_sigma_multiplier=0.0,
         scaling_enabled=False,
@@ -1180,6 +1183,7 @@ def test_deformation_aug_zero_sigma_adds_no_identity_transform():
         sigma_min=1.0,
         sigma_max=1.0,
         schedule="uniform",
+        affine_enabled=True,
         rotation_enabled=True,
         rotation_sigma_multiplier=1.0,
         scaling_enabled=True,
@@ -1221,6 +1225,7 @@ def test_deformation_aug_failed_sampling_leaves_pair_undeformed():
         sigma_min=1.0,
         sigma_max=1.0,
         schedule="uniform",
+        affine_enabled=True,
         rotation_enabled=False,
         rotation_sigma_multiplier=0.0,
         scaling_enabled=False,

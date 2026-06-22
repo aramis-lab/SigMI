@@ -231,6 +231,7 @@ class RandDeformationAugmentedPositivePaird(
         sigma_min,
         sigma_max,
         schedule,
+        affine_enabled,
         rotation_enabled,
         rotation_sigma_multiplier,
         scaling_enabled,
@@ -262,6 +263,7 @@ class RandDeformationAugmentedPositivePaird(
         self.sigma_min = float(sigma_min)
         self.sigma_max = float(sigma_max)
         self.schedule = str(schedule)
+        self.affine_enabled = bool(affine_enabled)
         self.rotation_enabled = bool(rotation_enabled)
         self.rotation_sigma_multiplier = float(rotation_sigma_multiplier)
         self.scaling_enabled = bool(scaling_enabled)
@@ -350,31 +352,34 @@ class RandDeformationAugmentedPositivePaird(
         translate_width = self.translation_sigma_multiplier * sigma
         non_linear_width = self.non_linear_sigma_multiplier * sigma
         apply_linear = (
-            (self.rotation_enabled and rotate_width > 0.0)
-            or (self.scaling_enabled and scale_width > 0.0)
-            or (self.shear_enabled and shear_width > 0.0)
-            or (self.translation_enabled and translate_width > 0.0)
+            self.affine_enabled
+            and (
+                (self.rotation_enabled and rotate_width > 0.0)
+                or (self.scaling_enabled and scale_width > 0.0)
+                or (self.shear_enabled and shear_width > 0.0)
+                or (self.translation_enabled and translate_width > 0.0)
+            )
         )
         apply_non_linear = self.non_linear_enabled and non_linear_width > 0.0
 
         rotate = (
             tuple(float(v) for v in self.R.uniform(-rotate_width, rotate_width, 3))
-            if self.rotation_enabled
+            if self.affine_enabled and self.rotation_enabled
             else (0.0, 0.0, 0.0)
         )
         scale = (
             tuple(float(v) for v in self.R.uniform(1.0 - scale_width, 1.0 + scale_width, 3))
-            if self.scaling_enabled
+            if self.affine_enabled and self.scaling_enabled
             else (1.0, 1.0, 1.0)
         )
         shear = (
             tuple(float(v) for v in self.R.uniform(-shear_width, shear_width, 6))
-            if self.shear_enabled
+            if self.affine_enabled and self.shear_enabled
             else (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
         )
         translate = (
             tuple(float(v) for v in self.R.uniform(-translate_width, translate_width, 3))
-            if self.translation_enabled
+            if self.affine_enabled and self.translation_enabled
             else (0.0, 0.0, 0.0)
         )
         control_points = (

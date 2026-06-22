@@ -82,20 +82,22 @@ def _get_negative_indices_transform(cfg):
 
 def _get_deformation_augmentation_transform(cfg, image_keys):
     aug_cfg = cfg.data.processing.deformation_augmentation_joint
+    affine_cfg = aug_cfg.affine
     return RandDeformationAugmentedPositivePaird(
         keys=image_keys,
         alpha=aug_cfg.deform_schedule.alpha,
         sigma_min=aug_cfg.deform_schedule.sigma_min,
         sigma_max=aug_cfg.deform_schedule.sigma_max,
         schedule=aug_cfg.deform_schedule.shape,
-        rotation_enabled=aug_cfg.rotation.enabled,
-        rotation_sigma_multiplier=aug_cfg.rotation.sigma_multiplier,
-        scaling_enabled=aug_cfg.scaling.enabled,
-        scaling_sigma_multiplier=aug_cfg.scaling.sigma_multiplier,
-        shear_enabled=aug_cfg.shear.enabled,
-        shear_sigma_multiplier=aug_cfg.shear.sigma_multiplier,
-        translation_enabled=aug_cfg.translation.enabled,
-        translation_sigma_multiplier=aug_cfg.translation.sigma_multiplier,
+        affine_enabled=affine_cfg.enabled,
+        rotation_enabled=affine_cfg.rotation.enabled,
+        rotation_sigma_multiplier=affine_cfg.rotation.sigma_multiplier,
+        scaling_enabled=affine_cfg.scaling.enabled,
+        scaling_sigma_multiplier=affine_cfg.scaling.sigma_multiplier,
+        shear_enabled=affine_cfg.shear.enabled,
+        shear_sigma_multiplier=affine_cfg.shear.sigma_multiplier,
+        translation_enabled=affine_cfg.translation.enabled,
+        translation_sigma_multiplier=affine_cfg.translation.sigma_multiplier,
         non_linear_enabled=aug_cfg.non_linear.enabled,
         non_linear_sigma_multiplier=aug_cfg.non_linear.sigma_multiplier,
         control_grid_shape=OmegaConf.to_container(
@@ -586,7 +588,8 @@ def get_train_ds(
             lazy=True,
         ),
     ]
-    if cfg.data.processing.deformation_augmentation_joint.enabled:
+    deform_cfg = cfg.data.processing.deformation_augmentation_joint
+    if deform_cfg.affine.enabled or deform_cfg.non_linear.enabled:
         post.append(_get_deformation_augmentation_transform(cfg, image_keys))
     post.extend(
         [

@@ -4,7 +4,7 @@ val_batch_size: 32
 
 train_loader_kwargs:
   batch_size: ${oc.eval:${train.micro_batch_size} // ${data.processing.patching.count}}
-  num_workers: 24
+  num_workers: 16
   pin_memory: true
   persistent_workers: true
   # num_workers: 0

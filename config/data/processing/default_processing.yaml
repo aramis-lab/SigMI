@@ -2,12 +2,16 @@ grouping:
   group_size: 16
 
 patching:
-  count: 4
-  strategy: random_non_overlapping # random_non_overlapping | adjacent
+  count: 16
+  strategy: adjacent # random_non_overlapping | adjacent
   fill_mode: duplicate # duplicate | leave_empty
   count_bins: # numbers below computed for romain's synthetic data
-    # - count: 8
-    #   upper: ${oc.eval:"1.87 if ${data.processing.precache.crop_foreground.enabled} else 2.48"}
+    # - count: 32
+    #   upper: ${oc.eval:"1.15 if ${data.processing.precache.crop_foreground.enabled} else 1.52"}
+    - count: 16
+      upper: ${oc.eval:"1.35 if ${data.processing.precache.crop_foreground.enabled} else 1.72"}
+    - count: 8
+      upper: ${oc.eval:"1.87 if ${data.processing.precache.crop_foreground.enabled} else 2.48"}
     - count: 4
       upper: ${oc.eval:"1.98 if ${data.processing.precache.crop_foreground.enabled} else 2.60"}
     - count: 2
@@ -16,30 +20,29 @@ patching:
       upper: 8.0
 
 deformation_augmentation_joint:
-  # positive-pair deformation runs after patch/shared spatial augs and before EnsureTyped.
-  # labels and negative-index construction are unchanged; deformed pairs remain positives.
-  enabled: true
+  affine:
+    enabled: true
+    rotation:
+      enabled: true
+      sigma_multiplier: 0.261799 # angle at sigma = 1; 15 deg in radians
+    scaling:
+      enabled: true
+      sigma_multiplier: 0.1 # relative scaling at sigma = 1
+    shear:
+      enabled: true
+      sigma_multiplier: 0.1 # slant at sigma = 1; 0.1 means roughly 1 voxel shift at 10 voxels from center
+    translation:
+      enabled: true
+      sigma_multiplier: 3.0 # translation in voxels at sigma=1.0
+  non_linear:
+    enabled: true
+    sigma_multiplier: 2.0 # control-point displacement std in voxels at sigma=1.0
+    n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
   deform_schedule:
     alpha: 0.3 # percentage of samples without deformation augmentation
     sigma_min: 0.01 # lower smooth-deformation scale when sampling nonzero sigma
     sigma_max: 1.0 # upper smooth-deformation scale; multipliers below define real units
     shape: uniform # log_uniform | uniform
-  rotation:
-    enabled: true
-    sigma_multiplier: 0.261799 # angle at sigma = 1; 15 deg in radians
-  scaling:
-    enabled: true
-    sigma_multiplier: 0.1 # relative scaling at sigma = 1
-  shear:
-    enabled: true
-    sigma_multiplier: 0.1 # slant at sigma = 1; 0.1 means roughly 1 voxel shift at 10 voxels from center
-  translation:
-    enabled: true
-    sigma_multiplier: 3.0 # translation in voxels at sigma=1.0
-  non_linear:
-    enabled: true
-    sigma_multiplier: 2.0 # control-point displacement std in voxels at sigma=1.0
-    n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
   mode: bilinear # interpolation mode for the deformed side
   padding_mode: border # samples outside the patch use edge values
   overlap_check:
@@ -79,8 +82,8 @@ spacing:
         - [8.0, 8.0, 8.0]
       group_equal: true
     cont:
-      pixdim_min: [0.05, 0.05, 0.05]
-      pixdim_max: [8.0, 8.0, 8.0]
+      pixdim_min: [0.5, 0.5, 0.5]
+      pixdim_max: [2.0, 2.0, 2.0]
       group_equal: true
       isotropic: true
   val:
