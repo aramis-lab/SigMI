@@ -38,7 +38,6 @@ from monai_npy.nonlinear import (
     BSplineFreeFormDeformationd,
     evaluate_bspline_displacement,
 )
-from data.transforms import RandGaussianBSplineFreeFormDeformationd
 from tests.conftest import make_metatensor
 
 
@@ -444,23 +443,6 @@ class TestNonlinearBSplineLazy:
             rtol=self.ATL,
         )
 
-    def test_random_gaussian_bspline_samples_shared_control_points(self, rng):
-        img = make_metatensor((1, 16, 16, 16), rng=rng)
-        tf = RandGaussianBSplineFreeFormDeformationd(
-            KEYS,
-            control_grid_shape=[5, 5, 5],
-            sigma=0.2,
-            prob=1.0,
-            lazy=True,
-        )
-        tf.set_random_state(seed=17)
-        sample = tf({"img": img.clone()})
-        pending = sample["img"].pending_operations[-1]
-        control_points = pending["extra_info"]["control_points"]
-
-        assert control_points.shape == (3, 5, 5, 5)
-        assert not np.allclose(control_points, 0.0)
-        assert abs(float(control_points.mean())) < 0.1
 
     def test_bspline_displacement_matches_scipy_cubic_coordinates(self):
         control_points = _smooth_control_points(scale=1.0)

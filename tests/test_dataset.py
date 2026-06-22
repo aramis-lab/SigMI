@@ -24,6 +24,7 @@ import torch
 import monai.transforms as mT
 from monai.data import MetaTensor
 from monai.utils import TraceKeys
+from monai_npy.nonlinear import BSplineFreeFormDeformationd
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, default_collate
 from torchdata.stateful_dataloader import StatefulDataLoader
@@ -50,6 +51,7 @@ from data.transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     FixedDiscreteSpacingGroupedB,
+    JointDeformationParams,
     RandomContinuousSpacingGroupedB,
     RandomNonOverlappingPatchesB,
     RandDeformationAugmentedPositivePaird,
@@ -1260,6 +1262,136 @@ def test_deformation_aug_failed_sampling_leaves_pair_undeformed():
     assert transformed["deform_mean_tried_overlap"].item() < 1.0
     assert len(transformed["c1"].pending_operations) == 0
     assert len(transformed["c2"].pending_operations) == 0
+
+
+def _fixed_deformation_transform(lazy=False):
+    return RandDeformationAugmentedPositivePaird(
+        keys=["c1", "c2"],
+        alpha=0.0,
+        sigma_min=1.0,
+        sigma_max=1.0,
+        schedule="uniform",
+        affine_enabled=True,
+        rotation_enabled=True,
+        rotation_sigma_multiplier=1.0,
+        scaling_enabled=True,
+        scaling_sigma_multiplier=1.0,
+        shear_enabled=True,
+        shear_sigma_multiplier=1.0,
+        translation_enabled=True,
+        translation_sigma_multiplier=1.0,
+        non_linear_enabled=True,
+        non_linear_sigma_multiplier=1.0,
+        control_grid_shape=[4, 4, 4],
+        overlap_threshold=0.0,
+        overlap_grid_stride=2,
+        max_resample_attempts=1,
+        mode="bilinear",
+        padding_mode="border",
+        lazy=lazy,
+    )
+
+
+def _fixed_deformation_sample(rng):
+    return {
+        "c1": make_metatensor((1, 10, 11, 12), rng=rng),
+        "c2": make_metatensor((1, 10, 11, 12), rng=rng),
+        "label": "kept",
+    }
+
+
+def _fixed_deformation_params(apply_linear, apply_non_linear):
+    control_points = np.zeros((3, 4, 4, 4), dtype=np.float32)
+    control_points[0] = 0.15
+    control_points[1] = -0.10
+    control_points[2] = 0.05
+    return JointDeformationParams(
+        sigma=1.0,
+        key_idx=1,
+        apply_linear=apply_linear,
+        apply_non_linear=apply_non_linear,
+        rotate=(0.06, -0.04, 0.03),
+        scale=(1.03, 0.97, 1.01),
+        shear=(0.015, -0.01, 0.005, 0.012, -0.008, 0.004),
+        translate=(0.25, -0.20, 0.15),
+        control_points=control_points,
+        overlap=1.0,
+    )
+
+
+def _assert_pair_tensors_close(actual, expected):
+    assert actual["label"] == expected["label"]
+    torch.testing.assert_close(actual["c1"].as_tensor(), expected["c1"].as_tensor())
+    torch.testing.assert_close(
+        actual["c2"].as_tensor(),
+        expected["c2"].as_tensor(),
+        atol=1e-5,
+        rtol=1e-5,
+    )
+
+
+def test_deformation_aug_fixed_affine_matches_fixed_monai_affine(rng):
+    sample = _fixed_deformation_sample(rng)
+    params = _fixed_deformation_params(apply_linear=True, apply_non_linear=False)
+    transform = _fixed_deformation_transform(lazy=False)
+
+    actual = transform.apply_deformation(deepcopy(sample), params, lazy=False)
+    expected = mT.Affined(
+        keys=["c2"],
+        rotate_params=params.rotate,
+        scale_params=params.scale,
+        shear_params=params.shear,
+        translate_params=params.translate,
+        mode=transform.mode,
+        padding_mode=transform.padding_mode,
+        lazy=False,
+    )(deepcopy(sample), lazy=False)
+
+    _assert_pair_tensors_close(actual, expected)
+
+
+def test_deformation_aug_fixed_nonlinear_matches_fixed_bspline(rng):
+    sample = _fixed_deformation_sample(rng)
+    params = _fixed_deformation_params(apply_linear=False, apply_non_linear=True)
+    transform = _fixed_deformation_transform(lazy=False)
+
+    actual = transform.apply_deformation(deepcopy(sample), params, lazy=False)
+    expected = BSplineFreeFormDeformationd(
+        keys=["c2"],
+        control_points=params.control_points,
+        mode=transform.mode,
+        padding_mode=transform.padding_mode,
+        lazy=False,
+    )(deepcopy(sample), lazy=False)
+
+    _assert_pair_tensors_close(actual, expected)
+
+
+def test_deformation_aug_fixed_affine_nonlinear_matches_fixed_monai_chain(rng):
+    sample = _fixed_deformation_sample(rng)
+    params = _fixed_deformation_params(apply_linear=True, apply_non_linear=True)
+    transform = _fixed_deformation_transform(lazy=False)
+
+    actual = transform.apply_deformation(deepcopy(sample), params, lazy=False)
+    expected = mT.Affined(
+        keys=["c2"],
+        rotate_params=params.rotate,
+        scale_params=params.scale,
+        shear_params=params.shear,
+        translate_params=params.translate,
+        mode=transform.mode,
+        padding_mode=transform.padding_mode,
+        lazy=False,
+    )(deepcopy(sample), lazy=False)
+    expected = BSplineFreeFormDeformationd(
+        keys=["c2"],
+        control_points=params.control_points,
+        mode=transform.mode,
+        padding_mode=transform.padding_mode,
+        lazy=False,
+    )(expected, lazy=False)
+
+    _assert_pair_tensors_close(actual, expected)
 
 
 def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
