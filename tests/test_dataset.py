@@ -23,6 +23,7 @@ import pytest
 import torch
 import monai.transforms as mT
 from monai.data import MetaTensor
+from monai.utils import TraceKeys
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader, default_collate
 from torchdata.stateful_dataloader import StatefulDataLoader
@@ -51,7 +52,7 @@ from data.transforms import (
     FixedDiscreteSpacingGroupedB,
     RandomContinuousSpacingGroupedB,
     RandomNonOverlappingPatchesB,
-    RandGaussianBSplineFreeFormDeformationd,
+    RandDeformationAugmentedPositivePaird,
     SpacingB,
 )
 from data.wrappers import RepeatedDataset
@@ -590,6 +591,43 @@ def _minimal_cfg(scipy_lazy: bool):
                         },
                     },
                     "patch_size": [8, 8, 8],
+                    "deformation_augmentation_joint": {
+                        "enabled": False,
+                        "deform_schedule": {
+                            "alpha": 0.3,
+                            "sigma_min": 0.05,
+                            "sigma_max": 1.0,
+                            "shape": "log_uniform",
+                        },
+                        "rotation": {
+                            "enabled": True,
+                            "sigma_multiplier": 0.174533,
+                        },
+                        "scaling": {
+                            "enabled": True,
+                            "sigma_multiplier": 0.08,
+                        },
+                        "shear": {
+                            "enabled": True,
+                            "sigma_multiplier": 0.04,
+                        },
+                        "translation": {
+                            "enabled": True,
+                            "sigma_multiplier": 3.0,
+                        },
+                        "non_linear": {
+                            "enabled": True,
+                            "sigma_multiplier": 2.0,
+                            "n_control_points": [4, 4, 4],
+                        },
+                        "mode": "bilinear",
+                        "padding_mode": "border",
+                        "overlap_check": {
+                            "threshold": 0.7,
+                            "grid_stride": 2,
+                            "max_attempts": 32,
+                        },
+                    },
                     "train_aug": {
                         "non_spatial_sampling": "independent",
                         "flip": {"prob": 0.0},
@@ -1053,11 +1091,9 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     assert tuple(transforms[affine_index].keys) == ("c1", "c2")
 
 
-def test_train_aug_keeps_bspline_ffd_out_of_pipeline(tmp_path, monkeypatch):
+def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.train_aug.bspline_ffd.enabled = True
-    cfg.data.processing.train_aug.bspline_ffd.prob = 1.0
-    cfg.data.processing.train_aug.bspline_ffd.sigma = 0.1
+    cfg.data.processing.deformation_augmentation_joint.enabled = True
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1069,10 +1105,156 @@ def test_train_aug_keeps_bspline_ffd_out_of_pipeline(tmp_path, monkeypatch):
     )
 
     transforms = ds.post_transform.transforms
-    assert not any(
-        isinstance(transform, RandGaussianBSplineFreeFormDeformationd)
-        for transform in transforms
+    deform_index = next(
+        i
+        for i, transform in enumerate(transforms)
+        if isinstance(transform, RandDeformationAugmentedPositivePaird)
     )
+    ensure_typed_index = next(
+        i
+        for i, transform in enumerate(transforms)
+        if isinstance(transform, mT.EnsureTyped)
+    )
+
+    assert deform_index == ensure_typed_index - 1
+    assert transforms[deform_index].lazy
+
+
+def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
+    transform = RandDeformationAugmentedPositivePaird(
+        keys=["c1", "c2"],
+        alpha=0.0,
+        sigma_min=1.0,
+        sigma_max=1.0,
+        schedule="uniform",
+        rotation_enabled=False,
+        rotation_sigma_multiplier=0.0,
+        scaling_enabled=False,
+        scaling_sigma_multiplier=0.0,
+        shear_enabled=False,
+        shear_sigma_multiplier=0.0,
+        translation_enabled=True,
+        translation_sigma_multiplier=1.0,
+        non_linear_enabled=False,
+        non_linear_sigma_multiplier=0.0,
+        control_grid_shape=[4, 4, 4],
+        overlap_threshold=0.0,
+        overlap_grid_stride=2,
+        max_resample_attempts=1,
+        mode="bilinear",
+        padding_mode="border",
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+    sample = {
+        "c1": make_metatensor((1, 8, 8, 8)),
+        "c2": make_metatensor((1, 8, 8, 8)),
+        "neg_indices": torch.tensor([1]),
+    }
+
+    transformed = transform(sample)
+
+    assert transformed["neg_indices"].tolist() == [1]
+    assert transformed["deform_sigma"].item() == pytest.approx(1.0)
+    assert transformed["deform_key_idx"].item() in [0, 1]
+    assert 0.0 <= transformed["deform_overlap"].item() <= 1.0
+    assert transformed["deform_n_attempts"].item() == pytest.approx(1.0)
+    assert transformed["deform_failed"].item() == pytest.approx(0.0)
+    assert transformed["deform_mean_tried_overlap"].item() == pytest.approx(
+        transformed["deform_overlap"].item()
+    )
+    pending_counts = [
+        len(transformed["c1"].pending_operations),
+        len(transformed["c2"].pending_operations),
+    ]
+    assert sorted(pending_counts) == [0, 1]
+    deformed_key = ["c1", "c2"][transformed["deform_key_idx"].item()]
+    pending_op = transformed[deformed_key].pending_operations[0]
+    assert pending_op[TraceKeys.CLASS_NAME] != "BSplineFreeFormDeformationd"
+
+
+def test_deformation_aug_zero_sigma_adds_no_identity_transform():
+    transform = RandDeformationAugmentedPositivePaird(
+        keys=["c1", "c2"],
+        alpha=1.0,
+        sigma_min=1.0,
+        sigma_max=1.0,
+        schedule="uniform",
+        rotation_enabled=True,
+        rotation_sigma_multiplier=1.0,
+        scaling_enabled=True,
+        scaling_sigma_multiplier=1.0,
+        shear_enabled=True,
+        shear_sigma_multiplier=1.0,
+        translation_enabled=True,
+        translation_sigma_multiplier=1.0,
+        non_linear_enabled=True,
+        non_linear_sigma_multiplier=1.0,
+        control_grid_shape=[4, 4, 4],
+        overlap_threshold=0.0,
+        overlap_grid_stride=2,
+        max_resample_attempts=1,
+        mode="bilinear",
+        padding_mode="border",
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+    sample = {
+        "c1": make_metatensor((1, 8, 8, 8)),
+        "c2": make_metatensor((1, 8, 8, 8)),
+    }
+
+    transformed = transform(sample)
+
+    assert transformed["deform_sigma"].item() == pytest.approx(0.0)
+    assert transformed["deform_n_attempts"].item() == pytest.approx(1.0)
+    assert transformed["deform_failed"].item() == pytest.approx(0.0)
+    assert transformed["deform_mean_tried_overlap"].item() == pytest.approx(1.0)
+    assert len(transformed["c1"].pending_operations) == 0
+    assert len(transformed["c2"].pending_operations) == 0
+
+
+def test_deformation_aug_failed_sampling_leaves_pair_undeformed():
+    transform = RandDeformationAugmentedPositivePaird(
+        keys=["c1", "c2"],
+        alpha=0.0,
+        sigma_min=1.0,
+        sigma_max=1.0,
+        schedule="uniform",
+        rotation_enabled=False,
+        rotation_sigma_multiplier=0.0,
+        scaling_enabled=False,
+        scaling_sigma_multiplier=0.0,
+        shear_enabled=False,
+        shear_sigma_multiplier=0.0,
+        translation_enabled=True,
+        translation_sigma_multiplier=10.0,
+        non_linear_enabled=False,
+        non_linear_sigma_multiplier=0.0,
+        control_grid_shape=[4, 4, 4],
+        overlap_threshold=1.0,
+        overlap_grid_stride=2,
+        max_resample_attempts=3,
+        mode="bilinear",
+        padding_mode="border",
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+    sample = {
+        "c1": make_metatensor((1, 8, 8, 8)),
+        "c2": make_metatensor((1, 8, 8, 8)),
+    }
+
+    transformed = transform(sample)
+
+    assert transformed["deform_sigma"].item() == pytest.approx(0.0)
+    assert transformed["deform_key_idx"].item() == -1
+    assert transformed["deform_overlap"].item() == pytest.approx(0.0)
+    assert transformed["deform_n_attempts"].item() == pytest.approx(3.0)
+    assert transformed["deform_failed"].item() == pytest.approx(1.0)
+    assert transformed["deform_mean_tried_overlap"].item() < 1.0
+    assert len(transformed["c1"].pending_operations) == 0
+    assert len(transformed["c2"].pending_operations) == 0
 
 
 def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):

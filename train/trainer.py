@@ -222,6 +222,28 @@ class DiscriminatorTrainer(L.LightningModule):
             f"Unsupported discriminator architecture: {self.discriminator.architecture}"
         )
 
+    def _log_deformation_stats(self, batch, batch_size):
+        if "deform_n_attempts" not in batch:
+            return
+
+        deform_failed = batch["deform_failed"].float()
+        self.log_dict(
+            {
+                "train/deform_n_attempts": batch["deform_n_attempts"].float().mean(),
+                "train/deform_failure_rate": deform_failed.mean(),
+                "train/deform_overlap": batch["deform_overlap"].float().mean(),
+                "train/deform_mean_tried_overlap": (
+                    batch["deform_mean_tried_overlap"].float().mean()
+                ),
+                "train/deform_sigma": batch["deform_sigma"].float().mean(),
+            },
+            on_step=True,
+            on_epoch=False,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+
     def _maybe_log_batch_viz(
         self,
         batch,
@@ -382,6 +404,7 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        self._log_deformation_stats(batch=batch, batch_size=batch_size)
 
         self._maybe_log_batch_viz(
             batch=batch,

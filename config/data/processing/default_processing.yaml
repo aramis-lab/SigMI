@@ -15,6 +15,38 @@ patching:
     - count: 1
       upper: 8.0
 
+deformation_augmentation_joint:
+  # positive-pair deformation runs after patch/shared spatial augs and before EnsureTyped.
+  # labels and negative-index construction are unchanged; deformed pairs remain positives.
+  enabled: true
+  deform_schedule:
+    alpha: 0.3 # percentage of samples without deformation augmentation
+    sigma_min: 0.01 # lower smooth-deformation scale when sampling nonzero sigma
+    sigma_max: 1.0 # upper smooth-deformation scale; multipliers below define real units
+    shape: uniform # log_uniform | uniform
+  rotation:
+    enabled: true
+    sigma_multiplier: 0.261799 # angle at sigma = 1; 15 deg in radians
+  scaling:
+    enabled: true
+    sigma_multiplier: 0.1 # relative scaling at sigma = 1
+  shear:
+    enabled: true
+    sigma_multiplier: 0.1 # slant at sigma = 1; 0.1 means roughly 1 voxel shift at 10 voxels from center
+  translation:
+    enabled: true
+    sigma_multiplier: 3.0 # translation in voxels at sigma=1.0
+  non_linear:
+    enabled: true
+    sigma_multiplier: 2.0 # control-point displacement std in voxels at sigma=1.0
+    n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
+  mode: bilinear # interpolation mode for the deformed side
+  padding_mode: border # samples outside the patch use edge values
+  overlap_check:
+    threshold: 0.7 # reject params when fewer sampled grid points stay in patch
+    grid_stride: 4 # lowres coord grid used for overlap computation
+    max_attempts: 8 # if no valid deform after this, leave undeformed
+
 neg_construction: # applied within groups
   mode: all # derange | random | all
   random:

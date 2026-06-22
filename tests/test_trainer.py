@@ -325,6 +325,38 @@ def test_compute_loss_allows_absent_discriminator_loss():
     )
 
 
+def test_training_logs_deformation_stats():
+    trainer = DiscriminatorTrainer(
+        cfg=_trainer_cfg(),
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+    logged = {}
+
+    def capture_log_dict(values, **kwargs):
+        logged.update(values)
+
+    trainer.log_dict = capture_log_dict
+    batch = {
+        "deform_n_attempts": torch.tensor([1.0, 2.0]),
+        "deform_failed": torch.tensor([0.0, 1.0]),
+        "deform_overlap": torch.tensor([0.8, 0.0]),
+        "deform_mean_tried_overlap": torch.tensor([0.8, 0.6]),
+        "deform_sigma": torch.tensor([1.0, 0.0]),
+    }
+
+    trainer._log_deformation_stats(batch=batch, batch_size=2)
+
+    assert set(logged) == {
+        "train/deform_n_attempts",
+        "train/deform_failure_rate",
+        "train/deform_overlap",
+        "train/deform_mean_tried_overlap",
+        "train/deform_sigma",
+    }
+    torch.testing.assert_close(logged["train/deform_n_attempts"], torch.tensor(1.5))
+    torch.testing.assert_close(logged["train/deform_failure_rate"], torch.tensor(0.5))
+
+
 def test_siglip_prediction_uses_logits_with_existing_negative_indices():
     discriminator = FakeSiglipDiscriminator()
     trainer = DiscriminatorTrainer(

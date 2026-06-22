@@ -20,6 +20,7 @@ from data.transforms import (
     FillPatchGroupsB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
+    RandDeformationAugmentedPositivePaird,
     RandomNonOverlappingPatchesB,
     SpacingB,
     FixedDiscreteSpacingGroupedB,
@@ -76,6 +77,37 @@ def _get_negative_indices_transform(cfg):
         )
     raise ValueError(
         f"Unsupported negative construction mode: {neg_construction_cfg.mode}"
+    )
+
+
+def _get_deformation_augmentation_transform(cfg, image_keys):
+    aug_cfg = cfg.data.processing.deformation_augmentation_joint
+    return RandDeformationAugmentedPositivePaird(
+        keys=image_keys,
+        alpha=aug_cfg.deform_schedule.alpha,
+        sigma_min=aug_cfg.deform_schedule.sigma_min,
+        sigma_max=aug_cfg.deform_schedule.sigma_max,
+        schedule=aug_cfg.deform_schedule.shape,
+        rotation_enabled=aug_cfg.rotation.enabled,
+        rotation_sigma_multiplier=aug_cfg.rotation.sigma_multiplier,
+        scaling_enabled=aug_cfg.scaling.enabled,
+        scaling_sigma_multiplier=aug_cfg.scaling.sigma_multiplier,
+        shear_enabled=aug_cfg.shear.enabled,
+        shear_sigma_multiplier=aug_cfg.shear.sigma_multiplier,
+        translation_enabled=aug_cfg.translation.enabled,
+        translation_sigma_multiplier=aug_cfg.translation.sigma_multiplier,
+        non_linear_enabled=aug_cfg.non_linear.enabled,
+        non_linear_sigma_multiplier=aug_cfg.non_linear.sigma_multiplier,
+        control_grid_shape=OmegaConf.to_container(
+            aug_cfg.non_linear.n_control_points,
+            resolve=True,
+        ),
+        overlap_threshold=aug_cfg.overlap_check.threshold,
+        overlap_grid_stride=aug_cfg.overlap_check.grid_stride,
+        max_resample_attempts=aug_cfg.overlap_check.max_attempts,
+        mode=aug_cfg.mode,
+        padding_mode=aug_cfg.padding_mode,
+        lazy=True,
     )
 
 
@@ -553,9 +585,15 @@ def get_train_ds(
             padding_mode=cfg.data.processing.train_aug.affine.padding_mode,
             lazy=True,
         ),
-        mT.EnsureTyped(image_keys, track_meta=False),
-        *_train_non_spatial_aug_transforms(cfg, image_keys),
     ]
+    if cfg.data.processing.deformation_augmentation_joint.enabled:
+        post.append(_get_deformation_augmentation_transform(cfg, image_keys))
+    post.extend(
+        [
+            mT.EnsureTyped(image_keys, track_meta=False),
+            *_train_non_spatial_aug_transforms(cfg, image_keys),
+        ]
+    )
 
     train_ds = BatchTransformDataset(
         base_dataset=base_ds,

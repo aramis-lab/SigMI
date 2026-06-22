@@ -1,9 +1,11 @@
 import copy
+from dataclasses import dataclass
 
 import numpy as np
 import torch
 from monai.data import MetaTensor
 from monai.transforms import (
+    Affined,
     Spacingd,
     MapTransform,
     RandomizableTransform,
@@ -11,7 +13,10 @@ from monai.transforms import (
     SpatialCropd,
 )
 from monai.utils.enums import PatchKeys
-from monai_npy.nonlinear import BSplineFreeFormDeformationd
+from monai_npy.nonlinear import (
+    BSplineFreeFormDeformationd,
+    evaluate_bspline_displacement,
+)
 
 
 def _copy_patch_sample(sample):
@@ -30,6 +35,68 @@ def _copy_patch_sample(sample):
                 value.push_pending_operation(copy.copy(operation))
         copied[key] = value
     return copied
+
+
+@dataclass
+class JointDeformationParams:
+    sigma: float
+    key_idx: int
+    apply_linear: bool
+    apply_non_linear: bool
+    rotate: tuple[float, float, float]
+    scale: tuple[float, float, float]
+    shear: tuple[float, float, float, float, float, float]
+    translate: tuple[float, float, float]
+    control_points: np.ndarray
+    overlap: float
+
+
+def _as_control_grid_shape(value):
+    if isinstance(value, int):
+        return (int(value), int(value), int(value))
+    values = tuple(int(v) for v in value)
+    assert len(values) == 3, f"n_control_points must have three values, got {values}"
+    return values
+
+
+def _rotation_matrix(angles):
+    rz, ry, rx = angles
+    cz, sz = np.cos(rz), np.sin(rz)
+    cy, sy = np.cos(ry), np.sin(ry)
+    cx, sx = np.cos(rx), np.sin(rx)
+    rot_z = np.asarray(
+        [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]],
+        dtype=np.float32,
+    )
+    rot_y = np.asarray(
+        [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]],
+        dtype=np.float32,
+    )
+    rot_x = np.asarray(
+        [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]],
+        dtype=np.float32,
+    )
+    return rot_z @ rot_y @ rot_x
+
+
+def _shear_matrix(shear):
+    return np.asarray(
+        [
+            [1.0, shear[0], shear[1]],
+            [shear[2], 1.0, shear[3]],
+            [shear[4], shear[5], 1.0],
+        ],
+        dtype=np.float32,
+    )
+
+
+def _sampled_grid(spatial_shape, stride):
+    axes = [
+        np.arange(0, axis_size, stride, dtype=np.float32)
+        for axis_size in spatial_shape
+    ]
+    coords = np.stack(np.meshgrid(*axes, indexing="ij"), axis=0)
+    return coords.reshape(3, -1)
 
 
 class AddGroupIndexB(RandomizableTransform):
@@ -152,6 +219,298 @@ class RandGaussianBSplineFreeFormDeformationd(
             lazy=self.lazy if lazy is None else lazy,
         )
         return transform(data)
+
+
+class RandDeformationAugmentedPositivePaird(
+    RandomizableTransform, MapTransform, LazyTransform
+):
+    def __init__(
+        self,
+        keys,
+        alpha,
+        sigma_min,
+        sigma_max,
+        schedule,
+        rotation_enabled,
+        rotation_sigma_multiplier,
+        scaling_enabled,
+        scaling_sigma_multiplier,
+        shear_enabled,
+        shear_sigma_multiplier,
+        translation_enabled,
+        translation_sigma_multiplier,
+        non_linear_enabled,
+        non_linear_sigma_multiplier,
+        control_grid_shape,
+        overlap_threshold,
+        overlap_grid_stride,
+        max_resample_attempts,
+        mode,
+        padding_mode,
+        allow_missing_keys: bool = False,
+        lazy: bool = False,
+    ):
+        """
+        deform exactly one side of an aligned positive pair.
+        sigma is drawn once per pair, then affine and ffd params share it.
+        """
+        RandomizableTransform.__init__(self)
+        MapTransform.__init__(self, keys, allow_missing_keys)
+        LazyTransform.__init__(self, lazy=lazy)
+
+        self.alpha = float(alpha)
+        self.sigma_min = float(sigma_min)
+        self.sigma_max = float(sigma_max)
+        self.schedule = str(schedule)
+        self.rotation_enabled = bool(rotation_enabled)
+        self.rotation_sigma_multiplier = float(rotation_sigma_multiplier)
+        self.scaling_enabled = bool(scaling_enabled)
+        self.scaling_sigma_multiplier = float(scaling_sigma_multiplier)
+        self.shear_enabled = bool(shear_enabled)
+        self.shear_sigma_multiplier = float(shear_sigma_multiplier)
+        self.translation_enabled = bool(translation_enabled)
+        self.translation_sigma_multiplier = float(translation_sigma_multiplier)
+        self.non_linear_enabled = bool(non_linear_enabled)
+        self.non_linear_sigma_multiplier = float(non_linear_sigma_multiplier)
+        self.control_grid_shape = _as_control_grid_shape(control_grid_shape)
+        self.overlap_threshold = float(overlap_threshold)
+        self.overlap_grid_stride = int(overlap_grid_stride)
+        self.max_resample_attempts = int(max_resample_attempts)
+        self.mode = mode
+        self.padding_mode = padding_mode
+
+        assert len(self.keys) == 2, (
+            f"deformation-augmented positives expect exactly two keys, got {self.keys}"
+        )
+        assert 0.0 <= self.alpha <= 1.0, f"alpha must be in [0, 1], got {self.alpha}"
+        assert self.sigma_min > 0.0, "sigma_min must be > 0 for smooth sampling"
+        assert self.sigma_max >= self.sigma_min, (
+            f"sigma_max must be >= sigma_min, got {self.sigma_max} < {self.sigma_min}"
+        )
+        assert self.schedule in ["log_uniform", "uniform"], (
+            f"unsupported deformation sigma schedule {self.schedule}"
+        )
+        assert all(v >= 4 for v in self.control_grid_shape), (
+            "cubic B-spline sampling requires at least four control points per axis"
+        )
+        assert 0.0 <= self.overlap_threshold <= 1.0, (
+            f"overlap_threshold must be in [0, 1], got {self.overlap_threshold}"
+        )
+        assert self.overlap_grid_stride >= 1, "overlap_grid_stride must be >= 1"
+        assert self.max_resample_attempts >= 1, "max_resample_attempts must be >= 1"
+
+    def _spatial_shape(self, sample):
+        shapes = []
+        for key in self.keys:
+            value = sample[key]
+            if isinstance(value, MetaTensor):
+                shape = tuple(int(v) for v in value.peek_pending_shape())
+            else:
+                shape = tuple(int(v) for v in value.shape[1:])
+            assert len(shape) == 3, (
+                f"deformation augmentation expects 3D image shape, got {shape}"
+            )
+            shapes.append(shape)
+
+        assert shapes[0] == shapes[1], (
+            f"deformation augmentation requires matching pair shapes, got {shapes}"
+        )
+        return shapes[0]
+
+    def _sample_sigma(self):
+        if self.R.rand() < self.alpha:
+            return 0.0
+        if self.schedule == "uniform":
+            return float(self.R.uniform(self.sigma_min, self.sigma_max))
+
+        log_min = np.log(self.sigma_min)
+        log_max = np.log(self.sigma_max)
+        return float(np.exp(self.R.uniform(log_min, log_max)))
+
+    def _sample_one_params(self, spatial_shape):
+        sigma = self._sample_sigma()
+        key_idx = int(self.R.randint(len(self.keys)))
+        if sigma == 0.0:
+            return JointDeformationParams(
+                sigma=sigma,
+                key_idx=key_idx,
+                apply_linear=False,
+                apply_non_linear=False,
+                rotate=(0.0, 0.0, 0.0),
+                scale=(1.0, 1.0, 1.0),
+                shear=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+                translate=(0.0, 0.0, 0.0),
+                control_points=np.zeros((3, *self.control_grid_shape), dtype=np.float32),
+                overlap=1.0,
+            )
+
+        rotate_width = self.rotation_sigma_multiplier * sigma
+        scale_width = self.scaling_sigma_multiplier * sigma
+        shear_width = self.shear_sigma_multiplier * sigma
+        translate_width = self.translation_sigma_multiplier * sigma
+        non_linear_width = self.non_linear_sigma_multiplier * sigma
+        apply_linear = (
+            (self.rotation_enabled and rotate_width > 0.0)
+            or (self.scaling_enabled and scale_width > 0.0)
+            or (self.shear_enabled and shear_width > 0.0)
+            or (self.translation_enabled and translate_width > 0.0)
+        )
+        apply_non_linear = self.non_linear_enabled and non_linear_width > 0.0
+
+        rotate = (
+            tuple(float(v) for v in self.R.uniform(-rotate_width, rotate_width, 3))
+            if self.rotation_enabled
+            else (0.0, 0.0, 0.0)
+        )
+        scale = (
+            tuple(float(v) for v in self.R.uniform(1.0 - scale_width, 1.0 + scale_width, 3))
+            if self.scaling_enabled
+            else (1.0, 1.0, 1.0)
+        )
+        shear = (
+            tuple(float(v) for v in self.R.uniform(-shear_width, shear_width, 6))
+            if self.shear_enabled
+            else (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        )
+        translate = (
+            tuple(float(v) for v in self.R.uniform(-translate_width, translate_width, 3))
+            if self.translation_enabled
+            else (0.0, 0.0, 0.0)
+        )
+        control_points = (
+            self.R.normal(
+                loc=0.0,
+                scale=non_linear_width,
+                size=(3, *self.control_grid_shape),
+            ).astype(np.float32)
+            if apply_non_linear
+            else np.zeros((3, *self.control_grid_shape), dtype=np.float32)
+        )
+        params = JointDeformationParams(
+            sigma=sigma,
+            key_idx=key_idx,
+            apply_linear=apply_linear,
+            apply_non_linear=apply_non_linear,
+            rotate=rotate,
+            scale=scale,
+            shear=shear,
+            translate=translate,
+            control_points=control_points,
+            overlap=0.0,
+        )
+        params.overlap = self.deformation_overlap(
+            spatial_shape=spatial_shape,
+            params=params,
+        )
+        return params
+
+    def sample_deformation_attempts(self, spatial_shape):
+        tried_params = []
+        for _ in range(self.max_resample_attempts):
+            params = self._sample_one_params(spatial_shape)
+            tried_params.append(params)
+            if params.overlap >= self.overlap_threshold:
+                return params, tried_params, False
+        return None, tried_params, True
+
+    def deformation_overlap(self, spatial_shape, params):
+        coords = _sampled_grid(
+            spatial_shape=spatial_shape,
+            stride=self.overlap_grid_stride,
+        )
+        if params.apply_non_linear:
+            displacement = evaluate_bspline_displacement(
+                control_points=params.control_points,
+                spatial_shape=spatial_shape,
+                coords=coords,
+            )
+        else:
+            displacement = np.zeros_like(coords)
+        deformed = coords + displacement
+        if params.apply_linear:
+            center = (
+                (np.asarray(spatial_shape, dtype=np.float32) - 1.0).reshape(3, 1)
+                / 2.0
+            )
+            linear = (
+                _rotation_matrix(params.rotate)
+                @ _shear_matrix(params.shear)
+                @ np.diag(np.asarray(params.scale, dtype=np.float32))
+            )
+            deformed = linear @ (deformed - center) + center
+            deformed = deformed + np.asarray(
+                params.translate,
+                dtype=np.float32,
+            ).reshape(3, 1)
+
+        upper = np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1)
+        inside = np.logical_and(deformed >= 0.0, deformed < upper).all(axis=0)
+        return float(inside.mean())
+
+    def apply_deformation(self, data, params, lazy=None):
+        if not params.apply_linear and not params.apply_non_linear:
+            return dict(data)
+
+        key = self.keys[params.key_idx]
+        lazy_ = self.lazy if lazy is None else lazy
+        d = dict(data)
+        if params.apply_linear:
+            affine = Affined(
+                keys=[key],
+                rotate_params=params.rotate,
+                scale_params=params.scale,
+                shear_params=params.shear,
+                translate_params=params.translate,
+                mode=self.mode,
+                padding_mode=self.padding_mode,
+                allow_missing_keys=self.allow_missing_keys,
+                lazy=lazy_,
+            )
+            d = affine(d, lazy=lazy_)
+        if params.apply_non_linear:
+            nonlinear = BSplineFreeFormDeformationd(
+                keys=[key],
+                control_points=params.control_points,
+                mode=self.mode,
+                padding_mode=self.padding_mode,
+                allow_missing_keys=self.allow_missing_keys,
+                lazy=lazy_,
+            )
+            d = nonlinear(d, lazy=lazy_)
+        return d
+
+    def __call__(self, data, lazy=None):
+        d = dict(data)
+        spatial_shape = self._spatial_shape(d)
+        params, tried_params, failed = self.sample_deformation_attempts(spatial_shape)
+        tried_overlaps = [params.overlap for params in tried_params]
+        n_attempts = len(tried_params)
+        mean_tried_overlap = float(np.mean(tried_overlaps))
+        if params is None:
+            d["deform_sigma"] = torch.as_tensor(0.0, dtype=torch.float32)
+            d["deform_key_idx"] = torch.as_tensor(-1, dtype=torch.long)
+            d["deform_overlap"] = torch.as_tensor(0.0, dtype=torch.float32)
+            d["deform_n_attempts"] = torch.as_tensor(n_attempts, dtype=torch.float32)
+            d["deform_failed"] = torch.as_tensor(1.0, dtype=torch.float32)
+            d["deform_mean_tried_overlap"] = torch.as_tensor(
+                mean_tried_overlap,
+                dtype=torch.float32,
+            )
+            return d
+
+        d["deform_sigma"] = torch.as_tensor(params.sigma, dtype=torch.float32)
+        d["deform_key_idx"] = torch.as_tensor(params.key_idx, dtype=torch.long)
+        d["deform_overlap"] = torch.as_tensor(params.overlap, dtype=torch.float32)
+        d["deform_n_attempts"] = torch.as_tensor(n_attempts, dtype=torch.float32)
+        d["deform_failed"] = torch.as_tensor(float(failed), dtype=torch.float32)
+        d["deform_mean_tried_overlap"] = torch.as_tensor(
+            mean_tried_overlap,
+            dtype=torch.float32,
+        )
+        if params.sigma == 0.0:
+            return d
+        d = self.apply_deformation(d, params, lazy=lazy)
+        return d
 
 
 class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
