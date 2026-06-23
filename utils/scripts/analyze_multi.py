@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-MPLCONFIGDIR = Path("/tmp") / f"miest-matplotlib-{os.getuid()}"
+MPLCONFIGDIR = Path("/tmp") / f"deepmi-matplotlib-{os.getuid()}"
 MPLCONFIGDIR.mkdir(exist_ok=True)
 os.environ.setdefault("MPLCONFIGDIR", str(MPLCONFIGDIR))
 

@@ -1,7 +1,7 @@
 [workspace]
 authors = ["NicoStellwag <nico.stellwag@gmail.com>"]
 channels = ["conda-forge"]
-name = "miest"
+name = "deepmi"
 platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 
@@ -33,9 +33,9 @@ cuda-driver-dev = "12.8.*" # libcuda stubs
 [activation.env]
 PYTHONNOUSERSITE = "1" # ignore user pypi packages
 PYTHONUNBUFFERED = "1" # more responsive slurm logs
-WANDB_DATA_DIR = "$WORK/miest/.wandb_data"
-WANDB_CACHE_DIR = "$WORK/miest/.wandb_cache"
-MPLCONFIGDIR = "$WORK/miest/.matplotlib"
+WANDB_DATA_DIR = "$WORK/deepmi/.wandb_data"
+WANDB_CACHE_DIR = "$WORK/deepmi/.wandb_cache"
+MPLCONFIGDIR = "$WORK/deepmi/.matplotlib"
 
 [pypi-dependencies]
 torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cu128" }

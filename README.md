@@ -1,4 +1,4 @@
-# MIEst
+# deepmi
 
 ## Installation and Setup
 
