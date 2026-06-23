@@ -1,6 +1,7 @@
 defaults:
   - cbr: default_cbr
   - km: default_km
+  - registration: default_registration
   - _self_
 
 split: val # val | test

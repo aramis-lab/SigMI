@@ -1,0 +1,11 @@
+defaults:
+  - dataset: synthetic
+  - metric: ssd
+  - solver: torch_affine
+  - _self_
+
+visualization:
+  max_samples: 4
+  step_indices: [0, 10, 25, 50, 79]
+
+wandb_tags: ["eval", "registration"]
