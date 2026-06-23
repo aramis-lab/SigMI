@@ -61,7 +61,7 @@ backend:
 
 precache:
   crop_foreground:
-    enabled: false
+    enabled: true
     source_key: segmentations
     margin: 0
 
