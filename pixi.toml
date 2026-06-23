@@ -57,6 +57,7 @@ torchdata = ">=0.11.0, <0.12"
 tabulate = ">=0.9.0, <0.10"
 pytest = ">=9.0.3, <10"
 psutil = ">=7.2.2, <8"
+composable-mapping = ">=0.1.4, <0.2"
 
 [target.osx-arm64.pypi-dependencies]
 torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cpu" }
