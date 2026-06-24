@@ -4,7 +4,8 @@ from tqdm import tqdm
 
 from eval.registration.datasets import RegistrationManifestDataset
 from eval.registration.metrics import build_metric
-from eval.registration.solvers import build_solver, evaluate_solution
+from eval.registration.solvers import build_solver
+from eval.registration.transforms import transform_points, tre_mm
 from eval.registration.visualization import (
     save_loss_curve,
     save_registration_slice,
@@ -14,6 +15,26 @@ from eval.registration.visualization import (
 from utils.offline_logging import write_csv, write_json
 
 logger = logging.getLogger(__name__)
+
+
+def evaluate_solution(sample, affine):
+    if "estimated_landmarks" in sample:
+        estimated = sample["estimated_landmarks"]
+    else:
+        estimated = transform_points(sample["reference_landmarks"], affine)
+    target = sample["target_landmarks"]
+    tre = tre_mm(
+        estimated_points=estimated,
+        target_points=target,
+        spacing_xyz=sample["spacing_xyz"],
+        spatial_size=sample["fixed"].shape[2:],
+    )
+    return {
+        "tre_mean_mm": float(tre.mean().item()),
+        "tre_median_mm": float(tre.median().item()),
+        "tre30": float((tre < 30.0).float().mean().item()),
+        "n_landmarks": int(tre.numel()),
+    }
 
 
 def _aggregate(rows):
