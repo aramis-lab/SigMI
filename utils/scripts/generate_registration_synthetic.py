@@ -8,7 +8,6 @@ import nibabel as nib
 import numpy as np
 import torch
 import torch.nn.functional as F
-from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 
 from data.dataset import create_metadata
@@ -241,8 +240,6 @@ def main(cfg):
     }
     transform_set_path = Path(cfg.eval.registration.dataset.transform_set_path)
     write_json(transform_set_path, manifest)
-    hydra_output_dir = Path(HydraConfig.get().runtime.output_dir)
-    write_json(hydra_output_dir / "registration_transform_manifest.json", manifest)
     logger.info(f"Wrote registration transform set to {transform_set_path}")
 
 
