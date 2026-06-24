@@ -1,0 +1,14 @@
+import torch.nn.functional as F
+
+from eval.registration.metrics.interface import RegistrationMetric
+
+
+class SSDMetric(RegistrationMetric):
+    name = "ssd"
+
+    def loss(self, fixed, warped_moving):
+        return F.mse_loss(warped_moving, fixed)
+
+    def _masked_loss(self, fixed, warped_moving, valid_mask):
+        square_error = (warped_moving - fixed).square() * valid_mask
+        return square_error.sum() / valid_mask.sum()
