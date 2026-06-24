@@ -2,6 +2,7 @@ name: synthetic
 transform_set_path: ${project_root}/registration_synthetic/${eval.split}_transforms.json
 output_dir: ${project_root}/registration_synthetic
 n_samples: 4
+transform_types: ["rigid", "affine", "deformable"]
 
 generate:
   transform_types: ["rigid", "affine", "deformable"]

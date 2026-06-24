@@ -168,11 +168,10 @@ def _save_preview(path, fixed_path, moving_path, row, cfg):
     plt.close(fig)
 
 
-def _row_for_sample(cfg, sample, sample_index, transform_type, rng):
+def _row_for_sample(cfg, sample, sample_index, transform_type, rng, spatial_size):
     ds_root = Path(cfg.data.root_dir)
     fixed_path = ds_root / sample["modality_relfiles"]["c1"]
     moving_path = ds_root / sample["modality_relfiles"]["c2"]
-    spatial_size = _native_tensor_spatial_size(fixed_path)
 
     target_affine = _sample_affine(rng, cfg, transform_type)
     moving_warp_affine = np.linalg.inv(target_affine).astype(np.float32)
@@ -221,9 +220,22 @@ def main(cfg):
     samples = _metadata_samples(cfg)
 
     rows = []
+    spatial_size_by_fixed_path = {}
     for sample_index, sample in enumerate(samples):
+        fixed_path = Path(cfg.data.root_dir) / sample["modality_relfiles"]["c1"]
+        spatial_size = spatial_size_by_fixed_path.setdefault(
+            fixed_path,
+            _native_tensor_spatial_size(fixed_path),
+        )
         for transform_type in cfg.eval.registration.dataset.generate.transform_types:
-            row = _row_for_sample(cfg, sample, sample_index, transform_type, rng)
+            row = _row_for_sample(
+                cfg,
+                sample,
+                sample_index,
+                transform_type,
+                rng,
+                spatial_size,
+            )
             rows.append(row)
             if len(rows) <= int(cfg.eval.registration.dataset.generate.visualization_max_samples):
                 _save_preview(

@@ -40,7 +40,8 @@ def start_code_snapshot_context(
     sweep_dir: Path,
     symlink_dirs: list[str],
 ) -> tuple[helpers.RsyncSnapshot, Path]:
-    snapshot_dir = sweep_dir / "code_snapshot"
+    project_root = project_root.resolve()
+    snapshot_dir = (sweep_dir / "code_snapshot").resolve()
     snapshot_context = helpers.RsyncSnapshot(
         snapshot_dir=snapshot_dir,
         root_dir=project_root,

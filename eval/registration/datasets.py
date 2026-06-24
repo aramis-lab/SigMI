@@ -25,6 +25,15 @@ class RegistrationManifestDataset:
         with self.path.open("r") as f:
             manifest = json.load(f)
         self.rows = manifest["samples"]
+        transform_types = cfg.eval.registration.dataset.transform_types
+        transform_types = set(transform_types)
+        self.rows = [
+            row for row in self.rows if row["transform_type"] in transform_types
+        ]
+        assert len(self.rows) > 0, (
+            f"registration transform type filter matched no rows: "
+            f"transform_types={transform_types}, path={self.path}"
+        )
         n_samples = cfg.eval.registration.dataset.n_samples
         if n_samples is not None:
             self.rows = self.rows[: int(n_samples)]

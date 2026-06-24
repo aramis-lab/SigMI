@@ -20,8 +20,13 @@ def _get_model(cfg):
     if not cfg.eval.registration.metric.requires_checkpoint:
         return None
     checkpoint_root = Path(cfg.eval.target.checkpoint_dir)
-    checkpoint_paths = list(checkpoint_root.glob(cfg.eval.target.checkpoint_glob))
-    assert len(checkpoint_paths) == 1, "checkpoint glob should result in one match"
+    checkpoint_paths = sorted(checkpoint_root.glob(cfg.eval.target.checkpoint_glob))
+    assert len(checkpoint_paths) == 1, (
+        f"checkpoint glob should result in one match; "
+        f"checkpoint_dir={checkpoint_root}, "
+        f"checkpoint_glob={cfg.eval.target.checkpoint_glob}, "
+        f"matches={checkpoint_paths}"
+    )
     checkpoint_path = checkpoint_paths[0]
     logger.info(f"Using checkpoint: {checkpoint_path}")
     model = load_discriminator_from_snapshot(
