@@ -1,2 +1,7 @@
 name: deepmi
 requires_checkpoint: true
+loss_mode: resize # resize | aggr_local
+
+aggr_local:
+  include_edge_patches: true
+  batch_size: 16

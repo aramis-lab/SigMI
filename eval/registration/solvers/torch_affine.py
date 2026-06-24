@@ -1,0 +1,75 @@
+import torch
+from tqdm import tqdm
+
+from eval.registration.solvers.interface import RegistrationSolver
+from eval.registration.transforms import warp_image
+
+
+class TorchAffineSolver(RegistrationSolver):
+    name = "torch_affine"
+
+    def register(self, cfg, metric, sample, sample_dir):
+        solver_cfg = cfg.eval.registration.solver
+        device = torch.device(cfg.device)
+        fixed = sample["fixed"].to(device)
+        moving = sample["moving"].to(device)
+        if hasattr(metric, "initialize"):
+            metric.initialize(fixed=fixed, moving=moving)
+
+        delta = torch.zeros((3, 4), device=device, dtype=fixed.dtype, requires_grad=True)
+        identity = torch.eye(4, device=device, dtype=fixed.dtype)
+        optimizer_params = [
+            {"params": [delta], "lr": float(solver_cfg.learning_rate)},
+        ]
+        metric_params = list(metric.parameters()) if hasattr(metric, "parameters") else []
+        if len(metric_params) > 0:
+            optimizer_params.append(
+                {
+                    "params": metric_params,
+                    "lr": float(cfg.eval.registration.metric.learning_rate),
+                }
+            )
+        optimizer = torch.optim.Adam(optimizer_params)
+        history = []
+        debug_warped = []
+        debug_steps = {int(v) for v in cfg.eval.registration.visualization.step_indices}
+        progress = tqdm(
+            range(int(solver_cfg.n_steps)),
+            desc=f"{sample['sample_id']} | register",
+            leave=False,
+        )
+        for step in progress:
+            affine = identity.clone()
+            affine[:3] = affine[:3] + delta
+            warped = warp_image(moving, affine)
+            loss = metric.loss(fixed, warped)
+            reg_loss = solver_cfg.affine_regularization * delta.square().mean()
+            total_loss = loss + reg_loss
+            optimizer.zero_grad()
+            total_loss.backward()
+            optimizer.step()
+
+            row = {
+                "step": int(step),
+                "loss": float(loss.detach().cpu()),
+                "total_loss": float(total_loss.detach().cpu()),
+            }
+            history.append(row)
+            if int(step) in debug_steps:
+                debug_warped.append(
+                    {
+                        "step": int(step),
+                        "warped_moving": warped.detach().cpu(),
+                    }
+                )
+            progress.set_postfix(loss=f"{row['loss']:.4f}")
+
+        affine = identity.clone()
+        affine[:3] = affine[:3] + delta.detach()
+        warped = warp_image(moving, affine)
+        return {
+            "affine": affine.detach().cpu(),
+            "warped_moving": warped.detach().cpu(),
+            "history": history,
+            "debug_warped": debug_warped,
+        }
