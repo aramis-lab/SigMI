@@ -1,0 +1,669 @@
+import argparse
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+import pandas as pd
+from omegaconf import OmegaConf
+
+
+OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
+RESULTS_DIR_NAME = "areg_results"
+RUN_ID_DISPLAY_CHARS = 10
+SOURCE_LABEL_CONFIG_KEYS = [
+    "discriminator.architecture",
+    "discriminator.embedding_dim",
+    "data.processing.grouping.group_size",
+    "data.processing.spacing.train.mode",
+    "data.processing.patch_size",
+    "data.processing.patching.count",
+    "data.processing.patching.strategy",
+    "data.processing.deformation_augmentation_joint.affine.enabled",
+    "data.processing.deformation_augmentation_joint.non_linear.enabled",
+    "train.effective_train_batch_size",
+    "train.trainer_kwargs.accumulate_grad_batches",
+    "train.trainer_kwargs.max_steps",
+    "run.name",
+]
+REGISTRATION_SETTING_KEYS = [
+    "+ablations/registration_benchmark",
+    "+ablations/registration_solver",
+    "eval.registration.metric.name",
+    "eval.registration.solver.name",
+    "eval.registration.dataset.transform_types",
+    "eval.registration.dataset.n_samples",
+    "eval.registration.dataset.transform_set_path",
+    "eval.split",
+]
+REGISTRATION_METRIC_COLUMNS = [
+    "tre_mean_mm",
+    "tre_median_mm",
+]
+
+
+@dataclass
+class RunSelection:
+    multirun_dir: Path
+    run_dirs: list[Path]
+    output_dir: Path
+
+
+@dataclass
+class RegistrationRunAnalysis:
+    eval_run_dir: Path
+    eval_multirun_name: str
+    eval_run_name: str
+    source_run_dir: Path | None
+    source_multirun_name: str
+    source_run_name: str
+    label: str
+    status: str
+    eval_overrides: dict
+    eval_config: dict
+    source_config: dict
+    summary: dict
+    sample_metrics: pd.DataFrame
+
+
+def _parse_args():
+    parser = argparse.ArgumentParser(
+        description="analyze local registration eval outputs from hydra runs"
+    )
+    parser.add_argument(
+        "run_ids",
+        nargs="+",
+        help=(
+            "registration eval multirun names, eval run names inside outputs_multirun, "
+            "or paths to either"
+        ),
+    )
+    return parser.parse_args()
+
+
+def _is_hydra_run_dir(path):
+    return (
+        path.is_dir()
+        and (path / ".hydra").is_dir()
+        and path.name.split("_", maxsplit=1)[0].isdigit()
+    )
+
+
+def _run_dirs(multirun_dir):
+    run_dirs = [
+        path for path in multirun_dir.iterdir() if _is_hydra_run_dir(path)
+    ]
+    return sorted(run_dirs, key=lambda path: int(path.name.split("_", maxsplit=1)[0]))
+
+
+def _resolve_run_name(run_name):
+    matches = [
+        multirun_dir / run_name
+        for multirun_dir in OUTPUTS_MULTIRUN_DIR.iterdir()
+        if (multirun_dir / run_name).exists()
+    ]
+    assert len(matches) > 0, f"run or multirun directory does not exist: {run_name}"
+    assert len(matches) == 1, f"run name is ambiguous across multiruns: {run_name}"
+    return matches[0]
+
+
+def _resolve_input(run_id):
+    path = Path(run_id)
+    if path.exists():
+        resolved_path = path
+    elif (OUTPUTS_MULTIRUN_DIR / run_id).exists():
+        resolved_path = OUTPUTS_MULTIRUN_DIR / run_id
+    else:
+        resolved_path = _resolve_run_name(run_id)
+
+    if _is_hydra_run_dir(resolved_path):
+        return RunSelection(
+            multirun_dir=resolved_path.parent,
+            run_dirs=[resolved_path],
+            output_dir=resolved_path,
+        )
+
+    assert resolved_path.is_dir(), f"input is not a directory: {resolved_path}"
+    run_dirs = _run_dirs(resolved_path)
+    assert len(run_dirs) > 0, f"no run directories found in {resolved_path}"
+    return RunSelection(
+        multirun_dir=resolved_path,
+        run_dirs=run_dirs,
+        output_dir=resolved_path,
+    )
+
+
+def _load_overrides(run_dir):
+    overrides_path = run_dir / ".hydra" / "overrides.yaml"
+    if not overrides_path.exists():
+        return {}
+
+    override_items = OmegaConf.to_container(OmegaConf.load(overrides_path), resolve=False)
+    overrides = {}
+    for item in override_items:
+        key, value = item.split("=", maxsplit=1)
+        overrides[key] = value
+    return overrides
+
+
+def _flatten_config(value, prefix=""):
+    if isinstance(value, dict):
+        items = {}
+        for key, child_value in value.items():
+            child_prefix = f"{prefix}.{key}" if prefix else str(key)
+            items.update(_flatten_config(child_value, child_prefix))
+        return items
+
+    if isinstance(value, list):
+        return {prefix: repr(value)}
+
+    return {prefix: value}
+
+
+def _load_config(run_dir):
+    config_path = run_dir / ".hydra" / "config.yaml"
+    assert config_path.exists(), f"missing hydra config: {config_path}"
+    config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=False)
+    return _flatten_config(config)
+
+
+def _resolve_config_text(value, config):
+    resolved = str(value)
+    for _ in range(8):
+        before = resolved
+        for key, replacement in config.items():
+            resolved = resolved.replace(f"${{{key}}}", str(replacement))
+        if resolved == before:
+            break
+    assert "${" not in resolved, f"unresolved config interpolation: {resolved}"
+    return resolved
+
+
+def _source_run_dir(eval_run_dir, eval_overrides, eval_config):
+    if not eval_config["eval.registration.metric.requires_checkpoint"]:
+        return None
+
+    source_path = eval_overrides.get(
+        "eval.target.hydra_run_dir", eval_config["eval.target.hydra_run_dir"]
+    )
+    source_path = _resolve_config_text(source_path, eval_config)
+    source_run_dir = Path(source_path)
+    assert source_run_dir.exists(), f"source run directory does not exist: {source_run_dir}"
+    return source_run_dir
+
+
+def _read_registration_summary(eval_run_dir):
+    results_path = eval_run_dir / "registration_eval" / "results.json"
+    if not results_path.exists():
+        return "missing registration results", {}
+
+    with results_path.open("r") as f:
+        summary = json.load(f)
+    if len(summary) == 0:
+        return "empty registration results", summary
+    return "ok", summary
+
+
+def _read_sample_metrics(eval_run_dir):
+    metrics_path = eval_run_dir / "registration_eval" / "sample_metrics.csv"
+    if not metrics_path.exists():
+        return pd.DataFrame()
+
+    return pd.read_csv(metrics_path)
+
+
+def _varying_config_label_keys(run_configs):
+    varying_keys = []
+    for key in SOURCE_LABEL_CONFIG_KEYS:
+        values = {config.get(key, "") for config in run_configs}
+        if len(values) > 1:
+            varying_keys.append(key)
+    return varying_keys
+
+
+def _short_key_names(keys):
+    split_keys = {key: key.split(".") for key in keys}
+    short_names = {}
+    for key, parts in split_keys.items():
+        for n_parts in range(1, len(parts) + 1):
+            candidate = ".".join(parts[-n_parts:])
+            matching_keys = [
+                other_key
+                for other_key, other_parts in split_keys.items()
+                if ".".join(other_parts[-n_parts:]) == candidate
+            ]
+            if len(matching_keys) == 1:
+                short_names[key] = candidate
+                break
+    return short_names
+
+
+def _short_run_id(run_name):
+    if len(run_name) <= RUN_ID_DISPLAY_CHARS:
+        return run_name
+    return f"{run_name[:RUN_ID_DISPLAY_CHARS]}..."
+
+
+def _short_multirun_name(run_name):
+    parts = run_name.rsplit("_", maxsplit=2)
+    if len(parts) == 3 and parts[-2].isdigit() and parts[-1].isdigit():
+        return f"{parts[-2]}_{parts[-1]}"
+    return _short_run_id(run_name)
+
+
+def _source_label(source_run_dir, config, varying_key_names):
+    parts = [
+        f"{short_key}={config[key]}"
+        for key, short_key in varying_key_names.items()
+        if key in config
+    ]
+    if len(parts) == 0:
+        return _short_run_id(source_run_dir.name)
+    return ", ".join(parts)
+
+
+def _baseline_label(eval_overrides, eval_config):
+    benchmark = eval_overrides.get("+ablations/registration_benchmark", "")
+    if benchmark != "":
+        return benchmark
+    return (
+        f"metric={eval_config['eval.registration.metric.name']}, "
+        f"solver={eval_config['eval.registration.solver.name']}"
+    )
+
+
+def _deduplicate_labels(labels, source_run_dirs, eval_run_dirs):
+    label_counts = pd.Series(labels).value_counts()
+    deduplicated = []
+    for label, source_run_dir, eval_run_dir in zip(
+        labels, source_run_dirs, eval_run_dirs, strict=True
+    ):
+        if label_counts[label] == 1:
+            deduplicated.append(label)
+            continue
+        multirun_name = (
+            _short_multirun_name(source_run_dir.parent.name)
+            if source_run_dir is not None
+            else _short_multirun_name(eval_run_dir.parent.name)
+        )
+        deduplicated.append(f"{label} ({multirun_name})")
+    return deduplicated
+
+
+def _registration_setting(eval_overrides, eval_config):
+    row = {}
+    for key in REGISTRATION_SETTING_KEYS:
+        row[key] = eval_overrides.get(key, eval_config.get(key, ""))
+    row["eval.target.run_id"] = eval_overrides.get(
+        "eval.target.run_id", eval_config["eval.target.run_id"]
+    )
+    return row
+
+
+def _setting_name(eval_overrides, eval_config):
+    solver_override = eval_overrides.get("+ablations/registration_solver", "")
+    solver = solver_override if solver_override != "" else eval_config["eval.registration.solver.name"]
+    metric = eval_config["eval.registration.metric.name"]
+    transform_types = eval_config["eval.registration.dataset.transform_types"]
+    n_samples = eval_config["eval.registration.dataset.n_samples"]
+    return (
+        f"metric={metric}, solver={solver}, "
+        f"transforms={transform_types}, n={n_samples}"
+    )
+
+
+def _analyze_runs(eval_run_dirs):
+    eval_overrides = [_load_overrides(eval_run_dir) for eval_run_dir in eval_run_dirs]
+    eval_configs = [_load_config(eval_run_dir) for eval_run_dir in eval_run_dirs]
+    source_run_dirs = [
+        _source_run_dir(eval_run_dir, overrides, config)
+        for eval_run_dir, overrides, config in zip(
+            eval_run_dirs, eval_overrides, eval_configs, strict=True
+        )
+    ]
+    source_configs = [
+        _load_config(source_run_dir) if source_run_dir is not None else {}
+        for source_run_dir in source_run_dirs
+    ]
+    checkpoint_configs = [
+        config
+        for config, source_run_dir in zip(source_configs, source_run_dirs, strict=True)
+        if source_run_dir is not None
+    ]
+    varying_keys = sorted(
+        set(_varying_config_label_keys(checkpoint_configs))
+    )
+    varying_key_names = _short_key_names(varying_keys)
+    labels = []
+    for source_run_dir, config, eval_override, eval_config in zip(
+        source_run_dirs,
+        source_configs,
+        eval_overrides,
+        eval_configs,
+        strict=True,
+    ):
+        if source_run_dir is None:
+            labels.append(_baseline_label(eval_override, eval_config))
+        else:
+            labels.append(_source_label(source_run_dir, config, varying_key_names))
+    labels = _deduplicate_labels(labels, source_run_dirs, eval_run_dirs)
+
+    analyses = []
+    for eval_run_dir, source_run_dir, eval_override, eval_config, config, label in zip(
+        eval_run_dirs,
+        source_run_dirs,
+        eval_overrides,
+        eval_configs,
+        source_configs,
+        labels,
+        strict=True,
+    ):
+        status, summary = _read_registration_summary(eval_run_dir)
+        sample_metrics = _read_sample_metrics(eval_run_dir)
+        analyses.append(
+            RegistrationRunAnalysis(
+                eval_run_dir=eval_run_dir,
+                eval_multirun_name=eval_run_dir.parent.name,
+                eval_run_name=eval_run_dir.name,
+                source_run_dir=source_run_dir,
+                source_multirun_name=source_run_dir.parent.name
+                if source_run_dir is not None
+                else "",
+                source_run_name=source_run_dir.name if source_run_dir is not None else "",
+                label=label,
+                status=status,
+                eval_overrides=eval_override,
+                eval_config=eval_config,
+                source_config=config,
+                summary=summary,
+                sample_metrics=sample_metrics,
+            )
+        )
+    return analyses
+
+
+def _summary_metrics(summary):
+    return {
+        "num_samples": summary["num_samples"],
+        "tre_mean_mm": summary["tre_mean_mm"],
+        "tre_median_mm": summary["tre_median_mm"],
+    }
+
+
+def _sample_stats(sample_metrics):
+    if len(sample_metrics) == 0:
+        return {}
+
+    stats = {}
+    for column in REGISTRATION_METRIC_COLUMNS:
+        if column in sample_metrics.columns:
+            stats[f"{column}_std"] = float(sample_metrics[column].std(ddof=0))
+    if "n_landmarks" in sample_metrics.columns:
+        stats["mean_n_landmarks"] = float(sample_metrics["n_landmarks"].mean())
+    if "final_loss" in sample_metrics.columns:
+        stats["final_loss_mean"] = float(sample_metrics["final_loss"].mean())
+        stats["final_loss_std"] = float(sample_metrics["final_loss"].std(ddof=0))
+    return stats
+
+
+def _combined_summary_rows(analyses):
+    rows = []
+    for analysis in analyses:
+        row = {
+            "eval_multirun": _short_multirun_name(analysis.eval_multirun_name),
+            "eval_run": _short_run_id(analysis.eval_run_name),
+            "source_multirun": _short_multirun_name(analysis.source_multirun_name)
+            if analysis.source_multirun_name != ""
+            else "",
+            "source_run": _short_run_id(analysis.source_run_name)
+            if analysis.source_run_name != ""
+            else "",
+            "label": analysis.label,
+            "registration_setting": _setting_name(
+                analysis.eval_overrides, analysis.eval_config
+            ),
+            "status": analysis.status,
+        }
+        row.update(_registration_setting(analysis.eval_overrides, analysis.eval_config))
+        if analysis.status == "ok":
+            row.update(_summary_metrics(analysis.summary))
+            row.update(_sample_stats(analysis.sample_metrics))
+        rows.append(row)
+    return rows
+
+
+def _format_markdown_value(value):
+    if pd.isna(value):
+        return ""
+    if isinstance(value, float):
+        return f"{value:.5f}"
+    return str(value).replace("$", r"\$")
+
+
+def _format_metric_value(value, bold):
+    formatted = _format_markdown_value(value)
+    if bold and formatted != "":
+        return f"**{formatted}**"
+    return formatted
+
+
+def _format_metric_with_std(value, std_value, bold):
+    value_text = _format_metric_value(value, bold=bold)
+    if std_value == "" or pd.isna(std_value):
+        return value_text
+    return f"{value_text} +/- {_format_markdown_value(std_value)}"
+
+
+def _markdown_table(df):
+    display_df = df.copy()
+    display_df = display_df.map(_format_markdown_value)
+    return display_df.to_markdown(index=False)
+
+
+def _comparison_table(analyses):
+    rows = []
+    for analysis in analyses:
+        row = {
+            "label": analysis.label,
+        }
+        if analysis.status == "ok":
+            metrics = _summary_metrics(analysis.summary)
+            sample_stats = _sample_stats(analysis.sample_metrics)
+            row.update(
+                {
+                    "num_samples": metrics["num_samples"],
+                    "tre_mean_mm": metrics["tre_mean_mm"],
+                    "tre_mean_mm_std": sample_stats.get("tre_mean_mm_std", ""),
+                    "tre_median_mm": metrics["tre_median_mm"],
+                    "tre_median_mm_std": sample_stats.get("tre_median_mm_std", ""),
+                    "mean_n_landmarks": sample_stats.get("mean_n_landmarks", ""),
+                    "final_loss_mean": sample_stats.get("final_loss_mean", ""),
+                    "final_loss_std": sample_stats.get("final_loss_std", ""),
+                }
+            )
+        row["source_multirun"] = _short_multirun_name(analysis.source_multirun_name)
+        row["source_run"] = _short_run_id(analysis.source_run_name)
+        row["registration_setting"] = _setting_name(
+            analysis.eval_overrides, analysis.eval_config
+        )
+        row["status"] = analysis.status
+        rows.append(row)
+
+    df = pd.DataFrame(rows)
+    if len(df) == 0:
+        return "No registration eval runs found."
+
+    best_values = {}
+    for column in REGISTRATION_METRIC_COLUMNS:
+        values = pd.to_numeric(df[column], errors="coerce").dropna()
+        if len(values) == 0:
+            continue
+        best_values[column] = values.min()
+
+    display_rows = []
+    for row in df.to_dict("records"):
+        display_row = {}
+        for column in ["label", "num_samples"]:
+            display_row[column] = _format_markdown_value(row.get(column, ""))
+        for column in REGISTRATION_METRIC_COLUMNS:
+            value = row.get(column, "")
+            numeric_value = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
+            bold = (
+                column in best_values
+                and not pd.isna(numeric_value)
+                and numeric_value == best_values[column]
+            )
+            display_row[column] = _format_metric_with_std(
+                value=value,
+                std_value=row.get(f"{column}_std", ""),
+                bold=bold,
+            )
+        display_row["mean_n_landmarks"] = _format_markdown_value(
+            row.get("mean_n_landmarks", "")
+        )
+        display_row["final_loss"] = _format_metric_with_std(
+            value=row.get("final_loss_mean", ""),
+            std_value=row.get("final_loss_std", ""),
+            bold=False,
+        )
+        for column in ["source_multirun", "source_run", "registration_setting", "status"]:
+            display_row[column] = _format_markdown_value(row.get(column, ""))
+        display_rows.append(display_row)
+    return pd.DataFrame(display_rows).to_markdown(index=False)
+
+
+def _setting_comparison_sections(analyses):
+    setting_names = sorted(
+        {_setting_name(analysis.eval_overrides, analysis.eval_config) for analysis in analyses}
+    )
+    sections = []
+    for setting_name in setting_names:
+        setting_analyses = [
+            analysis
+            for analysis in analyses
+            if _setting_name(analysis.eval_overrides, analysis.eval_config) == setting_name
+        ]
+        sections.extend(
+            [
+                f"### {setting_name}",
+                "",
+                _comparison_table(setting_analyses),
+                "",
+            ]
+        )
+    return sections
+
+
+def _registration_settings_table(analyses):
+    rows = []
+    for analysis in analyses:
+        row = {
+            "label": analysis.label,
+            "eval_multirun": _short_multirun_name(analysis.eval_multirun_name),
+            "eval_run": _short_run_id(analysis.eval_run_name),
+        }
+        row.update(_registration_setting(analysis.eval_overrides, analysis.eval_config))
+        rows.append(row)
+    return _markdown_table(pd.DataFrame(rows))
+
+
+def _selection_report_line(selection, labels_by_eval_run_dir):
+    if len(selection.run_dirs) == 1:
+        run_dir = selection.run_dirs[0]
+        label = labels_by_eval_run_dir[run_dir]
+        return f"- `{label}`: `{run_dir}`"
+    multirun_name = _short_multirun_name(selection.multirun_dir.name)
+    return f"- `{multirun_name}`: `{selection.multirun_dir}`"
+
+
+def _write_report(output_dir, selections, analyses, combined_summary_df):
+    report_path = output_dir / RESULTS_DIR_NAME / "report.md"
+    missing = combined_summary_df[combined_summary_df["status"] != "ok"]
+    labels_by_eval_run_dir = {
+        analysis.eval_run_dir: analysis.label for analysis in analyses
+    }
+    input_lines = [
+        _selection_report_line(selection, labels_by_eval_run_dir)
+        for selection in selections
+    ]
+
+    sections = [
+        f"# {_short_multirun_name(output_dir.name)} registration report",
+        "",
+        f"- output directory: `{output_dir}`",
+        f"- eval run dirs found: {len(analyses)}",
+        f"- incomplete or missing registration summaries: {len(missing)}",
+        f"- generated in: `{output_dir / RESULTS_DIR_NAME}`",
+        "",
+        "## Inputs",
+        "",
+        *input_lines,
+        "",
+        "## Registration Comparison",
+        "",
+        _comparison_table(analyses),
+        "",
+        "## Per-Setting Comparisons",
+        "",
+        *_setting_comparison_sections(analyses),
+        "## Registration Settings",
+        "",
+        _registration_settings_table(analyses),
+        "",
+        "## Combined Summary",
+        "",
+        _markdown_table(combined_summary_df),
+        "",
+        "## Individual Run Summaries",
+        "",
+    ]
+    for analysis in analyses:
+        sections.extend(
+            [
+                f"### {analysis.label}",
+                "",
+                f"- eval run: `{analysis.eval_run_dir}`",
+                f"- source run: `{analysis.source_run_dir}`",
+                "",
+            ]
+        )
+        if analysis.status == "ok":
+            summary_row = _summary_metrics(analysis.summary)
+            summary_row.update(_sample_stats(analysis.sample_metrics))
+            summary_df = pd.DataFrame([summary_row])
+            sections.append(_markdown_table(summary_df))
+        else:
+            sections.append(analysis.status)
+        sections.append("")
+
+    sections.extend(
+        [
+            "## CSV Exports",
+            "",
+            "- [combined_summary.csv](combined_summary.csv)",
+            "",
+        ]
+    )
+    report_path.write_text("\n".join(sections))
+
+
+def main():
+    args = _parse_args()
+    selections = [_resolve_input(run_id) for run_id in args.run_ids]
+
+    output_dir = selections[0].output_dir
+    results_dir = output_dir / RESULTS_DIR_NAME
+    results_dir.mkdir(exist_ok=True)
+
+    eval_run_dirs = [run_dir for selection in selections for run_dir in selection.run_dirs]
+    analyses = _analyze_runs(eval_run_dirs)
+    assert len(analyses) > 0, f"no run directories found in {args.run_ids}"
+
+    combined_summary_df = pd.DataFrame(_combined_summary_rows(analyses))
+    combined_summary_df.to_csv(results_dir / "combined_summary.csv", index=False)
+    _write_report(output_dir, selections, analyses, combined_summary_df)
+
+    print(f"wrote {results_dir / 'report.md'}")
+
+
+if __name__ == "__main__":
+    main()

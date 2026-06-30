@@ -32,7 +32,6 @@ def evaluate_solution(sample, affine):
     return {
         "tre_mean_mm": float(tre.mean().item()),
         "tre_median_mm": float(tre.median().item()),
-        "tre30": float((tre < 30.0).float().mean().item()),
         "n_landmarks": int(tre.numel()),
     }
 
@@ -43,7 +42,6 @@ def _aggregate(rows):
         "num_samples": len(rows),
         "tre_mean_mm": sum(row["tre_mean_mm"] for row in rows) / len(rows),
         "tre_median_mm": sum(row["tre_median_mm"] for row in rows) / len(rows),
-        "tre30": sum(row["tre30"] for row in rows) / len(rows),
     }
 
 

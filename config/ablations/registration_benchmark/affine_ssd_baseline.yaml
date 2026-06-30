@@ -2,7 +2,6 @@
 
 defaults:
   - override /eval/registration/metric: ssd
-  - override /eval/registration/solver: torch_affine
 
 eval:
   registration:

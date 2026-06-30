@@ -2,7 +2,6 @@
 
 defaults:
   - override /eval/registration/metric: deepmi
-  - override /eval/registration/solver: torch_affine
 
 eval:
   registration:
