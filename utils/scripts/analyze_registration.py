@@ -36,9 +36,17 @@ REGISTRATION_SETTING_KEYS = [
     "eval.split",
 ]
 REGISTRATION_METRIC_COLUMNS = [
+    "initial_tre_mean_mm",
+    "initial_tre_median_mm",
     "tre_mean_mm",
     "tre_median_mm",
+    "tre_mean_improvement_mm",
+    "tre_median_improvement_mm",
 ]
+REGISTRATION_HIGHER_IS_BETTER_COLUMNS = {
+    "tre_mean_improvement_mm",
+    "tre_median_improvement_mm",
+}
 
 
 @dataclass
@@ -382,11 +390,20 @@ def _analyze_runs(eval_run_dirs):
 
 
 def _summary_metrics(summary):
-    return {
+    metrics = {
         "num_samples": summary["num_samples"],
         "tre_mean_mm": summary["tre_mean_mm"],
         "tre_median_mm": summary["tre_median_mm"],
     }
+    for column in [
+        "initial_tre_mean_mm",
+        "initial_tre_median_mm",
+        "tre_mean_improvement_mm",
+        "tre_median_improvement_mm",
+    ]:
+        if column in summary:
+            metrics[column] = summary[column]
+    return metrics
 
 
 def _sample_stats(sample_metrics):
@@ -471,10 +488,32 @@ def _comparison_table(analyses):
             row.update(
                 {
                     "num_samples": metrics["num_samples"],
+                    "initial_tre_mean_mm": metrics.get("initial_tre_mean_mm", ""),
+                    "initial_tre_mean_mm_std": sample_stats.get(
+                        "initial_tre_mean_mm_std", ""
+                    ),
+                    "initial_tre_median_mm": metrics.get(
+                        "initial_tre_median_mm", ""
+                    ),
+                    "initial_tre_median_mm_std": sample_stats.get(
+                        "initial_tre_median_mm_std", ""
+                    ),
                     "tre_mean_mm": metrics["tre_mean_mm"],
                     "tre_mean_mm_std": sample_stats.get("tre_mean_mm_std", ""),
                     "tre_median_mm": metrics["tre_median_mm"],
                     "tre_median_mm_std": sample_stats.get("tre_median_mm_std", ""),
+                    "tre_mean_improvement_mm": metrics.get(
+                        "tre_mean_improvement_mm", ""
+                    ),
+                    "tre_mean_improvement_mm_std": sample_stats.get(
+                        "tre_mean_improvement_mm_std", ""
+                    ),
+                    "tre_median_improvement_mm": metrics.get(
+                        "tre_median_improvement_mm", ""
+                    ),
+                    "tre_median_improvement_mm_std": sample_stats.get(
+                        "tre_median_improvement_mm_std", ""
+                    ),
                     "mean_n_landmarks": sample_stats.get("mean_n_landmarks", ""),
                     "final_loss_mean": sample_stats.get("final_loss_mean", ""),
                     "final_loss_std": sample_stats.get("final_loss_std", ""),
@@ -497,7 +536,10 @@ def _comparison_table(analyses):
         values = pd.to_numeric(df[column], errors="coerce").dropna()
         if len(values) == 0:
             continue
-        best_values[column] = values.min()
+        if column in REGISTRATION_HIGHER_IS_BETTER_COLUMNS:
+            best_values[column] = values.max()
+        else:
+            best_values[column] = values.min()
 
     display_rows = []
     for row in df.to_dict("records"):

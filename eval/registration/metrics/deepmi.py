@@ -1,12 +1,8 @@
-import logging
-
 from monai.data.utils import dense_patch_slices, iter_patch_slices
 import torch
 import torch.nn.functional as F
 
 from eval.registration.metrics.interface import RegistrationMetric
-
-logger = logging.getLogger(__name__)
 
 
 class DeepMIMetric(RegistrationMetric):
@@ -23,37 +19,19 @@ class DeepMIMetric(RegistrationMetric):
     def loss(self, fixed, warped_moving):
         loss_mode = self.cfg.eval.registration.metric.loss_mode
         if loss_mode == "resize":
-            loss, details = self._resize_loss(fixed=fixed, warped_moving=warped_moving)
-            self._log_loss(
-                loss_mode=loss_mode,
-                fixed=fixed,
-                warped_moving=warped_moving,
-                loss=loss,
-                details=details,
-            )
-            return loss
+            return self._resize_loss(fixed=fixed, warped_moving=warped_moving)
         if loss_mode == "aggr_local":
-            loss, details = self._aggr_local_loss(
+            return self._aggr_local_loss(
                 fixed=fixed,
                 warped_moving=warped_moving,
             )
-            self._log_loss(
-                loss_mode=loss_mode,
-                fixed=fixed,
-                warped_moving=warped_moving,
-                loss=loss,
-                details=details,
-            )
-            return loss
         raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
 
     def _resize_loss(self, fixed, warped_moving):
         fixed_patch = self._model_patch(fixed)
         moving_patch = self._model_patch(warped_moving)
         loss = self._patch_loss(fixed_patch=fixed_patch, moving_patch=moving_patch)
-        return loss, {
-            "model_input_shape": tuple(int(v) for v in fixed_patch.shape),
-        }
+        return loss
 
     def _aggr_local_loss(self, fixed, warped_moving):
         fixed_patches = self._patch_grid(fixed)
@@ -75,10 +53,7 @@ class DeepMIMetric(RegistrationMetric):
             weights.append(end - start)
         total_weight = sum(weights)
         loss = sum(loss * weight for loss, weight in zip(losses, weights)) / total_weight
-        return loss, {
-            "model_input_shape": tuple(int(v) for v in fixed_patches.shape[1:]),
-            "n_patches": int(fixed_patches.shape[0]),
-        }
+        return loss
 
     def _patch_loss(self, fixed_patch, moving_patch):
         architecture = self.model.architecture
@@ -98,14 +73,6 @@ class DeepMIMetric(RegistrationMetric):
             size=patch_size,
             mode="trilinear",
             align_corners=True,
-        )
-
-    def _log_loss(self, loss_mode, fixed, warped_moving, loss, details):
-        logger.info(
-            f"DeepMI registration loss mode={loss_mode} "
-            f"fixed_shape={tuple(int(v) for v in fixed.shape)} "
-            f"warped_moving_shape={tuple(int(v) for v in warped_moving.shape)} "
-            f"details={details} loss={float(loss.detach().cpu()):.6f}"
         )
 
     def _patch_grid(self, image):

@@ -69,11 +69,13 @@ class LocorSolver(RegistrationSolver):
             reference=reference,
             moving=moving,
         )
-        deformation_to_moving, _ = register_locor(
+        debug_steps = {int(v) for v in cfg.eval.registration.visualization.step_indices}
+        (deformation_to_moving, _), history, debug_warped = register_locor(
             reference=reference,
             moving=moving,
             parameters=parameters,
             metric=metric,
+            debug_steps=debug_steps,
             devices=[device],
         )
         moving = moving.cast(device=deformation_to_moving.device).modify_sampler(
@@ -96,10 +98,8 @@ class LocorSolver(RegistrationSolver):
             "affine": sample["initial_affine"].clone(),
             "estimated_landmarks": estimated_landmarks,
             "warped_moving": warped_moving,
-            "history": [{"step": 0, "loss": 0.0}],
-            "debug_warped": [
-                {"step": 0, "warped_moving": warped_moving.detach().cpu()},
-            ],
+            "history": history,
+            "debug_warped": debug_warped,
         }
 
 
@@ -108,13 +108,16 @@ def register_locor(
     moving: GridComposableMapping,
     parameters: RegistrationParameters,
     metric: RegistrationMetric,
+    debug_steps: set[int],
     devices: Sequence[torch_device] | None = None,
-) -> tuple[GridComposableMapping, GridComposableMapping]:
+) -> tuple[tuple[GridComposableMapping, GridComposableMapping], list[dict], list[dict]]:
     """run the locor registration pipeline with a pluggable similarity metric."""
     if devices is None or not devices:
         devices = [reference.device]
     assert len(devices) == 1, "split LoCoR registration currently supports one device"
-    return tuple(
+    history: list[dict] = []
+    debug_warped: list[dict] = []
+    deformations = tuple(
         _register(
             rank=None,
             reference=reference,
@@ -122,8 +125,12 @@ def register_locor(
             parameters=parameters,
             metric=metric,
             device=devices[0],
+            history=history,
+            debug_steps=debug_steps,
+            debug_warped=debug_warped,
         )
     )
+    return deformations, history, debug_warped
 
 
 def _register(
@@ -133,6 +140,9 @@ def _register(
     parameters: RegistrationParameters,
     metric: RegistrationMetric,
     device: torch_device,
+    history: list[dict],
+    debug_steps: set[int],
+    debug_warped: list[dict],
 ):
     if device.type == "cuda":
         set_cuda_device(device)
@@ -168,6 +178,9 @@ def _register(
             metric=metric,
             device=device,
             rank=rank,
+            history=history,
+            debug_steps=debug_steps,
+            debug_warped=debug_warped,
         )
 
     for index, dense_stage_parameters in enumerate(parameters.dense_stage_parameters):
@@ -180,6 +193,10 @@ def _register(
             metric=metric,
             device=device,
             rank=rank,
+            history=history,
+            debug_steps=debug_steps,
+            debug_warped=debug_warped,
+            stage_name=f"dense_{index + 1}",
         )
 
     output_deformations: list[GridComposableMapping] = []
@@ -203,6 +220,9 @@ def _register_affine(
     metric: RegistrationMetric,
     device: torch_device,
     rank: int | None,
+    history: list[dict],
+    debug_steps: set[int],
+    debug_warped: list[dict],
 ) -> list[SymmetricDeformationModel]:
     affine_parameters = AffineTransformationParameters(
         n_dims=len(reference.coordinate_system.spatial_shape),
@@ -226,12 +246,13 @@ def _register_affine(
     )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(parameters.n_iterations), position=rank)
-    for _ in progress_bar:
+    for stage_step in progress_bar:
         with sampling_cache():
             optimizer.zero_grad()
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.zero_grad()
             similarity_losses = []
+            debug_registered_moving = None
             for direction_index, (
                 (reference_initialized, moving_initialized, similarity_coordinates),
                 initial_deformation,
@@ -249,6 +270,8 @@ def _register_affine(
                 registered_moving = (
                     moving_initialized @ updated_deformation.affine
                 ).resample_to(reference_initialized)
+                if direction_index == 0:
+                    debug_registered_moving = registered_moving
                 similarity_losses.append(
                     metric.registration_roi_loss(
                         direction_index=direction_index,
@@ -263,6 +286,20 @@ def _register_affine(
             optimizer.step()
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.step()
+            history.append(
+                {
+                    "step": len(history),
+                    "stage": "affine",
+                    "stage_step": int(stage_step),
+                    "loss": float(loss.detach().cpu()),
+                }
+            )
+            _append_debug_warped(
+                debug_warped=debug_warped,
+                debug_steps=debug_steps,
+                step=history[-1]["step"],
+                registered_moving=debug_registered_moving,
+            )
             progress_bar.set_description(f"Loss{process_rank_postfix}: {loss.item():.4e}")
     clear_sampling_cache()
     return [
@@ -284,6 +321,10 @@ def _register_dense(
     metric: RegistrationMetric,
     device: torch_device,
     rank: int | None,
+    history: list[dict],
+    debug_steps: set[int],
+    debug_warped: list[dict],
+    stage_name: str,
 ) -> list[SymmetricDeformationModel]:
     deformation_coordinates = reference.coordinate_system.cast(device=device)
     deformation_sampling_coordinates = deformation_coordinates.reformat(
@@ -315,7 +356,7 @@ def _register_dense(
     )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(parameters.n_iterations), position=rank)
-    for _ in progress_bar:
+    for stage_step in progress_bar:
         with sampling_cache():
             optimizer.zero_grad()
             for metric_optimizer in metric_optimizers:
@@ -330,6 +371,7 @@ def _register_dense(
             )
             similarity_losses = []
             regularization_losses = []
+            debug_registered_moving = None
             direction_items = list(enumerate(zip(registration_inputs, initial_deformations)))
             for direction_index, (
                 (reference_initialized, moving_initialized, similarity_coordinates),
@@ -355,6 +397,8 @@ def _register_dense(
                 registered_moving = (
                     moving_initialized @ deformation_to_moving
                 ).resample_to(reference_initialized)
+                if direction_index == 0:
+                    debug_registered_moving = registered_moving
                 similarity = metric.registration_roi_loss(
                     direction_index=direction_index,
                     reference_initialized=reference_initialized,
@@ -383,6 +427,24 @@ def _register_dense(
             optimizer.step()
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.step()
+            history.append(
+                {
+                    "step": len(history),
+                    "stage": stage_name,
+                    "stage_step": int(stage_step),
+                    "loss": float(loss.detach().cpu()),
+                    "similarity_loss": float(mean_similarity_loss.detach().cpu()),
+                    "regularization_loss": float(
+                        mean_regularization_loss.detach().cpu()
+                    ),
+                }
+            )
+            _append_debug_warped(
+                debug_warped=debug_warped,
+                debug_steps=debug_steps,
+                step=history[-1]["step"],
+                registered_moving=debug_registered_moving,
+            )
             progress_bar.set_description(
                 f"Loss{process_rank_postfix}: {loss.item():.4e} "
                 f"(sim: {mean_similarity_loss.item():.4e}, "
@@ -404,6 +466,19 @@ def _register_dense(
         ).resample(deformation_coordinates)
         for initial_deformation in initial_deformations
     ]
+
+
+def _append_debug_warped(debug_warped, debug_steps, step, registered_moving):
+    if step not in debug_steps:
+        return
+    assert registered_moving is not None, "LoCoR debug snapshot needs reference direction"
+    values = registered_moving.sample().generate_values()
+    debug_warped.append(
+        {
+            "step": int(step),
+            "warped_moving": _locor_values_to_tensor(values),
+        }
+    )
 
 
 def _tensor_to_locor_volume(tensor, spacing_xyz):

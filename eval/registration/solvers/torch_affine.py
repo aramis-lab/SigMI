@@ -67,6 +67,19 @@ class TorchAffineSolver(RegistrationSolver):
         affine = identity.clone()
         affine[:3] = affine[:3] + delta.detach()
         warped = warp_image(moving, affine)
+        with torch.no_grad():
+            final_loss = metric.loss(fixed, warped)
+            final_reg_loss = (
+                solver_cfg.affine_regularization * delta.detach().square().mean()
+            )
+            final_total_loss = final_loss + final_reg_loss
+        history.append(
+            {
+                "step": int(solver_cfg.n_steps),
+                "loss": float(final_loss.detach().cpu()),
+                "total_loss": float(final_total_loss.detach().cpu()),
+            }
+        )
         return {
             "affine": affine.detach().cpu(),
             "warped_moving": warped.detach().cpu(),
