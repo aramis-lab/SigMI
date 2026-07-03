@@ -4,6 +4,8 @@ import torch.nn.functional as F
 
 from eval.registration.metrics.interface import RegistrationMetric
 
+EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
+
 
 class DeepMIMetric(RegistrationMetric):
     name = "deepmi"
@@ -15,6 +17,32 @@ class DeepMIMetric(RegistrationMetric):
         self.model.eval()
         for parameter in self.model.parameters():
             parameter.requires_grad_(False)
+        self.fixed_local_embeddings = None
+        self.fixed_local_hash = None
+        self.local_patch_slices = None
+
+    def _refresh_fixed_local_cache(self, fixed):
+        fixed_hash = self._fixed_image_hash(fixed)
+        if self.fixed_local_hash == fixed_hash:
+            return
+        patch_size = tuple(int(v) for v in self.cfg.data.processing.patch_size)
+        self.local_patch_slices = self._patch_grid_slices(
+            spatial_shape=tuple(int(v) for v in fixed.shape[2:]),
+            patch_size=patch_size,
+        )
+        fixed_patches = self._patch_grid_from_slices(
+            image=fixed,
+            patch_slices=self.local_patch_slices,
+            patch_size=patch_size,
+        )
+        batch_size = int(self.cfg.eval.registration.metric.aggr_local.batch_size)
+        fixed_embeddings = []
+        with torch.no_grad():
+            for start in range(0, fixed_patches.shape[0], batch_size):
+                end = min(start + batch_size, fixed_patches.shape[0])
+                fixed_embeddings.append(self._embedding(fixed_patches[start:end]))
+        self.fixed_local_embeddings = torch.cat(fixed_embeddings, dim=0).detach()
+        self.fixed_local_hash = fixed_hash
 
     def loss(self, fixed, warped_moving):
         loss_mode = self.cfg.eval.registration.metric.loss_mode
@@ -34,6 +62,9 @@ class DeepMIMetric(RegistrationMetric):
         return loss
 
     def _aggr_local_loss(self, fixed, warped_moving):
+        if self.model.architecture in EMBEDDING_ARCHITECTURES:
+            self._refresh_fixed_local_cache(fixed=fixed)
+            return self._aggr_local_embedding_loss(warped_moving=warped_moving)
         fixed_patches = self._patch_grid(fixed)
         moving_patches = self._patch_grid(warped_moving)
         assert fixed_patches.shape == moving_patches.shape, "local patch grids must match"
@@ -55,9 +86,36 @@ class DeepMIMetric(RegistrationMetric):
         loss = sum(loss * weight for loss, weight in zip(losses, weights)) / total_weight
         return loss
 
+    def _aggr_local_embedding_loss(self, warped_moving):
+        patch_size = tuple(int(v) for v in self.cfg.data.processing.patch_size)
+        moving_patches = self._patch_grid_from_slices(
+            image=warped_moving,
+            patch_slices=self.local_patch_slices,
+            patch_size=patch_size,
+        )
+        assert moving_patches.shape[0] == self.fixed_local_embeddings.shape[0], (
+            "cached fixed patch grid must match moving patch grid"
+        )
+        batch_size = int(self.cfg.eval.registration.metric.aggr_local.batch_size)
+        losses = []
+        weights = []
+        for start in range(0, moving_patches.shape[0], batch_size):
+            end = min(start + batch_size, moving_patches.shape[0])
+            fixed_emb = self.fixed_local_embeddings[start:end]
+            moving_emb = self._embedding(moving_patches[start:end])
+            losses.append(-(fixed_emb * moving_emb).sum(dim=1).mean())
+            weights.append(end - start)
+        total_weight = sum(weights)
+        loss = sum(loss * weight for loss, weight in zip(losses, weights)) / total_weight
+        return loss
+
+    def _embedding(self, patch):
+        emb = self.model.encode(patch)
+        return F.normalize(emb, dim=1)
+
     def _patch_loss(self, fixed_patch, moving_patch):
         architecture = self.model.architecture
-        if architecture in ["shared_embedding", "mlp_head", "clip", "siglip"]:
+        if architecture in EMBEDDING_ARCHITECTURES:
             fixed_emb, moving_emb = self.model.encode_multiple([fixed_patch, moving_patch])
             fixed_emb = F.normalize(fixed_emb, dim=1)
             moving_emb = F.normalize(moving_emb, dim=1)
@@ -76,16 +134,36 @@ class DeepMIMetric(RegistrationMetric):
         )
 
     def _patch_grid(self, image):
-        assert image.ndim == 5, "DeepMI registration images must be (b,c,h,w,d)"
-        assert image.shape[0] == 1, "DeepMI local aggregation expects one image pair"
         patch_size = tuple(int(v) for v in self.cfg.data.processing.patch_size)
         patch_slices = self._patch_grid_slices(
             spatial_shape=tuple(int(v) for v in image.shape[2:]),
             patch_size=patch_size,
         )
+        return self._patch_grid_from_slices(
+            image=image,
+            patch_slices=patch_slices,
+            patch_size=patch_size,
+        )
+
+    def _patch_grid_from_slices(self, image, patch_slices, patch_size):
+        assert image.ndim == 5, "DeepMI registration images must be (b,c,h,w,d)"
+        assert image.shape[0] == 1, "DeepMI local aggregation expects one image pair"
         return torch.cat(
             [self._crop_pad_patch(image, slices, patch_size) for slices in patch_slices],
             dim=0,
+        )
+
+    def _fixed_image_hash(self, tensor):
+        return hash(
+            (
+                tensor.untyped_storage().data_ptr(),
+                tensor.storage_offset(),
+                tuple(int(v) for v in tensor.shape),
+                tuple(int(v) for v in tensor.stride()),
+                tensor.dtype,
+                tensor.device,
+                tensor._version,
+            )
         )
 
     def _patch_grid_slices(self, spatial_shape, patch_size):

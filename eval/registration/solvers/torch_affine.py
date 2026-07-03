@@ -13,8 +13,6 @@ class TorchAffineSolver(RegistrationSolver):
         device = torch.device(cfg.device)
         fixed = sample["fixed"].to(device)
         moving = sample["moving"].to(device)
-        if hasattr(metric, "initialize"):
-            metric.initialize(fixed=fixed, moving=moving)
 
         delta = torch.zeros((3, 4), device=device, dtype=fixed.dtype, requires_grad=True)
         identity = torch.eye(4, device=device, dtype=fixed.dtype)
