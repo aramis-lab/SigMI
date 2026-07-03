@@ -48,6 +48,11 @@ class TorchAffineSolver(RegistrationSolver):
             optimizer.zero_grad()
             total_loss.backward()
             optimizer.step()
+            with torch.no_grad():
+                delta.clamp_(
+                    -float(solver_cfg.delta_clamp_abs),
+                    float(solver_cfg.delta_clamp_abs),
+                )
 
             row = {
                 "step": int(step),

@@ -1,4 +1,5 @@
 name: torch_affine
 n_steps: 80
 learning_rate: 0.02
-affine_regularization: 0.001
+affine_regularization: 0.05
+delta_clamp_abs: 0.3
