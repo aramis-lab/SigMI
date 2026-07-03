@@ -3,11 +3,18 @@ from monai.losses import GlobalMutualInformationLoss
 
 from eval.registration.metrics.interface import RegistrationMetric
 
+UNIT_RANGE_EPS = 1e-5
 
-def _assert_unit_range(image):
+
+def _clamp_unit_range(image):
+    """
+    grid sample operations can result in some values slightly outside of [0, 1],
+    so we clamp to avoid monai's GMI loss throwing an error
+    """
     assert image.ndim >= 2, "GMI images must have batch and sample dimensions"
-    assert torch.all(image >= 0.0), "GMI images must be scaled to [0, 1]"
-    assert torch.all(image <= 1.0), "GMI images must be scaled to [0, 1]"
+    assert torch.all(image >= -UNIT_RANGE_EPS), "GMI images must be scaled to [0, 1]"
+    assert torch.all(image <= 1.0 + UNIT_RANGE_EPS), "GMI images must be scaled to [0, 1]"
+    return image.clamp(0.0, 1.0)
 
 
 class GlobalMutualInformationMetric(RegistrationMetric):
@@ -31,8 +38,8 @@ class GlobalMutualInformationMetric(RegistrationMetric):
         )
 
     def loss(self, fixed, warped_moving):
-        _assert_unit_range(fixed)
-        _assert_unit_range(warped_moving)
+        fixed = _clamp_unit_range(fixed)
+        warped_moving = _clamp_unit_range(warped_moving)
         return self.loss_fn(warped_moving, fixed)
 
     def _masked_loss(self, fixed, warped_moving, valid_mask):

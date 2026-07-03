@@ -2,7 +2,7 @@ from omegaconf import OmegaConf
 import torch
 
 from eval.registration.metrics import GlobalMutualInformationMetric, build_metric
-from eval.registration.metrics.gmi import _assert_unit_range
+from eval.registration.metrics.gmi import _clamp_unit_range
 
 
 def _gmi_cfg():
@@ -67,10 +67,17 @@ def test_gmi_masked_loss_uses_valid_voxels_only():
     assert torch.allclose(masked_loss, expected_loss)
 
 
-def test_gmi_rejects_images_outside_unit_range():
+def test_gmi_clamps_small_unit_range_overshoot():
+    image = torch.tensor([[[[[-1e-6, 0.5, 1.000001]]]]], dtype=torch.float32)
+    clamped = _clamp_unit_range(image)
+    assert float(clamped.min()) == 0.0
+    assert float(clamped.max()) == 1.0
+
+
+def test_gmi_rejects_large_images_outside_unit_range():
     image = torch.tensor([[[[[-0.1, 0.5, 1.1]]]]], dtype=torch.float32)
     try:
-        _assert_unit_range(image)
+        _clamp_unit_range(image)
     except AssertionError:
         return
     raise AssertionError("GMI should reject inputs outside [0, 1]")
