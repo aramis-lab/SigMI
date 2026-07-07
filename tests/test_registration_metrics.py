@@ -65,6 +65,12 @@ class CountingEmbeddingModel(nn.Module):
         energy = flat.square().mean(dim=1)
         return torch.stack([mean, energy], dim=1)
 
+    def encode_multiple(self, multiple_imgs):
+        all_imgs = torch.cat(multiple_imgs, dim=0)
+        all_emb = self.encode(all_imgs)
+        batch_size = multiple_imgs[0].shape[0]
+        return all_emb.split(batch_size, dim=0)
+
 
 def test_registration_metric_factory_builds_gmi():
     metric = build_metric(_gmi_cfg(), model=None)
@@ -124,7 +130,7 @@ def test_gmi_rejects_large_images_outside_unit_range():
     raise AssertionError("GMI should reject inputs outside [0, 1]")
 
 
-def test_deepmi_aggr_local_caches_fixed_embeddings_and_keeps_moving_grad():
+def test_deepmi_aggr_local_encodes_patch_pairs_and_keeps_moving_grad():
     model = CountingEmbeddingModel()
     metric = DeepMIMetric(_deepmi_aggr_local_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
@@ -133,12 +139,12 @@ def test_deepmi_aggr_local_caches_fixed_embeddings_and_keeps_moving_grad():
     loss = metric.loss(fixed=fixed, warped_moving=moving)
     loss.backward()
 
-    assert model.encode_batch_sizes == [4, 4, 4, 4]
+    assert model.encode_batch_sizes == [8, 8]
     assert moving.grad is not None
     assert torch.isfinite(moving.grad).all()
 
 
-def test_deepmi_aggr_local_reuses_fixed_cache_for_unchanged_fixed_tensor():
+def test_deepmi_aggr_local_recomputes_fixed_patches_for_repeated_loss_calls():
     model = CountingEmbeddingModel()
     metric = DeepMIMetric(_deepmi_aggr_local_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
@@ -147,30 +153,4 @@ def test_deepmi_aggr_local_reuses_fixed_cache_for_unchanged_fixed_tensor():
     metric.loss(fixed=fixed, warped_moving=moving)
     metric.loss(fixed=fixed, warped_moving=moving)
 
-    assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4]
-
-
-def test_deepmi_aggr_local_recomputes_fixed_cache_for_new_fixed_tensor():
-    model = CountingEmbeddingModel()
-    metric = DeepMIMetric(_deepmi_aggr_local_cfg(), model=model)
-    fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
-    changed_fixed = fixed.clone()
-    moving = torch.flip(fixed, dims=(2,))
-
-    metric.loss(fixed=fixed, warped_moving=moving)
-    metric.loss(fixed=changed_fixed, warped_moving=moving)
-
-    assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4, 4, 4]
-
-
-def test_deepmi_aggr_local_recomputes_fixed_cache_for_inplace_fixed_change():
-    model = CountingEmbeddingModel()
-    metric = DeepMIMetric(_deepmi_aggr_local_cfg(), model=model)
-    fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
-    moving = torch.flip(fixed, dims=(2,))
-
-    metric.loss(fixed=fixed, warped_moving=moving)
-    fixed[:, :, 0] = fixed[:, :, 0] + 1.0
-    metric.loss(fixed=fixed, warped_moving=moving)
-
-    assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4, 4, 4]
+    assert model.encode_batch_sizes == [8, 8, 8, 8]
