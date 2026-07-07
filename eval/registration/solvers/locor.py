@@ -20,6 +20,11 @@ from torch.nn import Module
 from torch.optim import Adam
 from tqdm import tqdm
 
+from eval.registration.locor_adapter import (
+    landmarks_from_locor_displacement,
+    locor_values_to_project_tensor,
+    project_tensor_to_locor_values,
+)
 from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.solvers.interface import RegistrationSolver
 from third_party.locor.locor.affine_transformation import AffineTransformationTypeDefinition
@@ -482,38 +487,27 @@ def _append_debug_warped(debug_warped, debug_steps, step, registered_moving):
 
 
 def _tensor_to_locor_volume(tensor, spacing_xyz):
-    assert tensor.ndim == 5, "LoCoR tensors must be (b,c,x,y,z)"
+    assert tensor.ndim == 5, "LoCoR input tensors must be project-format (b,c,z,y,x)"
     assert tensor.shape[0] == 1 and tensor.shape[1] == 1, "LoCoR expects one 3d image"
-    tensor = tensor.detach().cpu().float()
+    values = project_tensor_to_locor_values(tensor)
     coordinate_system = CoordinateSystem.voxel(
-        spatial_shape=tuple(int(v) for v in tensor.shape[2:]),
+        spatial_shape=tuple(int(v) for v in values.shape[2:]),
         voxel_size=[float(v) for v in spacing_xyz],
-        dtype=tensor.dtype,
-        device=tensor.device,
+        dtype=values.dtype,
+        device=values.device,
     )
     return samplable_volume(
-        tensor,
+        values,
         coordinate_system=coordinate_system,
     )
 
 
 def _locor_values_to_tensor(values):
-    return values[0, 0].detach().cpu().permute(2, 1, 0)[None, None].float()
+    return locor_values_to_project_tensor(values)
 
 
 def _landmarks_from_displacement(reference_landmarks, displacement):
-    disp = displacement[0].detach().cpu()
-    assert disp.ndim == 4 and disp.shape[0] == 3, "LoCoR displacement must be (3,x,y,z)"
-    spatial_xyz = torch.tensor(disp.shape[1:], dtype=torch.float32)
-    half_fov_xyz = (spatial_xyz - 1.0) / 2.0
-    points = reference_landmarks.detach().cpu().float()
-    indices = ((points + 1.0) * 0.5 * (spatial_xyz - 1.0)).round().long()
-    indices = indices.clamp_min(0)
-    indices[:, 0] = indices[:, 0].clamp_max(disp.shape[1] - 1)
-    indices[:, 1] = indices[:, 1].clamp_max(disp.shape[2] - 1)
-    indices[:, 2] = indices[:, 2].clamp_max(disp.shape[3] - 1)
-    sampled_disp = disp[:, indices[:, 0], indices[:, 1], indices[:, 2]].t()
-    return points + sampled_disp / half_fov_xyz
+    return landmarks_from_locor_displacement(reference_landmarks, displacement)
 
 
 def _build_parameters(cfg, reference, moving):

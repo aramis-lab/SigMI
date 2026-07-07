@@ -1,0 +1,14 @@
+# @package _global_
+
+defaults:
+  - override /eval/registration/metric: locor
+  - override /eval/registration/solver: locor
+
+eval:
+  registration:
+    dataset:
+      transform_types: ["deformable"]
+
+data:
+  registration_synthetic:
+    transform_types: ["deformable"]
