@@ -2,10 +2,15 @@ defaults:
   - processing: default_processing
   - _self_
 
+name: upenn-gbm
+
 # in
-root_dir: ds/upenn-gbm/UPENN-GBM/NIfTI-files/images_structural_unstripped
-sample_glob_pattern: "*_11/*_T[12]_unstripped.nii.gz"
-sample_regex_pattern: "(?P<orig_index>UPENN-GBM-\\d+)_11_(?P<modality_code>T[12])_unstripped\\.nii\\.gz"
+root_dir: ds/upenn-gbm/UPENN-GBM/NIfTI-files
+sample_glob_patterns:
+  - "images_structural_unstripped/*_11/*_T[12]_unstripped.nii.gz"
+  - "images_structural/*_11/*_T1.nii.gz"
+sample_regex_target: relative_path
+sample_regex_pattern: "images_structural_unstripped/(?P<orig_index>UPENN-GBM-\\d+)_11/(?P=orig_index)_11_(?P<modality_code_unstripped>T[12])_unstripped\\.nii\\.gz|images_structural/(?P<orig_index_brain>UPENN-GBM-\\d+)_11/(?P=orig_index_brain)_11_(?P<modality_code_brain>T1)\\.nii\\.gz"
 
 # out
 metadata:
@@ -14,6 +19,23 @@ metadata:
 cache:
   dir: ${oc.env:SCRATCH}/cache/upenn_gbm_unstripped_ras
   force_rebuild: false
+
+registration_synthetic:
+  split: ${eval.split}
+  output_dir: ${project_root}/registration_synthetic/${data.name}/${data.registration_synthetic.split}
+  transform_types: ["rigid", "affine", "deformable"]
+  n_samples: null
+  n_landmarks: 256
+  seed: 7142
+  max_rotation_deg: 12.0
+  max_translation_norm: 0.18
+  max_scale_delta: 0.08
+  max_shear: 0.05
+  control_grid_shape: [5, 5, 5]
+  max_displacement_norm: 0.08
+  visualization_n_cases: 3
+  visualization_landmarks: 16
+  visualization_landmark_radius_vox: 2
 
 splits:
   train: 0.6
@@ -27,11 +49,18 @@ categories:
 
 modalities:
   - name: c1
-    code: T1
+    code: unstripped_T1
     enabled: true
+    mask_format: none
   - name: c2
-    code: T2
+    code: unstripped_T2
     enabled: true
+    mask_format: none
+  # skull-stripped T1 image used as a binary brain mask via nonzero intensity.
+  - name: segmentations
+    code: brain_T1
+    enabled: false
+    mask_format: nonzero_intensity
 
 limit_samples:
   train: null

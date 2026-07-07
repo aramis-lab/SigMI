@@ -754,9 +754,13 @@ def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
                     {"name": "synthetic", "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "enabled": True},
-                    {"name": "c2", "enabled": True},
-                    {"name": "segmentations", "enabled": False},
+                    {"name": "c1", "enabled": True, "mask_format": "none"},
+                    {"name": "c2", "enabled": True, "mask_format": "none"},
+                    {
+                        "name": "segmentations",
+                        "enabled": False,
+                        "mask_format": "nonzero_labelmap",
+                    },
                 ],
             }
         }
@@ -811,7 +815,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
             ]
             captured["cache_dir"] = cache_dir
 
-    monkeypatch.setattr("data.dataset.NpyPersistentDataset", CapturingDataset)
+    monkeypatch.setattr("data.dataset.MemmappedPersistentDataset", CapturingDataset)
     metadata = {
         "categories": {
             "synthetic": {
@@ -854,9 +858,13 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                     {"name": "synthetic", "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "enabled": True},
-                    {"name": "c2", "enabled": True},
-                    {"name": "segmentations", "enabled": False},
+                    {"name": "c1", "enabled": True, "mask_format": "none"},
+                    {"name": "c2", "enabled": True, "mask_format": "none"},
+                    {
+                        "name": "segmentations",
+                        "enabled": False,
+                        "mask_format": "nonzero_labelmap",
+                    },
                 ],
             }
         }
@@ -869,6 +877,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
         "EnsureChannelFirstd",
         "EnsureTyped",
         "Orientationd",
+        "Lambdad",
         "ScaleIntensityd",
         "CropForegroundd",
         "DeleteItemsd",
@@ -887,7 +896,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
             captured["cache_dir"] = cache_dir
             captured["track_meta"] = track_meta
 
-    monkeypatch.setattr("data.dataset.NpyPersistentDataset", CapturingDataset)
+    monkeypatch.setattr("data.dataset.MemmappedPersistentDataset", CapturingDataset)
     metadata = {
         "categories": {
             "synthetic": {
@@ -922,6 +931,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
             "data": {
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
+                "limit_samples": {"val": None},
                 "processing": {
                     "backend": {
                         "scipy_lazy": True,
@@ -939,9 +949,13 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                     {"name": "synthetic", "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "enabled": True},
-                    {"name": "c2", "enabled": True},
-                    {"name": "segmentations", "enabled": False},
+                    {"name": "c1", "enabled": True, "mask_format": "none"},
+                    {"name": "c2", "enabled": True, "mask_format": "none"},
+                    {
+                        "name": "segmentations",
+                        "enabled": False,
+                        "mask_format": "nonzero_labelmap",
+                    },
                 ],
             },
         }
@@ -962,6 +976,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "EnsureChannelFirstd",
         "EnsureTyped",
         "Orientationd",
+        "Lambdad",
         "ScaleIntensityd",
         "CropForegroundd",
         "DeleteItemsd",
@@ -970,13 +985,19 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
     assert captured["track_meta"] is True
 
 
-def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
-    root = tmp_path / "images_structural_unstripped"
+def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypatch):
+    root = tmp_path / "NIfTI-files"
+    unstripped_root = root / "images_structural_unstripped"
+    brain_root = root / "images_structural"
     for scan_id in ("UPENN-GBM-00001_11", "UPENN-GBM-00001_21"):
-        scan_dir = root / scan_id
+        scan_dir = unstripped_root / scan_id
         scan_dir.mkdir(parents=True)
         for modality in ("T1", "T2", "T1GD", "FLAIR"):
             (scan_dir / f"{scan_id}_{modality}_unstripped.nii.gz").write_text("")
+        brain_dir = brain_root / scan_id
+        brain_dir.mkdir(parents=True)
+        for modality in ("T1", "T2", "T1GD", "FLAIR"):
+            (brain_dir / f"{scan_id}_{modality}.nii.gz").write_text("")
 
     class DummyImage:
         shape = (8, 9, 10)
@@ -988,10 +1009,20 @@ def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
             "seed": 0,
             "data": {
                 "root_dir": str(root),
-                "sample_glob_pattern": "*_11/*_T[12]_unstripped.nii.gz",
+                "sample_glob_patterns": [
+                    "images_structural_unstripped/*_11/*_T[12]_unstripped.nii.gz",
+                    "images_structural/*_11/*_T1.nii.gz",
+                ],
+                "sample_regex_target": "relative_path",
                 "sample_regex_pattern": (
-                    "(?P<orig_index>UPENN-GBM-\\d+)_11_"
-                    "(?P<modality_code>T[12])_unstripped\\.nii\\.gz"
+                    "images_structural_unstripped/"
+                    "(?P<orig_index>UPENN-GBM-\\d+)_11/"
+                    "(?P=orig_index)_11_"
+                    "(?P<modality_code_unstripped>T[12])_unstripped\\.nii\\.gz|"
+                    "images_structural/"
+                    "(?P<orig_index_brain>UPENN-GBM-\\d+)_11/"
+                    "(?P=orig_index_brain)_11_"
+                    "(?P<modality_code_brain>T1)\\.nii\\.gz"
                 ),
                 "metadata": {"file": str(metadata_path)},
                 "splits": {"train": 1.0, "val": 0.0, "test": 0.0},
@@ -999,8 +1030,24 @@ def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
                     {"name": "default", "code": None, "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "code": "T1", "enabled": True},
-                    {"name": "c2", "code": "T2", "enabled": True},
+                    {
+                        "name": "c1",
+                        "code": "unstripped_T1",
+                        "enabled": True,
+                        "mask_format": "none",
+                    },
+                    {
+                        "name": "c2",
+                        "code": "unstripped_T2",
+                        "enabled": True,
+                        "mask_format": "none",
+                    },
+                    {
+                        "name": "segmentations",
+                        "code": "brain_T1",
+                        "enabled": False,
+                        "mask_format": "nonzero_intensity",
+                    },
                 ],
             },
         }
@@ -1013,8 +1060,18 @@ def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
     assert metadata["total_n_samples"] == 1
     assert samples[0]["orig_id"] == "UPENN-GBM-00001"
     assert samples[0]["modality_relfiles"] == {
-        "c1": "UPENN-GBM-00001_11/UPENN-GBM-00001_11_T1_unstripped.nii.gz",
-        "c2": "UPENN-GBM-00001_11/UPENN-GBM-00001_11_T2_unstripped.nii.gz",
+        "c1": (
+            "images_structural_unstripped/UPENN-GBM-00001_11/"
+            "UPENN-GBM-00001_11_T1_unstripped.nii.gz"
+        ),
+        "c2": (
+            "images_structural_unstripped/UPENN-GBM-00001_11/"
+            "UPENN-GBM-00001_11_T2_unstripped.nii.gz"
+        ),
+        "segmentations": (
+            "images_structural/UPENN-GBM-00001_11/"
+            "UPENN-GBM-00001_11_T1.nii.gz"
+        ),
     }
 
 

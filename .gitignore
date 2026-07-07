@@ -25,6 +25,7 @@ dev/cache_npy/
 dev/cache_pt/
 tmp_figures/
 tmp/
+registration_synthetic/
 
 # ============== gitignore.io python template
 

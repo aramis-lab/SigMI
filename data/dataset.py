@@ -113,6 +113,67 @@ def _get_deformation_augmentation_transform(cfg, image_keys):
     )
 
 
+def _get_regex_text(sample_file, root, regex_target):
+    if regex_target == "name":
+        return sample_file.name
+    if regex_target == "relative_path":
+        return sample_file.relative_to(root).as_posix()
+    raise ValueError(f"Unsupported sample_regex_target: {regex_target}")
+
+
+def _get_modality_code(captures):
+    if "modality_code" in captures and captures["modality_code"] is not None:
+        return captures["modality_code"]
+
+    modality_codes = [
+        (name.removeprefix("modality_code_"), value)
+        for name, value in captures.items()
+        if name.startswith("modality_code_") and value is not None
+    ]
+    assert len(modality_codes) == 1, f"Expected exactly one modality code: {captures}"
+    code_prefix, code = modality_codes[0]
+    return f"{code_prefix}_{code}"
+
+
+def _get_orig_index(captures):
+    if "orig_index" in captures and captures["orig_index"] is not None:
+        return captures["orig_index"]
+
+    orig_indices = [
+        value
+        for name, value in captures.items()
+        if name.startswith("orig_index_") and value is not None
+    ]
+    assert len(orig_indices) == 1, f"Expected exactly one orig index: {captures}"
+    return orig_indices[0]
+
+
+def _nonzero_labelmap_mask(x):
+    return x != 0
+
+
+def _nonzero_intensity_mask(x):
+    return x > 0
+
+
+def _get_mask_format_transforms(cfg, keys):
+    mask_formats = {
+        modality_cfg.name: modality_cfg.mask_format for modality_cfg in cfg.data.modalities
+    }
+    transforms = []
+    for key in keys:
+        mask_format = mask_formats[key]
+        if mask_format == "none":
+            continue
+        if mask_format == "nonzero_labelmap":
+            transforms.append(mT.Lambdad(keys=[key], func=_nonzero_labelmap_mask))
+        elif mask_format == "nonzero_intensity":
+            transforms.append(mT.Lambdad(keys=[key], func=_nonzero_intensity_mask))
+        else:
+            raise ValueError(f"Unsupported mask format: {mask_format}")
+    return transforms
+
+
 def _get_train_spacing_transform(cfg, image_keys):
     spacing_cfg = cfg.data.processing.spacing.train
     if spacing_cfg.mode == "const":
@@ -249,7 +310,11 @@ def create_metadata(cfg, metadata_path=None):
     root = Path(cfg.data.root_dir)
 
     sample_regex = re.compile(cfg.data.sample_regex_pattern)
-    all_sample_files = sorted(root.glob(cfg.data.sample_glob_pattern))
+    all_sample_files = sorted(
+        sample_file
+        for sample_glob_pattern in cfg.data.sample_glob_patterns
+        for sample_file in root.glob(sample_glob_pattern)
+    )
 
     modality_name_by_code = {
         modality_cfg.code: modality_cfg.name for modality_cfg in cfg.data.modalities
@@ -261,14 +326,15 @@ def create_metadata(cfg, metadata_path=None):
     # build sample list
     samples_by_key = {}
     for sample_file in all_sample_files:
-        match = sample_regex.fullmatch(sample_file.name)
+        regex_text = _get_regex_text(sample_file, root, cfg.data.sample_regex_target)
+        match = sample_regex.fullmatch(regex_text)
         assert (
             match is not None
-        ), f"Filename does not match sample regex: {sample_file.name}"
+        ), f"Sample path does not match sample regex: {regex_text}"
         captures = match.groupdict()
 
         # modality
-        modality_code = captures["modality_code"]
+        modality_code = _get_modality_code(captures)
         assert (
             modality_code in modality_name_by_code
         ), f"Unknown modality code '{modality_code}' in {sample_file.name}"
@@ -288,7 +354,7 @@ def create_metadata(cfg, metadata_path=None):
             category_name = cfg.data.categories[0].name
 
         # original index
-        orig_index = captures["orig_index"]
+        orig_index = _get_orig_index(captures)
 
         # build key because original index might be per category
         sample_key = f"{orig_index}_{category_name}"
@@ -461,6 +527,7 @@ def _get_base_ds(cfg, metadata, split: Literal["train", "val", "test"]):
         mT.EnsureChannelFirstd(cache_keys),
         mT.EnsureTyped(cache_keys, track_meta=True),
         mT.Orientationd(cache_keys, axcodes="RAS"),
+        *_get_mask_format_transforms(cfg, cache_keys),
         mT.ScaleIntensityd(image_keys),
     ]
     if crop_source_key is not None:

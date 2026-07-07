@@ -13,20 +13,26 @@ from eval.registration.transforms import (
 
 
 class RegistrationManifestDataset:
-    """load generated registration cases from a manifest.
+    """load generated registration cases from per-sample json files.
 
-    the manifest owns transform parameters while this class materializes images.
+    each json owns transform parameters while this class materializes images.
     """
 
     def __init__(self, cfg):
         self.cfg = cfg
-        self.path = Path(cfg.eval.registration.dataset.transform_set_path)
-        assert self.path.exists(), f"registration transform set does not exist: {self.path}"
-        with self.path.open("r") as f:
-            manifest = json.load(f)
-        self.rows = manifest["samples"]
-        transform_types = cfg.eval.registration.dataset.transform_types
-        transform_types = set(transform_types)
+        self.path = Path(cfg.data.registration_synthetic.output_dir)
+        assert (
+            self.path.exists()
+        ), f"registration sample dir does not exist: {self.path}"
+        sample_paths = sorted(self.path.glob("*.json"))
+        assert (
+            len(sample_paths) > 0
+        ), f"registration sample dir has no json files: {self.path}"
+        self.rows = []
+        for sample_path in sample_paths:
+            with sample_path.open("r") as f:
+                self.rows.append(json.load(f))
+        transform_types = set(cfg.data.registration_synthetic.transform_types)
         self.rows = [
             row for row in self.rows if row["transform_type"] in transform_types
         ]
@@ -34,7 +40,7 @@ class RegistrationManifestDataset:
             f"registration transform type filter matched no rows: "
             f"transform_types={transform_types}, path={self.path}"
         )
-        n_samples = cfg.eval.registration.dataset.n_samples
+        n_samples = cfg.data.registration_synthetic.n_samples
         if n_samples is not None:
             self.rows = self.rows[: int(n_samples)]
 
@@ -45,7 +51,9 @@ class RegistrationManifestDataset:
         row = self.rows[index]
         fixed, spacing_xyz = load_native_nifti_tensor(row["fixed_path"])
         aligned_moving, _ = load_native_nifti_tensor(row["moving_path"])
-        assert fixed.shape == aligned_moving.shape, "registration expects paired native shapes"
+        assert (
+            fixed.shape == aligned_moving.shape
+        ), "registration expects paired native shapes"
         spatial_size = fixed.shape[2:]
 
         moving_affine = torch.tensor(row["moving_warp_affine"], dtype=torch.float32)

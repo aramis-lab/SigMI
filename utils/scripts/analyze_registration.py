@@ -10,6 +10,7 @@ from omegaconf import OmegaConf
 OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
 RESULTS_DIR_NAME = "areg_results"
 RUN_ID_DISPLAY_CHARS = 10
+VISUAL_COMPARISON_SAMPLE_LIMIT = 3
 SOURCE_LABEL_CONFIG_KEYS = [
     "discriminator.architecture",
     "discriminator.embedding_dim",
@@ -30,6 +31,9 @@ REGISTRATION_SETTING_KEYS = [
     "+ablations/registration_solver",
     "eval.registration.metric.name",
     "eval.registration.solver.name",
+    "data.registration_synthetic.transform_types",
+    "data.registration_synthetic.n_samples",
+    "data.registration_synthetic.output_dir",
     "eval.registration.dataset.transform_types",
     "eval.registration.dataset.n_samples",
     "eval.registration.dataset.transform_set_path",
@@ -68,6 +72,7 @@ class RegistrationRunAnalysis:
     status: str
     eval_overrides: dict
     eval_config: dict
+    source_overrides: dict
     source_config: dict
     summary: dict
     sample_metrics: pd.DataFrame
@@ -219,6 +224,16 @@ def _read_sample_metrics(eval_run_dir):
     return pd.read_csv(metrics_path)
 
 
+def _varying_override_keys(run_overrides):
+    keys = sorted({key for overrides in run_overrides for key in overrides})
+    varying_keys = []
+    for key in keys:
+        values = {overrides.get(key, "") for overrides in run_overrides}
+        if len(values) > 1:
+            varying_keys.append(key)
+    return varying_keys
+
+
 def _varying_config_label_keys(run_configs):
     varying_keys = []
     for key in SOURCE_LABEL_CONFIG_KEYS:
@@ -258,11 +273,11 @@ def _short_multirun_name(run_name):
     return _short_run_id(run_name)
 
 
-def _source_label(source_run_dir, config, varying_key_names):
+def _source_label(source_run_dir, overrides, config, varying_key_names):
     parts = [
-        f"{short_key}={config[key]}"
+        f"{short_key}={overrides[key] if key in overrides else config[key]}"
         for key, short_key in varying_key_names.items()
-        if key in config
+        if key in overrides or key in config
     ]
     if len(parts) == 0:
         return _short_run_id(source_run_dir.name)
@@ -307,15 +322,42 @@ def _registration_setting(eval_overrides, eval_config):
     return row
 
 
+def _setting_value(eval_overrides, eval_config, key, fallback_key):
+    value = eval_overrides.get(key, eval_config.get(key, ""))
+    if value == "":
+        value = eval_overrides.get(fallback_key, eval_config.get(fallback_key, ""))
+    return value
+
+
 def _setting_name(eval_overrides, eval_config):
     solver_override = eval_overrides.get("+ablations/registration_solver", "")
-    solver = solver_override if solver_override != "" else eval_config["eval.registration.solver.name"]
+    solver = (
+        solver_override
+        if solver_override != ""
+        else eval_config["eval.registration.solver.name"]
+    )
     metric = eval_config["eval.registration.metric.name"]
-    transform_types = eval_config["eval.registration.dataset.transform_types"]
-    n_samples = eval_config["eval.registration.dataset.n_samples"]
+    sample_dir = _setting_value(
+        eval_overrides,
+        eval_config,
+        "data.registration_synthetic.output_dir",
+        "eval.registration.dataset.transform_set_path",
+    )
+    transform_types = _setting_value(
+        eval_overrides,
+        eval_config,
+        "data.registration_synthetic.transform_types",
+        "eval.registration.dataset.transform_types",
+    )
+    n_samples = _setting_value(
+        eval_overrides,
+        eval_config,
+        "data.registration_synthetic.n_samples",
+        "eval.registration.dataset.n_samples",
+    )
     return (
         f"metric={metric}, solver={solver}, "
-        f"transforms={transform_types}, n={n_samples}"
+        f"transforms={transform_types}, n={n_samples}, samples={sample_dir}"
     )
 
 
@@ -332,18 +374,31 @@ def _analyze_runs(eval_run_dirs):
         _load_config(source_run_dir) if source_run_dir is not None else {}
         for source_run_dir in source_run_dirs
     ]
+    source_overrides = [
+        _load_overrides(source_run_dir) if source_run_dir is not None else {}
+        for source_run_dir in source_run_dirs
+    ]
     checkpoint_configs = [
         config
         for config, source_run_dir in zip(source_configs, source_run_dirs, strict=True)
         if source_run_dir is not None
     ]
+    checkpoint_overrides = [
+        overrides
+        for overrides, source_run_dir in zip(
+            source_overrides, source_run_dirs, strict=True
+        )
+        if source_run_dir is not None
+    ]
     varying_keys = sorted(
-        set(_varying_config_label_keys(checkpoint_configs))
+        set(_varying_override_keys(checkpoint_overrides))
+        | set(_varying_config_label_keys(checkpoint_configs))
     )
     varying_key_names = _short_key_names(varying_keys)
     labels = []
-    for source_run_dir, config, eval_override, eval_config in zip(
+    for source_run_dir, overrides, config, eval_override, eval_config in zip(
         source_run_dirs,
+        source_overrides,
         source_configs,
         eval_overrides,
         eval_configs,
@@ -352,15 +407,26 @@ def _analyze_runs(eval_run_dirs):
         if source_run_dir is None:
             labels.append(_baseline_label(eval_override, eval_config))
         else:
-            labels.append(_source_label(source_run_dir, config, varying_key_names))
+            labels.append(
+                _source_label(source_run_dir, overrides, config, varying_key_names)
+            )
     labels = _deduplicate_labels(labels, source_run_dirs, eval_run_dirs)
 
     analyses = []
-    for eval_run_dir, source_run_dir, eval_override, eval_config, config, label in zip(
+    for (
+        eval_run_dir,
+        source_run_dir,
+        eval_override,
+        eval_config,
+        overrides,
+        config,
+        label,
+    ) in zip(
         eval_run_dirs,
         source_run_dirs,
         eval_overrides,
         eval_configs,
+        source_overrides,
         source_configs,
         labels,
         strict=True,
@@ -381,6 +447,7 @@ def _analyze_runs(eval_run_dirs):
                 status=status,
                 eval_overrides=eval_override,
                 eval_config=eval_config,
+                source_overrides=overrides,
                 source_config=config,
                 summary=summary,
                 sample_metrics=sample_metrics,
@@ -454,6 +521,11 @@ def _format_markdown_value(value):
     if isinstance(value, float):
         return f"{value:.5f}"
     return str(value).replace("$", r"\$")
+
+
+def _format_markdown_image(path, report_dir):
+    image_path = path.resolve().relative_to(report_dir.resolve(), walk_up=True)
+    return f'<img src="{image_path.as_posix()}" width="320">'
 
 
 def _format_metric_value(value, bold):
@@ -595,6 +667,93 @@ def _setting_comparison_sections(analyses):
     return sections
 
 
+def _visual_sample_ids(analyses):
+    sample_ids = []
+    for analysis in analyses:
+        if len(analysis.sample_metrics) == 0:
+            continue
+        for row in analysis.sample_metrics.to_dict("records"):
+            sample_id = str(row["sample_id"])
+            if sample_id not in sample_ids:
+                sample_ids.append(sample_id)
+    return sample_ids
+
+
+def _visual_sample_metric_text(analysis, sample_id):
+    sample_rows = analysis.sample_metrics[
+        analysis.sample_metrics["sample_id"].astype(str) == sample_id
+    ]
+    if len(sample_rows) == 0:
+        return ""
+    row = sample_rows.iloc[0]
+    return (
+        f"tre={_format_markdown_value(row['tre_mean_mm'])} mm<br>"
+        f"impr={_format_markdown_value(row['tre_mean_improvement_mm'])} mm"
+    )
+
+
+def _sample_visualization_rows(analyses, report_dir):
+    sample_ids = _visual_sample_ids(analyses)
+    rows = []
+    for sample_id in sample_ids:
+        row = {"sample_id": sample_id}
+        n_images = 0
+        for analysis in analyses:
+            image_path = (
+                analysis.eval_run_dir
+                / "registration_eval"
+                / "samples"
+                / sample_id
+                / "registration_slices.png"
+            )
+            if image_path.exists():
+                row[analysis.label] = (
+                    f"{_format_markdown_image(image_path, report_dir)}<br>"
+                    f"{_visual_sample_metric_text(analysis, sample_id)}"
+                )
+                n_images += 1
+            else:
+                row[analysis.label] = ""
+        if n_images >= 2:
+            rows.append(row)
+    return rows[:VISUAL_COMPARISON_SAMPLE_LIMIT]
+
+
+def _visual_comparison_table(analyses, report_dir):
+    rows = _sample_visualization_rows(analyses, report_dir)
+    if len(rows) == 0:
+        return "No shared registration slice visualizations found for this setting."
+    return pd.DataFrame(rows).to_markdown(index=False)
+
+
+def _visual_comparison_sections(analyses, report_dir):
+    setting_names = sorted({
+        _setting_name(analysis.eval_overrides, analysis.eval_config)
+        for analysis in analyses
+    })
+    sections = [
+        "### All Runs",
+        "",
+        _visual_comparison_table(analyses, report_dir),
+        "",
+    ]
+    for setting_name in setting_names:
+        setting_analyses = [
+            analysis
+            for analysis in analyses
+            if _setting_name(analysis.eval_overrides, analysis.eval_config) == setting_name
+        ]
+        sections.extend(
+            [
+                f"### {setting_name}",
+                "",
+                _visual_comparison_table(setting_analyses, report_dir),
+                "",
+            ]
+        )
+    return sections
+
+
 def _registration_settings_table(analyses):
     rows = []
     for analysis in analyses:
@@ -619,6 +778,7 @@ def _selection_report_line(selection, labels_by_eval_run_dir):
 
 def _write_report(output_dir, selections, analyses, combined_summary_df):
     report_path = output_dir / RESULTS_DIR_NAME / "report.md"
+    report_dir = report_path.parent
     missing = combined_summary_df[combined_summary_df["status"] != "ok"]
     labels_by_eval_run_dir = {
         analysis.eval_run_dir: analysis.label for analysis in analyses
@@ -647,6 +807,9 @@ def _write_report(output_dir, selections, analyses, combined_summary_df):
         "## Per-Setting Comparisons",
         "",
         *_setting_comparison_sections(analyses),
+        "## Visual Comparisons",
+        "",
+        *_visual_comparison_sections(analyses, report_dir),
         "## Registration Settings",
         "",
         _registration_settings_table(analyses),
