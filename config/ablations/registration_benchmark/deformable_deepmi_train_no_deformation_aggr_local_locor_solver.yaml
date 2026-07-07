@@ -10,6 +10,8 @@ eval:
       transform_types: ["deformable"]
     metric:
       loss_mode: aggr_local
+    solver:
+      learning_rate_multiplier: 9.0
   target:
     run_id: 20260622_160739_deform_aug_joint_01
     hydra_run_dir: ${eval.target.hydra_multirun_dir}/0_${eval.target.run_id}

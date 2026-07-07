@@ -512,6 +512,7 @@ def _landmarks_from_displacement(reference_landmarks, displacement):
 
 def _build_parameters(cfg, reference, moving):
     solver_cfg = cfg.eval.registration.solver
+    learning_rate_multiplier = float(solver_cfg.learning_rate_multiplier)
     n_dims = len(reference.coordinate_system.spatial_shape)
     reference_spacing = reference.coordinate_system.grid_spacing_cpu()
     moving_spacing = moving.coordinate_system.grid_spacing_cpu()
@@ -525,8 +526,9 @@ def _build_parameters(cfg, reference, moving):
         affine_stage = AffineStageParameters(
             n_iterations=int(solver_cfg.affine.n_iterations),
             feature_learning_rate=float(solver_cfg.feature_learning_rate),
-            transformation_learning_rate=float(
-                solver_cfg.affine.transformation_learning_rate
+            transformation_learning_rate=(
+                learning_rate_multiplier
+                * float(solver_cfg.affine.transformation_learning_rate)
             ),
             reference_image_parameters=_image_parameters(
                 spacing=reference_spacing,
@@ -550,7 +552,10 @@ def _build_parameters(cfg, reference, moving):
             DenseStageParameters(
                 n_iterations=int(dense_cfg.n_iterations),
                 feature_learning_rate=float(solver_cfg.feature_learning_rate),
-                deformation_learning_rate=float(dense_cfg.deformation_learning_rate),
+                deformation_learning_rate=(
+                    learning_rate_multiplier
+                    * float(dense_cfg.deformation_learning_rate)
+                ),
                 deformation_sampling_spacing=(
                     float(dense_cfg.deformation_sampling_spacing_multiplier)
                     * reference_spacing
