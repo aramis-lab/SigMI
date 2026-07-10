@@ -1,10 +1,11 @@
 from omegaconf import OmegaConf
 import torch
 
+from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.solvers.torch_affine import TorchAffineSolver
 
 
-class MeanIntensityMetric:
+class MeanIntensityMetric(RegistrationMetric):
     name = "mean_intensity"
 
     def __init__(self):

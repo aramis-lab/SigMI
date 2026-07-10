@@ -6,6 +6,14 @@ class RegistrationMetric:
     """
 
     name = "base"
+    is_symmetric = False
+
+    def init_fixed(self, fixed, cache_key=0):
+        """prepare fixed-image state that can be reused across loss calls.
+
+        most metrics have nothing to cache; patch encoders can override this.
+        """
+        return None
 
     def loss(self, fixed, warped_moving):
         """score a fully materialized fixed/warped pair.
@@ -14,6 +22,23 @@ class RegistrationMetric:
         solver-specific image sampling pipeline.
         """
         raise NotImplementedError
+
+    def loss_and_backward(
+        self,
+        fixed,
+        warped_moving,
+        weight=1.0,
+        cache_key=0,
+        retain_graph=False,
+    ):
+        """compute a weighted loss and backpropagate it.
+
+        patch metrics override this to release each chunk's graph immediately.
+        """
+        _ = cache_key
+        loss = self.loss(fixed=fixed, warped_moving=warped_moving)
+        (weight * loss).backward(retain_graph=retain_graph)
+        return loss.detach()
 
     def initialize_registration_state(self, reference, moving, parameters, rank, device):
         """initialize metric-owned state for a registration run.
@@ -31,7 +56,15 @@ class RegistrationMetric:
         """
         return []
 
-    def registration_roi_loss(
+    def init_fixed_from_mapping(
+        self,
+        direction_index,
+        reference_initialized,
+    ):
+        """prepare one fixed mapping for repeated loss calls when useful."""
+        return None
+
+    def sampled_masked_loss(
         self,
         direction_index,
         reference_initialized,
@@ -39,15 +72,13 @@ class RegistrationMetric:
         reference_image_parameters,
         similarity_coordinates,
     ):
-        """compute loss on the solver's current stage images.
+        """sample mappings, mask their shared valid region, and compute loss.
 
-        the default path materializes the full stage-resolution fixed and
-        warped images. metrics own any further spatial sampling or patching;
-        LoCoR's metric overrides this to evaluate its Gaussian windows on the
-        strided similarity-coordinate grid.
+        metrics own any further spatial sampling or patching. LoCoR overrides
+        this to evaluate Gaussian windows directly from its mappings.
         """
         _ = direction_index, reference_image_parameters, similarity_coordinates
-        fixed, warped_moving, valid_mask = self._sample_registration_intensity_pair(
+        fixed, warped_moving, valid_mask = self._sample_intensity_pair_and_valid_mask(
             reference_initialized=reference_initialized,
             registered_moving=registered_moving,
         )
@@ -57,17 +88,38 @@ class RegistrationMetric:
             valid_mask=valid_mask,
         )
 
+    def sampled_masked_loss_and_backward(
+        self,
+        direction_index,
+        reference_initialized,
+        registered_moving,
+        reference_image_parameters,
+        similarity_coordinates,
+        weight,
+        retain_graph,
+    ):
+        """backpropagate one weighted loss computed from sampled mappings."""
+        loss = self.sampled_masked_loss(
+            direction_index=direction_index,
+            reference_initialized=reference_initialized,
+            registered_moving=registered_moving,
+            reference_image_parameters=reference_image_parameters,
+            similarity_coordinates=similarity_coordinates,
+        )
+        (weight * loss).backward(retain_graph=retain_graph)
+        return loss.detach()
+
     def _masked_loss(self, fixed, warped_moving, valid_mask):
         return self.loss(fixed * valid_mask, warped_moving * valid_mask)
 
-    def _sample_registration_intensity_pair(
+    def _sample_intensity_pair_and_valid_mask(
         self,
         reference_initialized,
         registered_moving,
     ):
         reference_values, reference_mask = reference_initialized.sample().generate()
         registered_values, registered_mask = registered_moving.sample().generate()
-        assert reference_mask is not None, "registration metric samples must carry a mask"
-        assert registered_mask is not None, "registration metric samples must carry a mask"
+        assert reference_mask is not None, "sampled metric mappings must carry a mask"
+        assert registered_mask is not None, "sampled metric mappings must carry a mask"
         valid_mask = (reference_mask & registered_mask).to(reference_values.dtype)
         return reference_values[:, :1], registered_values[:, :1], valid_mask

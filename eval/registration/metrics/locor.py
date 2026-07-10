@@ -29,6 +29,7 @@ class LocorMetric(RegistrationMetric):
     """
 
     name = "locor"
+    is_symmetric = False
 
     def __init__(self, cfg):
         self.cfg = cfg
@@ -87,7 +88,7 @@ class LocorMetric(RegistrationMetric):
             for feature_extractor in self.feature_extractors
         ]
 
-    def registration_roi_loss(
+    def sampled_masked_loss(
         self,
         direction_index: int,
         reference_initialized: GridComposableMapping,
@@ -95,7 +96,7 @@ class LocorMetric(RegistrationMetric):
         reference_image_parameters: ImageParameters,
         similarity_coordinates: CoordinateSystem,
     ):
-        """compute LoCoR's local least-squares loss on roi centers.
+        """compute LoCoR's local least-squares loss from sampled mappings.
 
         unlike the default metric hook, this samples the full current stage
         grid first so the feature extractor produces global feature images.

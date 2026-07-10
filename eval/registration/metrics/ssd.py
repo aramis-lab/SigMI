@@ -5,6 +5,7 @@ from eval.registration.metrics.interface import RegistrationMetric
 
 class SSDMetric(RegistrationMetric):
     name = "ssd"
+    is_symmetric = True
 
     def loss(self, fixed, warped_moving):
         return F.mse_loss(warped_moving, fixed)

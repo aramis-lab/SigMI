@@ -8,6 +8,7 @@ class IdentitySolver(RegistrationSolver):
     def register(self, cfg, metric, sample, sample_dir):
         affine = sample["initial_affine"].clone()
         warped = warp_image(sample["moving"], affine)
+        metric.init_fixed(sample["fixed"])
         loss = metric.loss(sample["fixed"], warped)
         return {
             "affine": affine.detach().cpu(),

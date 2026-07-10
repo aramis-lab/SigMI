@@ -25,6 +25,7 @@ class GlobalMutualInformationMetric(RegistrationMetric):
     """
 
     name = "gmi"
+    is_symmetric = True
 
     def __init__(self, cfg):
         metric_cfg = cfg.eval.registration.metric

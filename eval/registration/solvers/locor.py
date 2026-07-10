@@ -49,6 +49,14 @@ from third_party.locor.locor.transformation_modules import (
 )
 
 
+def _active_direction_items(metric, registration_inputs, initial_deformations):
+    """select one orientation for symmetric metrics, otherwise keep both."""
+    direction_items = list(enumerate(zip(registration_inputs, initial_deformations)))
+    if metric.is_symmetric:
+        return direction_items[:1]
+    return direction_items
+
+
 class LocorSolver(RegistrationSolver):
     name = "locor"
 
@@ -58,7 +66,7 @@ class LocorSolver(RegistrationSolver):
     def register(self, cfg, metric, sample, sample_dir):
         assert hasattr(metric, "initialize_registration_state"), "LoCoR solver needs metric hooks"
         assert hasattr(metric, "registration_stage_optimizers"), "LoCoR solver needs metric hooks"
-        assert hasattr(metric, "registration_roi_loss"), "LoCoR solver needs metric hooks"
+        assert hasattr(metric, "sampled_masked_loss"), "LoCoR solver needs metric hooks"
 
         device = torch.device(cfg.device)
         reference = _tensor_to_locor_volume(
@@ -246,6 +254,19 @@ def _register_affine(
         parameters=parameters,
         device=device,
     )
+    direction_items = _active_direction_items(
+        metric=metric,
+        registration_inputs=registration_inputs,
+        initial_deformations=initial_deformations,
+    )
+    for direction_index, (
+        (reference_initialized, _, _),
+        _,
+    ) in direction_items:
+        metric.init_fixed_from_mapping(
+            direction_index=direction_index,
+            reference_initialized=reference_initialized,
+        )
     normalizing_affine, inverse_normalizing_affine = _normalizing_affine(
         moving.coordinate_system.cast(device=device)
     )
@@ -258,10 +279,16 @@ def _register_affine(
                 metric_optimizer.zero_grad()
             similarity_losses = []
             debug_registered_moving = None
-            for direction_index, (
-                (reference_initialized, moving_initialized, similarity_coordinates),
-                initial_deformation,
-            ) in enumerate(zip(registration_inputs, initial_deformations)):
+            n_directions = len(direction_items)
+            for direction_position, direction_item in enumerate(direction_items):
+                direction_index, (
+                    (
+                        reference_initialized,
+                        moving_initialized,
+                        similarity_coordinates,
+                    ),
+                    initial_deformation,
+                ) = direction_item
                 reference_image_parameters = (
                     parameters.reference_image_parameters,
                     parameters.moving_image_parameters,
@@ -278,16 +305,17 @@ def _register_affine(
                 if direction_index == 0:
                     debug_registered_moving = registered_moving
                 similarity_losses.append(
-                    metric.registration_roi_loss(
+                    metric.sampled_masked_loss_and_backward(
                         direction_index=direction_index,
                         reference_initialized=reference_initialized,
                         registered_moving=registered_moving,
                         reference_image_parameters=reference_image_parameters,
                         similarity_coordinates=similarity_coordinates,
+                        weight=1.0 / n_directions,
+                        retain_graph=direction_position < n_directions - 1,
                     )
                 )
             loss = stack(similarity_losses).mean()
-            loss.backward()
             optimizer.step()
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.step()
@@ -359,6 +387,19 @@ def _register_dense(
         parameters=parameters,
         device=device,
     )
+    direction_items = _active_direction_items(
+        metric=metric,
+        registration_inputs=registration_inputs,
+        initial_deformations=initial_deformations,
+    )
+    for direction_index, (
+        (reference_initialized, _, _),
+        _,
+    ) in direction_items:
+        metric.init_fixed_from_mapping(
+            direction_index=direction_index,
+            reference_initialized=reference_initialized,
+        )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(parameters.n_iterations), position=rank)
     for stage_step in progress_bar:
@@ -377,7 +418,7 @@ def _register_dense(
             similarity_losses = []
             regularization_losses = []
             debug_registered_moving = None
-            direction_items = list(enumerate(zip(registration_inputs, initial_deformations)))
+            n_directions = len(direction_items)
             for direction_index, (
                 (reference_initialized, moving_initialized, similarity_coordinates),
                 initial_deformation,
@@ -404,12 +445,14 @@ def _register_dense(
                 ).resample_to(reference_initialized)
                 if direction_index == 0:
                     debug_registered_moving = registered_moving
-                similarity = metric.registration_roi_loss(
+                similarity = metric.sampled_masked_loss_and_backward(
                     direction_index=direction_index,
                     reference_initialized=reference_initialized,
                     registered_moving=registered_moving,
                     reference_image_parameters=reference_image_parameters,
                     similarity_coordinates=similarity_coordinates,
+                    weight=1.0 / n_directions,
+                    retain_graph=True,
                 )
 
                 if reference_regularization_parameters is not None:
@@ -428,7 +471,7 @@ def _register_dense(
             mean_regularization_loss = stack(regularization_losses).mean()
             loss = mean_similarity_loss + mean_regularization_loss
 
-            loss.backward()
+            mean_regularization_loss.backward()
             optimizer.step()
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.step()

@@ -13,6 +13,7 @@ class TorchAffineSolver(RegistrationSolver):
         device = torch.device(cfg.device)
         fixed = sample["fixed"].to(device)
         moving = sample["moving"].to(device)
+        metric.init_fixed(fixed)
 
         delta = torch.zeros((3, 4), device=device, dtype=fixed.dtype, requires_grad=True)
         identity = torch.eye(4, device=device, dtype=fixed.dtype)
@@ -37,14 +38,14 @@ class TorchAffineSolver(RegistrationSolver):
             leave=False,
         )
         for step in progress:
+            optimizer.zero_grad()
             affine = identity.clone()
             affine[:3] = affine[:3] + delta
             warped = warp_image(moving, affine)
-            loss = metric.loss(fixed, warped)
+            loss = metric.loss_and_backward(fixed, warped)
             reg_loss = solver_cfg.affine_regularization * delta.square().mean()
             total_loss = loss + reg_loss
-            optimizer.zero_grad()
-            total_loss.backward()
+            reg_loss.backward()
             optimizer.step()
             with torch.no_grad():
                 delta.clamp_(
