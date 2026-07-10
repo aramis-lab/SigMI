@@ -22,8 +22,8 @@ class DeepMIMetric(RegistrationMetric):
         loss_mode = self.cfg.eval.registration.metric.loss_mode
         if loss_mode == "resize":
             return self._resize_loss(fixed=fixed, warped_moving=warped_moving)
-        if loss_mode == "aggr_local":
-            return self._aggr_local_loss(
+        if loss_mode == "sliding_window":
+            return self._sliding_window_loss(
                 fixed=fixed,
                 warped_moving=warped_moving,
             )
@@ -35,24 +35,35 @@ class DeepMIMetric(RegistrationMetric):
         loss = self._patch_loss(fixed_patch=fixed_patch, moving_patch=moving_patch)
         return loss
 
-    def _aggr_local_loss(self, fixed, warped_moving):
-        fixed_patches = self._patch_grid(fixed)
-        moving_patches = self._patch_grid(warped_moving)
-        assert fixed_patches.shape == moving_patches.shape, "local patch grids must match"
-        batch_size = int(self.cfg.eval.registration.metric.aggr_local.batch_size)
+    def _sliding_window_loss(self, fixed, warped_moving):
+        assert fixed.shape == warped_moving.shape, "sliding window images must match"
+        patch_size = tuple(int(v) for v in self.cfg.eval.registration.metric.patch_size)
+        patch_slices = self._patch_grid_slices(
+            spatial_shape=tuple(int(v) for v in fixed.shape[2:]),
+            patch_size=patch_size,
+        )
+        batch_size = int(self.cfg.eval.registration.metric.sliding_window.batch_size)
         losses = []
         weights = []
-        for start in range(0, fixed_patches.shape[0], batch_size):
-            end = min(start + batch_size, fixed_patches.shape[0])
-            fixed_batch = fixed_patches[start:end]
-            moving_batch = moving_patches[start:end]
+        for start in range(0, len(patch_slices), batch_size):
+            batch_slices = patch_slices[start : start + batch_size]
+            fixed_batch = self._patch_grid_from_slices(
+                image=fixed,
+                patch_slices=batch_slices,
+                patch_size=patch_size,
+            )
+            moving_batch = self._patch_grid_from_slices(
+                image=warped_moving,
+                patch_slices=batch_slices,
+                patch_size=patch_size,
+            )
             losses.append(
                 self._patch_loss(
                     fixed_patch=fixed_batch,
                     moving_patch=moving_batch,
                 )
             )
-            weights.append(end - start)
+            weights.append(len(batch_slices))
         total_weight = sum(weights)
         loss = sum(loss * weight for loss, weight in zip(losses, weights)) / total_weight
         return loss
@@ -69,24 +80,12 @@ class DeepMIMetric(RegistrationMetric):
         raise ValueError(f"Unsupported discriminator architecture: {architecture}")
 
     def _model_patch(self, image):
-        patch_size = tuple(int(v) for v in self.cfg.data.processing.patch_size)
+        patch_size = tuple(int(v) for v in self.cfg.eval.registration.metric.patch_size)
         return F.interpolate(
             image,
             size=patch_size,
             mode="trilinear",
             align_corners=True,
-        )
-
-    def _patch_grid(self, image):
-        patch_size = tuple(int(v) for v in self.cfg.data.processing.patch_size)
-        patch_slices = self._patch_grid_slices(
-            spatial_shape=tuple(int(v) for v in image.shape[2:]),
-            patch_size=patch_size,
-        )
-        return self._patch_grid_from_slices(
-            image=image,
-            patch_slices=patch_slices,
-            patch_size=patch_size,
         )
 
     def _patch_grid_from_slices(self, image, patch_slices, patch_size):
@@ -98,19 +97,32 @@ class DeepMIMetric(RegistrationMetric):
         )
 
     def _patch_grid_slices(self, spatial_shape, patch_size):
+        stride = tuple(
+            int(v) for v in self.cfg.eval.registration.metric.sliding_window.stride
+        )
+        assert len(stride) == len(patch_size), "sliding window stride must match patch size"
+        assert all(
+            0 < stride_value <= patch_value
+            for stride_value, patch_value in zip(stride, patch_size)
+        ), "sliding window stride must be positive and no larger than its patch dimension"
         include_edge_patches = (
-            self.cfg.eval.registration.metric.aggr_local.include_edge_patches
+            self.cfg.eval.registration.metric.sliding_window.include_edge_patches
         )
         if include_edge_patches:
             return dense_patch_slices(
                 image_size=spatial_shape,
                 patch_size=patch_size,
-                scan_interval=patch_size,
+                scan_interval=stride,
             )
         return list(
             iter_patch_slices(
                 image_size=spatial_shape,
                 patch_size=patch_size,
+                start_pos=(0, 0, 0),
+                overlap=tuple(
+                    1.0 - stride_value / patch_value
+                    for stride_value, patch_value in zip(stride, patch_size)
+                ),
                 padded=False,
             )
         )

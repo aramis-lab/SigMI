@@ -9,7 +9,7 @@ eval:
     dataset:
       transform_types: ["deformable"]
     metric:
-      loss_mode: aggr_local
+      loss_mode: sliding_window
     solver:
       learning_rate_multiplier: 9.0
   target:

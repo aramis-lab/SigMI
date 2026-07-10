@@ -8,6 +8,7 @@ from eval.registration.metrics import (
     build_metric,
 )
 from eval.registration.metrics.gmi import _clamp_unit_range
+from eval.registration.metrics.interface import RegistrationMetric
 
 
 def _gmi_cfg():
@@ -30,17 +31,18 @@ def _gmi_cfg():
     )
 
 
-def _deepmi_aggr_local_cfg():
+def _deepmi_sliding_window_cfg():
     return OmegaConf.create(
         {
-            "data": {"processing": {"patch_size": [2, 2, 2]}},
             "eval": {
                 "registration": {
                     "metric": {
                         "name": "deepmi",
                         "requires_checkpoint": True,
-                        "loss_mode": "aggr_local",
-                        "aggr_local": {
+                        "patch_size": [2, 2, 2],
+                        "loss_mode": "sliding_window",
+                        "sliding_window": {
+                            "stride": [1, 1, 1],
                             "include_edge_patches": True,
                             "batch_size": 4,
                         },
@@ -70,6 +72,27 @@ class CountingEmbeddingModel(nn.Module):
         all_emb = self.encode(all_imgs)
         batch_size = multiple_imgs[0].shape[0]
         return all_emb.split(batch_size, dim=0)
+
+
+class SampledMapping:
+    def __init__(self, values, mask):
+        self.values = values
+        self.mask = mask
+
+    def sample(self):
+        return self
+
+    def generate(self):
+        return self.values, self.mask
+
+
+class RecordingMetric(RegistrationMetric):
+    def __init__(self):
+        self.input_shape = None
+
+    def loss(self, fixed, warped_moving):
+        self.input_shape = fixed.shape
+        return (warped_moving - fixed).square().mean()
 
 
 def test_registration_metric_factory_builds_gmi():
@@ -130,23 +153,40 @@ def test_gmi_rejects_large_images_outside_unit_range():
     raise AssertionError("GMI should reject inputs outside [0, 1]")
 
 
-def test_deepmi_aggr_local_encodes_patch_pairs_and_keeps_moving_grad():
+def test_registration_metric_uses_full_stage_grid_not_locor_similarity_grid():
+    metric = RecordingMetric()
+    values = torch.ones((1, 1, 5, 6, 7), dtype=torch.float32)
+    mapping = SampledMapping(values=values, mask=torch.ones_like(values, dtype=torch.bool))
+
+    metric.registration_roi_loss(
+        direction_index=0,
+        reference_initialized=mapping,
+        registered_moving=mapping,
+        reference_image_parameters=None,
+        similarity_coordinates=object(),
+    )
+
+    assert metric.input_shape == (1, 1, 5, 6, 7)
+
+
+def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad():
     model = CountingEmbeddingModel()
-    metric = DeepMIMetric(_deepmi_aggr_local_cfg(), model=model)
+    metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
     moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
 
     loss = metric.loss(fixed=fixed, warped_moving=moving)
     loss.backward()
 
+    assert len(metric._patch_grid_slices((3, 3, 3), (2, 2, 2))) == 8
     assert model.encode_batch_sizes == [8, 8]
     assert moving.grad is not None
     assert torch.isfinite(moving.grad).all()
 
 
-def test_deepmi_aggr_local_recomputes_fixed_patches_for_repeated_loss_calls():
+def test_deepmi_sliding_window_recomputes_fixed_patches_for_repeated_loss_calls():
     model = CountingEmbeddingModel()
-    metric = DeepMIMetric(_deepmi_aggr_local_cfg(), model=model)
+    metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
     moving = torch.flip(fixed, dims=(2,))
 

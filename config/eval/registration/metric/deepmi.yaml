@@ -1,7 +1,10 @@
 name: deepmi
 requires_checkpoint: true
-loss_mode: resize # resize | aggr_local
+patch_size: ${data.processing.patch_size}
+loss_mode: sliding_window # resize | sliding_window
 
-aggr_local:
+sliding_window:
+  # SRWCR uses a window width of 4 * stride, giving the same 75% overlap.
+  stride: [8, 8, 8]
   include_edge_patches: true
   batch_size: 512
