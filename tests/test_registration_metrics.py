@@ -125,24 +125,31 @@ def test_registration_metric_symmetry_contract():
     assert not LocorMetric.is_symmetric
 
 
-def test_locor_uses_one_direction_for_symmetric_metrics():
-    symmetric_metric = SSDMetric()
-    asymmetric_metric = RecordingMetric()
+def test_locor_direction_selection_respects_symmetry_override():
     registration_inputs = ["forward_inputs", "inverse_inputs"]
     initial_deformations = ["forward_deformation", "inverse_deformation"]
 
     symmetric_items = _active_direction_items(
-        metric=symmetric_metric,
+        metric=SSDMetric(),
         registration_inputs=registration_inputs,
         initial_deformations=initial_deformations,
+        bidirectional_for_symmetric_metrics=False,
+    )
+    forced_bidirectional_items = _active_direction_items(
+        metric=SSDMetric(),
+        registration_inputs=registration_inputs,
+        initial_deformations=initial_deformations,
+        bidirectional_for_symmetric_metrics=True,
     )
     asymmetric_items = _active_direction_items(
-        metric=asymmetric_metric,
+        metric=RecordingMetric(),
         registration_inputs=registration_inputs,
         initial_deformations=initial_deformations,
+        bidirectional_for_symmetric_metrics=False,
     )
 
     assert [direction_index for direction_index, _ in symmetric_items] == [0]
+    assert [direction_index for direction_index, _ in forced_bidirectional_items] == [0, 1]
     assert [direction_index for direction_index, _ in asymmetric_items] == [0, 1]
 
 

@@ -49,10 +49,15 @@ from third_party.locor.locor.transformation_modules import (
 )
 
 
-def _active_direction_items(metric, registration_inputs, initial_deformations):
-    """select one orientation for symmetric metrics, otherwise keep both."""
+def _active_direction_items(
+    metric,
+    registration_inputs,
+    initial_deformations,
+    bidirectional_for_symmetric_metrics,
+):
+    """select objective orientations from metric symmetry and solver policy."""
     direction_items = list(enumerate(zip(registration_inputs, initial_deformations)))
-    if metric.is_symmetric:
+    if metric.is_symmetric and not bidirectional_for_symmetric_metrics:
         return direction_items[:1]
     return direction_items
 
@@ -82,12 +87,16 @@ class LocorSolver(RegistrationSolver):
             reference=reference,
             moving=moving,
         )
+        bidirectional_for_symmetric_metrics = (
+            cfg.eval.registration.solver.bidirectional_for_symmetric_metrics
+        )
         debug_steps = {int(v) for v in cfg.eval.registration.visualization.step_indices}
         (deformation_to_moving, _), history, debug_warped = register_locor(
             reference=reference,
             moving=moving,
             parameters=parameters,
             metric=metric,
+            bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             debug_steps=debug_steps,
             devices=[device],
         )
@@ -121,6 +130,7 @@ def register_locor(
     moving: GridComposableMapping,
     parameters: RegistrationParameters,
     metric: RegistrationMetric,
+    bidirectional_for_symmetric_metrics: bool,
     debug_steps: set[int],
     devices: Sequence[torch_device] | None = None,
 ) -> tuple[tuple[GridComposableMapping, GridComposableMapping], list[dict], list[dict]]:
@@ -137,6 +147,7 @@ def register_locor(
             moving=moving,
             parameters=parameters,
             metric=metric,
+            bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             device=devices[0],
             history=history,
             debug_steps=debug_steps,
@@ -152,6 +163,7 @@ def _register(
     moving: GridComposableMapping,
     parameters: RegistrationParameters,
     metric: RegistrationMetric,
+    bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     history: list[dict],
     debug_steps: set[int],
@@ -189,6 +201,7 @@ def _register(
             moving=moving,
             parameters=parameters.affine_stage_parameters,
             metric=metric,
+            bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             device=device,
             rank=rank,
             history=history,
@@ -204,6 +217,7 @@ def _register(
             moving=moving,
             parameters=dense_stage_parameters,
             metric=metric,
+            bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             device=device,
             rank=rank,
             history=history,
@@ -231,6 +245,7 @@ def _register_affine(
     moving: GridComposableMapping,
     parameters: AffineStageParameters,
     metric: RegistrationMetric,
+    bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     rank: int | None,
     history: list[dict],
@@ -258,6 +273,7 @@ def _register_affine(
         metric=metric,
         registration_inputs=registration_inputs,
         initial_deformations=initial_deformations,
+        bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
     )
     for direction_index, (
         (reference_initialized, _, _),
@@ -352,6 +368,7 @@ def _register_dense(
     moving: GridComposableMapping,
     parameters: DenseStageParameters,
     metric: RegistrationMetric,
+    bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     rank: int | None,
     history: list[dict],
@@ -391,6 +408,7 @@ def _register_dense(
         metric=metric,
         registration_inputs=registration_inputs,
         initial_deformations=initial_deformations,
+        bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
     )
     for direction_index, (
         (reference_initialized, _, _),
