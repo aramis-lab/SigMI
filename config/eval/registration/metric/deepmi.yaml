@@ -1,5 +1,6 @@
 name: deepmi
 requires_checkpoint: true
+channel_mode: first # first | all
 patch_size: ${data.processing.patch_size}
 loss_mode: sliding_window # resize | sliding_window
 

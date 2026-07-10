@@ -1,7 +1,7 @@
 import torch
 from monai.losses import GlobalMutualInformationLoss
 
-from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.interface import RegistrationMetric, metric_channel_mode
 
 UNIT_RANGE_EPS = 1e-5
 
@@ -29,6 +29,7 @@ class GlobalMutualInformationMetric(RegistrationMetric):
 
     def __init__(self, cfg):
         metric_cfg = cfg.eval.registration.metric
+        self.channel_mode = metric_channel_mode(cfg)
         self.loss_fn = GlobalMutualInformationLoss(
             kernel_type=metric_cfg.kernel_type,
             num_bins=int(metric_cfg.num_bins),
@@ -45,11 +46,24 @@ class GlobalMutualInformationMetric(RegistrationMetric):
 
     def _masked_loss(self, fixed, warped_moving, valid_mask):
         assert fixed.shape == warped_moving.shape, "GMI fixed and moving shapes must match"
-        assert valid_mask.shape == fixed.shape, "GMI valid mask must match image shape"
+        assert valid_mask.shape == fixed[:, :1].shape, "GMI valid mask must match image shape"
         valid_mask = valid_mask.bool()
         assert fixed.shape[0] == 1, "GMI masked registration currently expects one pair"
-        assert fixed.shape[1] == 1, "GMI masked registration currently expects one channel"
         assert valid_mask.any(), "GMI masked registration needs at least one valid voxel"
-        fixed_valid = fixed[valid_mask].reshape(1, 1, -1)
-        warped_valid = warped_moving[valid_mask].reshape(1, 1, -1)
-        return self.loss(fixed=fixed_valid, warped_moving=warped_valid)
+        channel_losses = []
+        for channel_index in range(fixed.shape[1]):
+            fixed_valid = fixed[:, channel_index : channel_index + 1][valid_mask].reshape(
+                1, 1, -1
+            )
+            warped_valid = warped_moving[:, channel_index : channel_index + 1][
+                valid_mask
+            ].reshape(1, 1, -1)
+            if self.channel_mode == "all":
+                fixed_valid = (fixed_valid - fixed_valid.amin()) / (
+                    fixed_valid.amax() - fixed_valid.amin()
+                )
+                warped_valid = (warped_valid - warped_valid.amin()) / (
+                    warped_valid.amax() - warped_valid.amin()
+                )
+            channel_losses.append(self.loss(fixed=fixed_valid, warped_moving=warped_valid))
+        return torch.stack(channel_losses).mean()

@@ -1,3 +1,10 @@
+def metric_channel_mode(cfg):
+    """read and validate the metric's solver-independent channel selection."""
+    channel_mode = cfg.eval.registration.metric.channel_mode
+    assert channel_mode in ("first", "all"), "metric channel_mode must be 'first' or 'all'"
+    return channel_mode
+
+
 class RegistrationMetric:
     """base interface for differentiable registration similarities.
 
@@ -7,6 +14,7 @@ class RegistrationMetric:
 
     name = "base"
     is_symmetric = False
+    channel_mode = "first"
 
     def init_fixed(self, fixed, cache_key=0):
         """prepare fixed-image state that can be reused across loss calls.
@@ -78,7 +86,7 @@ class RegistrationMetric:
         this to evaluate Gaussian windows directly from its mappings.
         """
         _ = direction_index, reference_image_parameters, similarity_coordinates
-        fixed, warped_moving, valid_mask = self._sample_intensity_pair_and_valid_mask(
+        fixed, warped_moving, valid_mask = self._sample_image_pair_and_valid_mask(
             reference_initialized=reference_initialized,
             registered_moving=registered_moving,
         )
@@ -112,7 +120,7 @@ class RegistrationMetric:
     def _masked_loss(self, fixed, warped_moving, valid_mask):
         return self.loss(fixed * valid_mask, warped_moving * valid_mask)
 
-    def _sample_intensity_pair_and_valid_mask(
+    def _sample_image_pair_and_valid_mask(
         self,
         reference_initialized,
         registered_moving,
@@ -122,4 +130,14 @@ class RegistrationMetric:
         assert reference_mask is not None, "sampled metric mappings must carry a mask"
         assert registered_mask is not None, "sampled metric mappings must carry a mask"
         valid_mask = (reference_mask & registered_mask).to(reference_values.dtype)
-        return reference_values[:, :1], registered_values[:, :1], valid_mask
+        return (
+            self._selected_mapping_channels(reference_values),
+            self._selected_mapping_channels(registered_values),
+            valid_mask,
+        )
+
+    def _selected_mapping_channels(self, values):
+        if self.channel_mode == "first":
+            return values[:, :1]
+        assert self.channel_mode == "all", "metric channel_mode must be 'first' or 'all'"
+        return values

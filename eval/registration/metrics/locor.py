@@ -9,7 +9,7 @@ from composable_mapping import (
 from torch import device as torch_device
 from torch.optim import Adam
 
-from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.interface import RegistrationMetric, metric_channel_mode
 from third_party.locor.locor.config_parameters import (
     AffineStageParameters,
     DenseStageParameters,
@@ -33,6 +33,7 @@ class LocorMetric(RegistrationMetric):
 
     def __init__(self, cfg):
         self.cfg = cfg
+        self.channel_mode = metric_channel_mode(cfg)
         self.feature_extractors: list[FeatureExtractor] = []
 
     def loss(self, fixed, warped_moving):
@@ -51,13 +52,14 @@ class LocorMetric(RegistrationMetric):
     ) -> None:
         n_reference_channels = reference.sample().channels_shape[0]
         n_moving_channels = moving.sample().channels_shape[0]
+        n_stage_channels = 1 if self.channel_mode == "first" else 2
         n_dims = len(reference.coordinate_system.spatial_shape)
         self.feature_extractors = []
         if rank in (0, None):
             self.feature_extractors.append(
                 FeatureExtractor(
                     n_dims=n_dims,
-                    n_input_channels=2 * n_reference_channels,
+                    n_input_channels=n_stage_channels * n_reference_channels,
                     n_hidden_features=(
                         parameters.feature_extraction_parameters_reference.n_hidden_features
                     ),
@@ -68,7 +70,7 @@ class LocorMetric(RegistrationMetric):
             self.feature_extractors.append(
                 FeatureExtractor(
                     n_dims=n_dims,
-                    n_input_channels=2 * n_moving_channels,
+                    n_input_channels=n_stage_channels * n_moving_channels,
                     n_hidden_features=(
                         parameters.feature_extraction_parameters_moving.n_hidden_features
                     ),
@@ -103,8 +105,13 @@ class LocorMetric(RegistrationMetric):
         the local least-squares loss then samples windows around the roi
         coordinates from those feature images.
         """
+        reference_values, reference_mask = reference_initialized.sample().generate()
         registered_moving_values, registered_moving_mask = (
             registered_moving.sample().generate()
+        )
+        reference_values = self._selected_mapping_channels(reference_values)
+        registered_moving_values = self._selected_mapping_channels(
+            registered_moving_values
         )
         features_moving = self.feature_extractors[direction_index](registered_moving_values)
         similarity_sampler = _similarity_sampler(
@@ -118,7 +125,11 @@ class LocorMetric(RegistrationMetric):
                     mask=registered_moving_mask,
                     coordinate_system=reference_initialized.coordinate_system,
                 ),
-                reference_initialized,
+                samplable_volume(
+                    reference_values,
+                    mask=reference_mask,
+                    coordinate_system=reference_initialized.coordinate_system,
+                ),
                 sampler=similarity_sampler,
                 coordinates=similarity_coordinates,
                 regularization=reference_image_parameters.matrix_solve_epsilon,

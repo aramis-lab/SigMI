@@ -2,7 +2,7 @@ from monai.data.utils import dense_patch_slices, iter_patch_slices
 import torch
 import torch.nn.functional as F
 
-from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.interface import RegistrationMetric, metric_channel_mode
 
 EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
 SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
@@ -15,6 +15,7 @@ class DeepMIMetric(RegistrationMetric):
         assert model is not None, "deepmi registration metric requires a checkpoint model"
         self.cfg = cfg
         self.model = model
+        self.channel_mode = metric_channel_mode(cfg)
         self.model.eval()
         for parameter in self.model.parameters():
             parameter.requires_grad_(False)
@@ -71,9 +72,15 @@ class DeepMIMetric(RegistrationMetric):
         reference_values, reference_mask = reference_initialized.sample().generate()
         assert reference_mask is not None, "sampled metric mappings must carry a mask"
         reference_mask = reference_mask[:, :1]
-        fixed = reference_values[:, :1] * reference_mask.to(reference_values.dtype)
+        reference_values = self._selected_mapping_channels(reference_values)
         self.fixed_mapping_masks[direction_index] = reference_mask
-        self.init_fixed(fixed=fixed, cache_key=direction_index)
+        for channel_index in range(reference_values.shape[1]):
+            fixed = reference_values[:, channel_index : channel_index + 1]
+            fixed = fixed * reference_mask.to(reference_values.dtype)
+            self.init_fixed(
+                fixed=fixed,
+                cache_key=(direction_index, channel_index),
+            )
 
     def loss(self, fixed, warped_moving):
         loss_mode = self.cfg.eval.registration.metric.loss_mode
@@ -127,29 +134,31 @@ class DeepMIMetric(RegistrationMetric):
         retain_graph,
     ):
         _ = reference_image_parameters, similarity_coordinates
-        if self.model.architecture == "paired_channel":
-            fixed, warped_moving, valid_mask = self._sample_intensity_pair_and_valid_mask(
-                reference_initialized=reference_initialized,
-                registered_moving=registered_moving,
-            )
-            return self.loss_and_backward(
-                fixed=fixed * valid_mask,
-                warped_moving=warped_moving * valid_mask,
-                weight=weight,
-                cache_key=direction_index,
-                retain_graph=retain_graph,
-            )
+        reference_values, _ = reference_initialized.sample().generate()
         registered_values, registered_mask = registered_moving.sample().generate()
         assert registered_mask is not None, "sampled metric mappings must carry a mask"
         valid_mask = self.fixed_mapping_masks[direction_index] & registered_mask[:, :1]
-        warped_moving = registered_values[:, :1] * valid_mask.to(registered_values.dtype)
-        return self.loss_and_backward(
-            fixed=None,
-            warped_moving=warped_moving,
-            weight=weight,
-            cache_key=direction_index,
-            retain_graph=retain_graph,
-        )
+        reference_values = self._selected_mapping_channels(reference_values)
+        registered_values = self._selected_mapping_channels(registered_values)
+        channel_losses = []
+        n_channels = reference_values.shape[1]
+        for channel_index in range(n_channels):
+            fixed = None
+            if self.model.architecture == "paired_channel":
+                fixed = reference_values[:, channel_index : channel_index + 1]
+                fixed = fixed * valid_mask.to(reference_values.dtype)
+            warped_moving = registered_values[:, channel_index : channel_index + 1]
+            warped_moving = warped_moving * valid_mask.to(registered_values.dtype)
+            channel_losses.append(
+                self.loss_and_backward(
+                    fixed=fixed,
+                    warped_moving=warped_moving,
+                    weight=weight / n_channels,
+                    cache_key=(direction_index, channel_index),
+                    retain_graph=retain_graph or channel_index + 1 < n_channels,
+                )
+            )
+        return torch.stack(channel_losses).mean()
 
     def _resize_loss(self, fixed, warped_moving, cache_key):
         moving_patch = self._model_patch(warped_moving)

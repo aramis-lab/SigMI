@@ -7,7 +7,7 @@ from eval.registration.metrics.ssd import SSDMetric
 def build_metric(cfg, model):
     metric_name = cfg.eval.registration.metric.name
     if metric_name == "ssd":
-        return SSDMetric()
+        return SSDMetric(cfg=cfg)
     if metric_name == "deepmi":
         return DeepMIMetric(cfg=cfg, model=model)
     if metric_name == "gmi":

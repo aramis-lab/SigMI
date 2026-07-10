@@ -14,7 +14,7 @@ from eval.registration.metrics.ssd import SSDMetric
 from eval.registration.solvers.locor import _active_direction_items
 
 
-def _gmi_cfg():
+def _gmi_cfg(channel_mode="first"):
     return OmegaConf.create(
         {
             "eval": {
@@ -22,6 +22,7 @@ def _gmi_cfg():
                     "metric": {
                         "name": "gmi",
                         "requires_checkpoint": False,
+                        "channel_mode": channel_mode,
                         "kernel_type": "gaussian",
                         "num_bins": 23,
                         "sigma_ratio": 0.5,
@@ -34,7 +35,7 @@ def _gmi_cfg():
     )
 
 
-def _deepmi_sliding_window_cfg():
+def _deepmi_sliding_window_cfg(channel_mode="first"):
     return OmegaConf.create(
         {
             "eval": {
@@ -42,6 +43,7 @@ def _deepmi_sliding_window_cfg():
                     "metric": {
                         "name": "deepmi",
                         "requires_checkpoint": True,
+                        "channel_mode": channel_mode,
                         "patch_size": [2, 2, 2],
                         "loss_mode": "sliding_window",
                         "sliding_window": {
@@ -52,6 +54,22 @@ def _deepmi_sliding_window_cfg():
                     }
                 }
             },
+        }
+    )
+
+
+def _ssd_cfg(channel_mode="first"):
+    return OmegaConf.create(
+        {
+            "eval": {
+                "registration": {
+                    "metric": {
+                        "name": "ssd",
+                        "requires_checkpoint": False,
+                        "channel_mode": channel_mode,
+                    }
+                }
+            }
         }
     )
 
@@ -130,13 +148,13 @@ def test_locor_direction_selection_respects_symmetry_override():
     initial_deformations = ["forward_deformation", "inverse_deformation"]
 
     symmetric_items = _active_direction_items(
-        metric=SSDMetric(),
+        metric=SSDMetric(_ssd_cfg()),
         registration_inputs=registration_inputs,
         initial_deformations=initial_deformations,
         bidirectional_for_symmetric_metrics=False,
     )
     forced_bidirectional_items = _active_direction_items(
-        metric=SSDMetric(),
+        metric=SSDMetric(_ssd_cfg()),
         registration_inputs=registration_inputs,
         initial_deformations=initial_deformations,
         bidirectional_for_symmetric_metrics=True,
@@ -219,6 +237,47 @@ def test_registration_metric_uses_full_stage_grid_not_locor_similarity_grid():
     )
 
     assert metric.input_shape == (1, 1, 5, 6, 7)
+
+
+def test_ssd_multichannel_mode_averages_channels():
+    metric = SSDMetric(_ssd_cfg(channel_mode="all"))
+    fixed = torch.zeros((1, 2, 2, 2, 2), dtype=torch.float32)
+    warped = torch.stack(
+        [torch.ones_like(fixed[:, 0]), 3.0 * torch.ones_like(fixed[:, 0])],
+        dim=1,
+    )
+    mask = torch.ones((1, 1, 2, 2, 2), dtype=torch.bool)
+
+    loss = metric.sampled_masked_loss(
+        direction_index=0,
+        reference_initialized=SampledMapping(fixed, mask),
+        registered_moving=SampledMapping(warped, mask),
+        reference_image_parameters=None,
+        similarity_coordinates=None,
+    )
+
+    assert torch.allclose(loss, torch.tensor(5.0))
+
+
+def test_gmi_multichannel_mode_averages_channels():
+    metric = GlobalMutualInformationMetric(_gmi_cfg(channel_mode="all"))
+    first_channel = torch.linspace(0.0, 1.0, 27).reshape(1, 1, 3, 3, 3)
+    second_channel = torch.linspace(0.0, 2.0, 27).reshape(1, 1, 3, 3, 3)
+    fixed = torch.cat([first_channel, second_channel], dim=1)
+    warped = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
+    mask = torch.ones((1, 1, 3, 3, 3), dtype=torch.bool)
+
+    loss = metric.sampled_masked_loss(
+        direction_index=0,
+        reference_initialized=SampledMapping(fixed, mask),
+        registered_moving=SampledMapping(warped, mask),
+        reference_image_parameters=None,
+        similarity_coordinates=None,
+    )
+    loss.backward()
+
+    assert torch.isfinite(loss)
+    assert torch.isfinite(warped.grad).all()
 
 
 def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad():
@@ -320,3 +379,36 @@ def test_deepmi_reuses_explicit_fixed_mapping_cache():
         )
 
     assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4]
+
+
+def test_deepmi_multichannel_mode_scores_channels_as_single_channel_images():
+    model = CountingEmbeddingModel()
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(channel_mode="all"),
+        model=model,
+    )
+    first_channel = torch.linspace(0.0, 1.0, 27).reshape(1, 1, 3, 3, 3)
+    second_channel = torch.linspace(0.2, 0.8, 27).reshape(1, 1, 3, 3, 3)
+    fixed = torch.cat([first_channel, second_channel], dim=1)
+    moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
+    mask = torch.ones((1, 1, 3, 3, 3), dtype=torch.bool)
+    fixed_mapping = SampledMapping(values=fixed, mask=mask)
+    moving_mapping = SampledMapping(values=moving, mask=mask)
+
+    metric.init_fixed_from_mapping(
+        direction_index=0,
+        reference_initialized=fixed_mapping,
+    )
+    metric.sampled_masked_loss_and_backward(
+        direction_index=0,
+        reference_initialized=fixed_mapping,
+        registered_moving=moving_mapping,
+        reference_image_parameters=None,
+        similarity_coordinates=None,
+        weight=1.0,
+        retain_graph=False,
+    )
+
+    assert model.encode_batch_sizes == [4] * 8
+    assert moving.grad[:, 0].abs().sum() > 0
+    assert moving.grad[:, 1].abs().sum() > 0
