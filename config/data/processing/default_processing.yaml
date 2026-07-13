@@ -11,13 +11,13 @@ deformation_augmentation_joint:
     enabled: true
     rotation:
       enabled: true
-      sigma_multiplier: 0.174533 # angle at sigma = 1; 10 deg in radians
+      sigma_multiplier: 0.087267 # angle at sigma = 1; 5 deg in radians
     scaling:
       enabled: true
-      sigma_multiplier: 0.066667 # relative scaling at sigma = 1
+      sigma_multiplier: 0.05 # relative scaling at sigma = 1
     shear:
       enabled: true
-      sigma_multiplier: 0.066667 # slant at sigma = 1
+      sigma_multiplier: 0.05 # slant at sigma = 1
     translation:
       enabled: true
       sigma_multiplier: 2.0 # translation in voxels at sigma=1.0
@@ -33,7 +33,7 @@ deformation_augmentation_joint:
   mode: bilinear # interpolation mode for the deformed side
   padding_mode: border # samples outside the patch use edge values
   overlap_check:
-    threshold: 0.7 # reject params when fewer sampled grid points stay in patch
+    threshold: 0.5 # reject params when fewer sampled grid points stay in patch
     grid_stride: 4 # lowres coord grid used for overlap computation
     max_attempts: 8 # if no valid deform after this, leave undeformed
 
