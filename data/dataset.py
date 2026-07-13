@@ -40,10 +40,6 @@ def _get_patch_transform(cfg, image_keys, count):
             cfg.data.processing.patch_size, resolve=True
         ),
         "count": count,
-        "count_bins": OmegaConf.to_container(
-            cfg.data.processing.patching.count_bins,
-            resolve=True,
-        ),
         "lazy": True,
     }
     if cfg.data.processing.patching.strategy == "random_non_overlapping":
@@ -207,6 +203,7 @@ def _get_train_spacing_transform(cfg, image_keys):
                 spacing_cfg.cont.pixdim_max, resolve=True
             ),
             "isotropic": spacing_cfg.cont.isotropic,
+            "distribution": spacing_cfg.cont.distribution,
             "spacing_key": "spacing",
             "lazy": True,
         }
@@ -571,6 +568,10 @@ def get_train_ds(
     assert (
         group_size % patch_count == 0
     ), f"group_size must be divisible by patching.count ({patch_count})"
+    assert group_size >= 2 * patch_count, (
+        f"group_size must be at least twice patching.count ({patch_count}) "
+        "so every patch group contains at least two source volumes"
+    )
     volume_group_size = group_size // patch_count
 
     # grouping and negative pair construction

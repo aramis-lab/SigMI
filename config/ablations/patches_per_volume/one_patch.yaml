@@ -5,6 +5,3 @@ data:
     patching:
       count: 1
       strategy: random_non_overlapping
-      count_bins:
-        - count: 1
-          upper: 8.0

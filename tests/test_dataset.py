@@ -556,16 +556,12 @@ def _minimal_cfg(scipy_lazy: bool):
                         },
                     },
                     "grouping": {
-                        "group_size": 2,
+                        "group_size": 4,
                     },
                     "patching": {
                         "count": 2,
                         "strategy": "random_non_overlapping",
-                        "fill_mode": "duplicate",
-                        "count_bins": [
-                            {"count": 2, "upper": 8.0},
-                            {"count": 1, "upper": 16.0},
-                        ],
+                        "fill_mode": "leave_empty",
                     },
                     "neg_construction": {
                         "mode": "random",
@@ -585,7 +581,8 @@ def _minimal_cfg(scipy_lazy: bool):
                                 "group_equal": True,
                                 "isotropic": True,
                                 "pixdim_min": [0.75, 0.75, 0.75],
-                                "pixdim_max": [8.0, 8.0, 8.0],
+                                "pixdim_max": [5.0, 5.0, 5.0],
+                                "distribution": "log_uniform",
                             },
                         },
                         "val": {
@@ -1574,8 +1571,30 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     assert torch.equal(batch[0]["spacing"], batch[1]["spacing"])
     assert not torch.equal(batch[0]["spacing"], batch[2]["spacing"])
     assert torch.all(batch[0]["spacing"] >= 0.75)
-    assert torch.all(batch[0]["spacing"] <= 8.0)
+    assert torch.all(batch[0]["spacing"] <= 5.0)
     assert torch.unique(batch[0]["spacing"]).numel() == 1
+
+
+def test_continuous_spacing_log_uniform_samples_in_log_space():
+    transform = RandomContinuousSpacingGroupedB(
+        keys=["c1"],
+        group_key="group_idx",
+        pixdim_min=[0.75, 0.75, 0.75],
+        pixdim_max=[5.0, 5.0, 5.0],
+        spacing_key="spacing",
+        isotropic=True,
+        distribution="log_uniform",
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+    batch = [{"c1": make_metatensor(), "group_idx": 0}]
+
+    sampled = transform(batch)[0]["spacing"][0]
+    expected = np.exp(
+        np.random.RandomState(0).uniform(np.log(0.75), np.log(5.0))
+    )
+
+    torch.testing.assert_close(sampled, torch.tensor(expected, dtype=torch.float32))
 
 
 def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
@@ -1653,6 +1672,21 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     )
     assert train_group.group_size == 32
     assert val_group.group_size == 8
+
+
+def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.data.processing.grouping.group_size = cfg.data.processing.patching.count
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    with pytest.raises(AssertionError, match="at least twice patching.count"):
+        get_train_ds(
+            cfg=cfg,
+            metadata_path=metadata_path,
+            split="train",
+            group_size=cfg.data.processing.grouping.group_size,
+        )
 
 
 def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatch):
@@ -1907,7 +1941,7 @@ def test_sample_patches_adjacent_strategy_is_connected():
     _assert_grid_connected(locations, patch_size)
 
 
-def test_sample_patches_impossible_count_raises():
+def test_sample_patches_caps_count_at_shape_capacity():
     batch_list = [{"c1": make_metatensor((1, 8, 8, 8))}]
     transform = RandomNonOverlappingPatchesB(
         keys=["c1"],
@@ -1916,8 +1950,9 @@ def test_sample_patches_impossible_count_raises():
         lazy=True,
     )
 
-    with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
-        transform(batch_list)
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 1
 
 
 def test_sample_patches_allows_single_patch_smaller_than_patch_size():
@@ -1941,7 +1976,7 @@ def test_sample_patches_allows_single_patch_smaller_than_patch_size():
     assert flattened[0]["patch_location"].shape == torch.Size([3])
 
 
-def test_sample_patches_undersized_shape_still_raises_for_impossible_count():
+def test_sample_patches_undersized_shape_caps_count_at_one():
     batch_list = [
         {
             "c1": make_metatensor((1, 30, 39, 35)),
@@ -1956,14 +1991,15 @@ def test_sample_patches_undersized_shape_still_raises_for_impossible_count():
     )
     transform.set_random_state(seed=0)
 
-    with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
-        transform(batch_list)
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 1
 
 
-def test_sample_patches_bins_can_leave_empty_group_slots():
+def test_sample_patches_dynamic_count_can_leave_empty_group_slots():
     batch_list = [
         {
-            "c1": make_metatensor((1, 16, 16, 16)),
+            "c1": make_metatensor((1, 8, 8, 8)),
             "group_idx": 0,
             "spacing": torch.tensor([4.0, 4.0, 4.0]),
         }
@@ -1972,10 +2008,6 @@ def test_sample_patches_bins_can_leave_empty_group_slots():
         keys=["c1"],
         patch_size=[8, 8, 8],
         count=2,
-        count_bins=[
-            {"count": 2, "upper": 2.0},
-            {"count": 1, "upper": 8.0},
-        ],
         lazy=True,
     )
     transform.set_random_state(seed=0)
@@ -1986,10 +2018,38 @@ def test_sample_patches_bins_can_leave_empty_group_slots():
     assert flattened[0]["patch_id"] == 0
 
 
+def test_two_low_capacity_volumes_still_form_valid_negative_group():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 8, 8, 8)),
+            "group_idx": 0,
+        }
+        for _ in range(2)
+    ]
+    patch_transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=16,
+        lazy=True,
+    )
+    add_negatives = AddAllNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
+
+    flattened = add_negatives(patch_transform(batch_list))
+
+    assert len(flattened) == 2
+    assert torch.stack([sample["neg_indices"] for sample in flattened]).tolist() == [
+        [1],
+        [0],
+    ]
+
+
 def test_fill_patch_groups_duplicates_to_target_group_size():
     batch_list = [
         {
-            "c1": make_metatensor((1, 16, 16, 16)),
+            "c1": make_metatensor((1, 8, 8, 8)),
             "group_idx": 0,
             "spacing": torch.tensor([4.0, 4.0, 4.0]),
         }
@@ -1998,10 +2058,6 @@ def test_fill_patch_groups_duplicates_to_target_group_size():
         keys=["c1"],
         patch_size=[8, 8, 8],
         count=2,
-        count_bins=[
-            {"count": 2, "upper": 2.0},
-            {"count": 1, "upper": 8.0},
-        ],
         lazy=True,
     )
     patch_transform.set_random_state(seed=0)
