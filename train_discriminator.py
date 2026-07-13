@@ -69,8 +69,12 @@ def _get_dataloaders(cfg):
         train_loader_kwargs["batch_size"] * patch_count == cfg.train.micro_batch_size
     ), "train_loader_kwargs.batch_size must match micro_batch_size // patching.count"
     assert (
-        val_loader_kwargs["batch_size"] == cfg.train.val_batch_size
-    ), "val_loader_kwargs.batch_size must match val_batch_size"
+        val_loader_kwargs["batch_size"] * cfg.train.val_patches_per_volume
+        == cfg.train.effective_val_batch_size
+    ), (
+        "val_loader_kwargs.batch_size must match "
+        "effective_val_batch_size // val_patches_per_volume"
+    )
 
     # dataloaders (stateful since we might checkpoint mid epoch)
     train_loader = StatefulDataLoader(

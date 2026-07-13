@@ -689,12 +689,18 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     pixdim_choices = OmegaConf.to_container(
         cfg.data.processing.spacing.val.pixdims, resolve=True
     )
-    assert cfg.train.val_batch_size % len(pixdim_choices) == 0, (
-        f"val batch_size must be divisible by the number of pixdim choices "
+    assert cfg.train.effective_val_batch_size % cfg.train.val_patches_per_volume == 0, (
+        "effective_val_batch_size must be divisible by val_patches_per_volume"
+    )
+    volume_batch_size = (
+        cfg.train.effective_val_batch_size // cfg.train.val_patches_per_volume
+    )
+    assert volume_batch_size % len(pixdim_choices) == 0, (
+        f"validation source-volume batch size must be divisible by the number "
+        f"of pixdim choices "
         f"({len(pixdim_choices)})"
     )
-    val_group_size = cfg.train.val_batch_size // len(pixdim_choices)
-    volume_group_size = val_group_size
+    volume_group_size = volume_batch_size // len(pixdim_choices)
 
     add_group_idx = AddGroupIndexB(
         key="group_idx",
@@ -707,6 +713,15 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         spacing_key="spacing",
         lazy=True,
     )
+    patching = AdjacentPatchesB(
+        keys=image_keys,
+        patch_size=OmegaConf.to_container(
+            cfg.data.processing.patch_size,
+            resolve=True,
+        ),
+        count=cfg.train.val_patches_per_volume,
+        lazy=True,
+    )
     add_neg_indices = AddDerangedNegativeIndicesB(
         key="neg_indices",
         group_key="group_idx",
@@ -715,6 +730,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
     batch = [
         add_group_idx,
         spacing,
+        patching,
         add_neg_indices,
     ]
 

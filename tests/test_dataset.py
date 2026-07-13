@@ -687,12 +687,13 @@ def _minimal_cfg(scipy_lazy: bool):
             },
             "train": {
                 "micro_batch_size": 4,
-                "val_batch_size": 4,
+                "effective_val_batch_size": 4,
+                "val_patches_per_volume": 2,
                 "train_loader_kwargs": {
                     "batch_size": 2,
                 },
                 "val_loader_kwargs": {
-                    "batch_size": 4,
+                    "batch_size": 2,
                 },
             },
             "eval": {
@@ -1522,9 +1523,12 @@ def test_val_ds_backend_and_compose_lazy_policy(
     assert ds.post_transform.lazy is None
 
 
-def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch):
+def test_val_ds_samples_adjacent_patches_before_negative_construction(
+    tmp_path, monkeypatch
+):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.patching.count = 4
+    cfg.train.effective_val_batch_size = 8
+    cfg.train.val_patches_per_volume = 4
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1534,10 +1538,20 @@ def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch
         split="val",
     )
 
-    assert not any(
-        isinstance(transform, (RandomNonOverlappingPatchesB, AdjacentPatchesB))
-        for transform in ds.batch_transform.transforms
+    patch_idx = next(
+        i
+        for i, transform in enumerate(ds.batch_transform.transforms)
+        if isinstance(transform, AdjacentPatchesB)
     )
+    negative_idx = next(
+        i
+        for i, transform in enumerate(ds.batch_transform.transforms)
+        if isinstance(transform, AddDerangedNegativeIndicesB)
+    )
+    patching = ds.batch_transform.transforms[patch_idx]
+
+    assert patching.count == 4
+    assert patch_idx < negative_idx
     assert isinstance(ds.post_transform.transforms[0], mT.ResizeWithPadOrCropd)
 
 
@@ -1599,7 +1613,7 @@ def test_continuous_spacing_log_uniform_samples_in_log_space():
 
 def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.val_batch_size = 6
+    cfg.train.effective_val_batch_size = 12
     cfg.train.val_loader_kwargs.batch_size = 6
     cfg.data.processing.spacing.val.pixdims = [
         [1.0, 1.0, 1.0],
@@ -1643,7 +1657,7 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     cfg.data.processing.grouping.group_size = -1
     cfg.train.micro_batch_size = 64
     cfg.train.train_loader_kwargs.batch_size = 32
-    cfg.train.val_batch_size = 8
+    cfg.train.effective_val_batch_size = 16
     cfg.train.val_loader_kwargs.batch_size = 8
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1904,6 +1918,45 @@ def test_sample_patches_keeps_volume_patches_in_same_group():
     assert len(flattened) == 4
     assert [sample["patch_id"] for sample in flattened] == [0, 1, 0, 1]
     assert [sample["group_idx"] for sample in flattened] == [0, 0, 1, 1]
+
+
+def test_many_patches_from_two_volumes_give_balanced_negative_sources():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 32, 32, 32)),
+            "group_idx": 0,
+            "volume_id": volume_id,
+        }
+        for volume_id in range(2)
+    ]
+    patching = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=8,
+        lazy=True,
+    )
+    negatives = AddDerangedNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
+    patching.set_random_state(seed=0)
+    negatives.set_random_state(seed=0)
+
+    flattened = negatives(patching(batch_list))
+
+    negative_indices = torch.stack(
+        [sample["neg_indices"] for sample in flattened]
+    ).squeeze(1)
+    negative_volume_ids = [
+        flattened[negative_idx]["volume_id"] for negative_idx in negative_indices
+    ]
+    within_volume = sum(
+        sample["volume_id"] == negative_volume_id
+        for sample, negative_volume_id in zip(flattened, negative_volume_ids)
+    )
+
+    assert len(flattened) == 16
+    assert 4 <= within_volume <= 12
 
 
 def test_sample_patches_random_strategy_is_non_overlapping():
