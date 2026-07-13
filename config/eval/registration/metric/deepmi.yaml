@@ -3,6 +3,7 @@ requires_checkpoint: true
 channel_mode: first # first | all
 patch_size: ${data.processing.patch_size}
 loss_mode: sliding_window # resize | sliding_window
+embedding_score: cosine # cosine | p_joint
 
 sliding_window:
   # SRWCR uses a window width of 4 * stride, giving the same 75% overlap.

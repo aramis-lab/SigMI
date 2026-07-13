@@ -35,7 +35,7 @@ def _gmi_cfg(channel_mode="first"):
     )
 
 
-def _deepmi_sliding_window_cfg(channel_mode="first"):
+def _deepmi_sliding_window_cfg(channel_mode="first", embedding_score="cosine"):
     return OmegaConf.create(
         {
             "eval": {
@@ -46,6 +46,7 @@ def _deepmi_sliding_window_cfg(channel_mode="first"):
                         "channel_mode": channel_mode,
                         "patch_size": [2, 2, 2],
                         "loss_mode": "sliding_window",
+                        "embedding_score": embedding_score,
                         "sliding_window": {
                             "stride": [1, 1, 1],
                             "include_edge_patches": True,
@@ -101,6 +102,19 @@ class PairedChannelModel(nn.Module):
 
 class MLPHeadModel(CountingEmbeddingModel):
     architecture = "mlp_head"
+
+
+class CalibratedSiglipModel(CountingEmbeddingModel):
+    def __init__(self):
+        super().__init__()
+        self.discriminate_calls = 0
+
+    def discriminate(self, fixed_emb, moving_emb):
+        self.discriminate_calls += 1
+        fixed_emb = torch.nn.functional.normalize(fixed_emb, dim=1)
+        moving_emb = torch.nn.functional.normalize(moving_emb, dim=1)
+        cosine = (fixed_emb * moving_emb).sum(dim=1, keepdim=True)
+        return torch.sigmoid(4.0 * cosine - 1.25)
 
 
 class SampledMapping:
@@ -306,6 +320,22 @@ def test_deepmi_sliding_window_reuses_fixed_embeddings_for_repeated_loss_calls()
     metric.loss(fixed=fixed, warped_moving=moving)
 
     assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4]
+
+
+def test_deepmi_p_joint_uses_calibrated_discriminator_probability():
+    model = CalibratedSiglipModel()
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(embedding_score="p_joint"),
+        model=model,
+    )
+    fixed_emb = torch.tensor([[1.0, 0.0], [1.0, 1.0]])
+    moving_emb = torch.tensor([[0.0, 1.0], [1.0, 0.0]])
+
+    loss = metric._embedding_loss(fixed_emb=fixed_emb, moving_emb=moving_emb)
+    expected = -torch.sigmoid(torch.tensor([[-1.25], [4.0 / 2**0.5 - 1.25]])).mean()
+
+    torch.testing.assert_close(loss, expected)
+    assert model.discriminate_calls == 1
 
 
 def test_deepmi_sliding_window_backpropagates_before_encoding_next_chunk():

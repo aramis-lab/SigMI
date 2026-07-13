@@ -16,6 +16,11 @@ class DeepMIMetric(RegistrationMetric):
         self.cfg = cfg
         self.model = model
         self.channel_mode = metric_channel_mode(cfg)
+        self.embedding_score = cfg.eval.registration.metric.embedding_score
+        assert self.embedding_score in [
+            "cosine",
+            "p_joint",
+        ], "DeepMI embedding_score must be cosine or p_joint"
         self.model.eval()
         for parameter in self.model.parameters():
             parameter.requires_grad_(False)
@@ -252,12 +257,14 @@ class DeepMIMetric(RegistrationMetric):
         raise ValueError(f"Unsupported discriminator architecture: {architecture}")
 
     def _embedding(self, patch):
-        return F.normalize(self.model.encode(patch), dim=1)
+        return self.model.encode(patch)
 
     def _embedding_loss(self, fixed_emb, moving_emb):
-        fixed_emb = F.normalize(fixed_emb, dim=1)
-        moving_emb = F.normalize(moving_emb, dim=1)
-        return -(fixed_emb * moving_emb).sum(dim=1).mean()
+        if self.embedding_score == "cosine":
+            fixed_emb = F.normalize(fixed_emb, dim=1)
+            moving_emb = F.normalize(moving_emb, dim=1)
+            return -(fixed_emb * moving_emb).sum(dim=1).mean()
+        return -self.model.discriminate(fixed_emb, moving_emb).mean()
 
     def _validate_fixed_cache(self, spatial_shape, cache_key):
         assert cache_key in self.fixed_cache, "DeepMI fixed cache must be initialized"
