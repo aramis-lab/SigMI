@@ -11,19 +11,19 @@ deformation_augmentation_joint:
     enabled: true
     rotation:
       enabled: true
-      sigma_multiplier: 0.261799 # angle at sigma = 1; 15 deg in radians
+      sigma_multiplier: 0.174533 # angle at sigma = 1; 10 deg in radians
     scaling:
       enabled: true
-      sigma_multiplier: 0.1 # relative scaling at sigma = 1
+      sigma_multiplier: 0.066667 # relative scaling at sigma = 1
     shear:
       enabled: true
-      sigma_multiplier: 0.1 # slant at sigma = 1; 0.1 means roughly 1 voxel shift at 10 voxels from center
+      sigma_multiplier: 0.066667 # slant at sigma = 1
     translation:
       enabled: true
-      sigma_multiplier: 3.0 # translation in voxels at sigma=1.0
+      sigma_multiplier: 2.0 # translation in voxels at sigma=1.0
   non_linear:
     enabled: true
-    sigma_multiplier: 2.0 # control-point displacement std in voxels at sigma=1.0
+    sigma_multiplier: 3.0 # control-point displacement std in voxels at sigma=1.0
     n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
   deform_schedule:
     alpha: 0.3 # percentage of samples without deformation augmentation
