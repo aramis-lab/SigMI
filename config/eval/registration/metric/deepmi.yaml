@@ -6,6 +6,6 @@ loss_mode: sliding_window # resize | sliding_window
 
 sliding_window:
   # SRWCR uses a window width of 4 * stride, giving the same 75% overlap.
-  stride: [8, 8, 8]
+  stride: [24, 24, 24]
   include_edge_patches: true
-  batch_size: 256
+  batch_size: 1280
