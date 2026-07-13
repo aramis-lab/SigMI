@@ -544,6 +544,11 @@ def _minimal_cfg(scipy_lazy: bool):
             "data": {
                 "root_dir": ".",
                 "processing": {
+                    "padding": {
+                        "resampling_mode": "zeros",
+                        "patch_mode": "constant",
+                        "patch_value": 0.0,
+                    },
                     "backend": {
                         "scipy_lazy": scipy_lazy,
                         "resolve_io": "z_slab",
@@ -622,7 +627,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "shape": "log_uniform",
                         },
                         "mode": "bilinear",
-                        "padding_mode": "border",
+                        "padding_mode": "${data.processing.padding.resampling_mode}",
                         "overlap_check": {
                             "threshold": 0.7,
                             "grid_stride": 2,
@@ -647,7 +652,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "translate_range": [1.0, 1.0, 1.0],
                             "scale_range": [0.1, 0.1, 0.1],
                             "mode": "bilinear",
-                            "padding_mode": "reflection",
+                            "padding_mode": "${data.processing.padding.resampling_mode}",
                         },
                         "bspline_ffd": {
                             "enabled": False,
@@ -1148,6 +1153,14 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     assert affine_index < ensure_typed_index < noise_index
     assert transforms[affine_index].lazy
     assert tuple(transforms[affine_index].keys) == ("c1", "c2")
+    assert transforms[affine_index].padding_mode == ("zeros", "zeros")
+
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, SpacingB)
+    )
+    assert spacing.padding_mode == "zeros"
 
 
 def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypatch):
@@ -1177,6 +1190,7 @@ def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypat
 
     assert deform_index == ensure_typed_index - 1
     assert transforms[deform_index].lazy
+    assert transforms[deform_index].padding_mode == "zeros"
 
 
 def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
@@ -1554,6 +1568,13 @@ def test_val_ds_samples_adjacent_patches_before_negative_construction(
     assert patch_idx < negative_idx
     assert isinstance(ds.post_transform.transforms[0], mT.ResizeWithPadOrCropd)
 
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, FixedDiscreteSpacingGroupedB)
+    )
+    assert spacing.padding_mode == "zeros"
+
 
 def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
@@ -1598,6 +1619,7 @@ def test_continuous_spacing_log_uniform_samples_in_log_space():
         spacing_key="spacing",
         isotropic=True,
         distribution="log_uniform",
+        padding_mode="zeros",
         lazy=True,
     )
     transform.set_random_state(seed=0)
@@ -1792,7 +1814,12 @@ def _make_batch_transform_dataset():
 
     batch_transforms = [
         AddGroupIndexB(key="group_idx", group_size=1),
-        SpacingB(keys=["c1", "c2"], pixdim=[1.0, 1.0, 1.0], spacing_key="spacing"),
+        SpacingB(
+            keys=["c1", "c2"],
+            pixdim=[1.0, 1.0, 1.0],
+            spacing_key="spacing",
+            padding_mode="zeros",
+        ),
         RandomNonOverlappingPatchesB(
             keys=["c1", "c2"],
             patch_size=[8, 8, 8],
@@ -2222,6 +2249,7 @@ def test_fixed_discrete_spacing_grouped_assigns_one_spacing_per_group():
             [3.0, 3.0, 3.0],
         ],
         spacing_key="spacing",
+        padding_mode="zeros",
     )
 
     batch_list = transform(batch_list)

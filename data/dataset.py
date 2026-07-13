@@ -172,11 +172,13 @@ def _get_mask_format_transforms(cfg, keys):
 
 def _get_train_spacing_transform(cfg, image_keys):
     spacing_cfg = cfg.data.processing.spacing.train
+    padding_mode = cfg.data.processing.padding.resampling_mode
     if spacing_cfg.mode == "const":
         return SpacingB(
             keys=image_keys,
             pixdim=OmegaConf.to_container(spacing_cfg.const.pixdim, resolve=True),
             spacing_key="spacing",
+            padding_mode=padding_mode,
             lazy=True,
         )
 
@@ -187,6 +189,7 @@ def _get_train_spacing_transform(cfg, image_keys):
                 spacing_cfg.disc.pixdims, resolve=True
             ),
             "spacing_key": "spacing",
+            "padding_mode": padding_mode,
             "lazy": True,
         }
         if spacing_cfg.disc.group_equal:
@@ -205,6 +208,7 @@ def _get_train_spacing_transform(cfg, image_keys):
             "isotropic": spacing_cfg.cont.isotropic,
             "distribution": spacing_cfg.cont.distribution,
             "spacing_key": "spacing",
+            "padding_mode": padding_mode,
             "lazy": True,
         }
         if spacing_cfg.cont.group_equal:
@@ -610,6 +614,8 @@ def get_train_ds(
             spatial_size=OmegaConf.to_container(
                 cfg.data.processing.patch_size, resolve=True
             ),
+            mode=cfg.data.processing.padding.patch_mode,
+            constant_values=cfg.data.processing.padding.patch_value,
             lazy=True,
         ),
         mT.RandFlipd(
@@ -711,6 +717,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         group_key="group_idx",
         pixdim_choices=pixdim_choices,
         spacing_key="spacing",
+        padding_mode=cfg.data.processing.padding.resampling_mode,
         lazy=True,
     )
     patching = AdjacentPatchesB(
@@ -740,6 +747,8 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             spatial_size=OmegaConf.to_container(
                 cfg.data.processing.patch_size, resolve=True
             ),
+            mode=cfg.data.processing.padding.patch_mode,
+            constant_values=cfg.data.processing.padding.patch_value,
             lazy=True,
         ),
         mT.EnsureTyped(image_keys, track_meta=False),

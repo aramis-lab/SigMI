@@ -892,6 +892,7 @@ class SpacingB(MapTransform, LazyTransform):
         keys,
         pixdim,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -903,11 +904,13 @@ class SpacingB(MapTransform, LazyTransform):
         LazyTransform.__init__(self, lazy=lazy)
         self.spacing_key = spacing_key
         self.pixdim = pixdim
+        self.padding_mode = padding_mode
 
         self.spacing_transform = Spacingd(
             keys=self.keys,
             pixdim=self.pixdim,
             mode=("trilinear",) * len(self.keys),
+            padding_mode=(self.padding_mode,) * len(self.keys),
         )
 
     def __call__(self, batch_list, lazy=None):
@@ -927,6 +930,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
         keys,
         pixdim_choices,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -939,6 +943,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
         LazyTransform.__init__(self, lazy=lazy)
 
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = None
         self.chosen_pixdims = None
@@ -955,6 +960,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
                     keys=self.keys,
                     pixdim=pixdim,
                     mode=("trilinear",) * len(self.keys),
+                    padding_mode=(self.padding_mode,) * len(self.keys),
                     lazy=self.lazy if lazy is None else lazy,
                 )
             )
@@ -976,6 +982,7 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
         group_key,
         pixdim_choices,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -988,6 +995,7 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
 
         self.group_key = group_key
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = None
         self.spacing_values = None
@@ -1006,6 +1014,7 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
                 lazy=self.lazy if lazy is None else lazy,
             )
             self.spacing_values[group_idx] = pixdim
@@ -1031,6 +1040,7 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
         spacing_key,
         isotropic,
         distribution,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -1043,6 +1053,7 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
         LazyTransform.__init__(self, lazy=lazy)
 
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_min = [float(v) for v in pixdim_min]
         self.pixdim_max = [float(v) for v in pixdim_max]
         self.isotropic = isotropic
@@ -1092,6 +1103,7 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
                     keys=self.keys,
                     pixdim=pixdim,
                     mode=("trilinear",) * len(self.keys),
+                    padding_mode=(self.padding_mode,) * len(self.keys),
                     lazy=self.lazy if lazy is None else lazy,
                 )
             )
@@ -1130,6 +1142,7 @@ class RandomContinuousSpacingGroupedB(RandomContinuousSpacingB):
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
                 lazy=self.lazy if lazy is None else lazy,
             )
             self.spacing_values[group_idx] = pixdim
@@ -1152,6 +1165,7 @@ class FixedDiscreteSpacingGroupedB(MapTransform, LazyTransform):
         group_key,
         pixdim_choices,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -1164,12 +1178,14 @@ class FixedDiscreteSpacingGroupedB(MapTransform, LazyTransform):
 
         self.group_key = group_key
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = [
             Spacingd(
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
                 lazy=self.lazy,
             )
             for pixdim in self.pixdim_choices
