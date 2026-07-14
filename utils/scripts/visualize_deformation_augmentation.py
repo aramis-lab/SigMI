@@ -216,19 +216,14 @@ def _sample_deformation_with_stats(transform, spatial_shape):
         return overlap
 
     transform.deformation_overlap = timed_deformation_overlap
-    tried_params = []
-    chosen_params = None
     try:
-        for _ in range(transform.max_resample_attempts):
-            params = transform._sample_one_params(spatial_shape)
-            tried_params.append(params)
-            if params.overlap >= transform.overlap_threshold:
-                chosen_params = params
-                break
+        chosen_params, tried_params, failed = transform.sample_deformation_attempts(
+            spatial_shape
+        )
     finally:
         transform.deformation_overlap = original_deformation_overlap
 
-    accepted = chosen_params is not None
+    accepted = not failed
     if chosen_params is None:
         chosen_params = max(tried_params, key=lambda params: params.overlap)
 

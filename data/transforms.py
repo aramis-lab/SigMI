@@ -5,6 +5,8 @@ import numpy as np
 import torch
 from monai.data import MetaTensor
 from monai.transforms import (
+    Affine,
+    AffineGrid,
     Affined,
     Spacingd,
     MapTransform,
@@ -59,44 +61,44 @@ def _as_control_grid_shape(value):
     return values
 
 
-def _rotation_matrix(angles):
-    rz, ry, rx = angles
-    cz, sz = np.cos(rz), np.sin(rz)
-    cy, sy = np.cos(ry), np.sin(ry)
-    cx, sx = np.cos(rx), np.sin(rx)
-    rot_z = np.asarray(
-        [[cz, -sz, 0.0], [sz, cz, 0.0], [0.0, 0.0, 1.0]],
-        dtype=np.float32,
-    )
-    rot_y = np.asarray(
-        [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]],
-        dtype=np.float32,
-    )
-    rot_x = np.asarray(
-        [[1.0, 0.0, 0.0], [0.0, cx, -sx], [0.0, sx, cx]],
-        dtype=np.float32,
-    )
-    return rot_z @ rot_y @ rot_x
-
-
-def _shear_matrix(shear):
-    return np.asarray(
-        [
-            [1.0, shear[0], shear[1]],
-            [shear[2], 1.0, shear[3]],
-            [shear[4], shear[5], 1.0],
-        ],
-        dtype=np.float32,
-    )
-
-
 def _sampled_grid(spatial_shape, stride):
-    axes = [
-        np.arange(0, axis_size, stride, dtype=np.float32)
-        for axis_size in spatial_shape
-    ]
+    axes = []
+    for axis_size in spatial_shape:
+        if axis_size == 1:
+            axes.append(np.zeros(1, dtype=np.float32))
+            continue
+        n_intervals = int(np.ceil((axis_size - 1) / stride))
+        axes.append(
+            np.linspace(
+                0.0,
+                axis_size - 1,
+                n_intervals + 1,
+                dtype=np.float32,
+            )
+        )
     coords = np.stack(np.meshgrid(*axes, indexing="ij"), axis=0)
     return coords.reshape(3, -1)
+
+
+def _monai_affine_matrix(spatial_shape, params):
+    """build the exact centered pull affine used by monai."""
+    affine_grid = AffineGrid(
+        rotate_params=params.rotate,
+        shear_params=params.shear,
+        translate_params=params.translate,
+        scale_params=params.scale,
+        lazy=True,
+    )
+    _, affine = affine_grid(spatial_size=spatial_shape, lazy=True)
+    return np.asarray(
+        Affine.compute_w_affine(
+            spatial_rank=3,
+            mat=affine,
+            img_size=spatial_shape,
+            sp_size=spatial_shape,
+        ),
+        dtype=np.float32,
+    )
 
 
 class AddGroupIndexB(RandomizableTransform):
@@ -263,9 +265,7 @@ class RandDeformationAugmentedPositivePaird(
         log_max = np.log(self.sigma_max)
         return float(np.exp(self.R.uniform(log_min, log_max)))
 
-    def _sample_one_params(self, spatial_shape):
-        sigma = self._sample_sigma()
-        key_idx = int(self.R.randint(len(self.keys)))
+    def _sample_one_params(self, spatial_shape, sigma, key_idx):
         if sigma == 0.0:
             return JointDeformationParams(
                 sigma=sigma,
@@ -344,9 +344,15 @@ class RandDeformationAugmentedPositivePaird(
         return params
 
     def sample_deformation_attempts(self, spatial_shape):
+        sigma = self._sample_sigma()
+        key_idx = int(self.R.randint(len(self.keys)))
         tried_params = []
         for _ in range(self.max_resample_attempts):
-            params = self._sample_one_params(spatial_shape)
+            params = self._sample_one_params(
+                spatial_shape=spatial_shape,
+                sigma=sigma,
+                key_idx=key_idx,
+            )
             tried_params.append(params)
             if params.overlap >= self.overlap_threshold:
                 return params, tried_params, False
@@ -367,23 +373,20 @@ class RandDeformationAugmentedPositivePaird(
             displacement = np.zeros_like(coords)
         deformed = coords + displacement
         if params.apply_linear:
-            center = (
-                (np.asarray(spatial_shape, dtype=np.float32) - 1.0).reshape(3, 1)
-                / 2.0
+            affine = _monai_affine_matrix(
+                spatial_shape=spatial_shape,
+                params=params,
             )
-            linear = (
-                _rotation_matrix(params.rotate)
-                @ _shear_matrix(params.shear)
-                @ np.diag(np.asarray(params.scale, dtype=np.float32))
+            homogeneous = np.concatenate(
+                [deformed, np.ones((1, deformed.shape[1]), dtype=np.float32)],
+                axis=0,
             )
-            deformed = linear @ (deformed - center) + center
-            deformed = deformed + np.asarray(
-                params.translate,
-                dtype=np.float32,
-            ).reshape(3, 1)
+            deformed = (affine @ homogeneous)[:3]
 
-        upper = np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1)
-        inside = np.logical_and(deformed >= 0.0, deformed < upper).all(axis=0)
+        upper = (
+            np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1) - 1.0
+        )
+        inside = np.logical_and(deformed >= 0.0, deformed <= upper).all(axis=0)
         return float(inside.mean())
 
     def apply_deformation(self, data, params, lazy=None):

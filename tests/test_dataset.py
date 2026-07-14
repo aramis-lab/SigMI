@@ -23,6 +23,7 @@ import pytest
 import torch
 import monai.transforms as mT
 from monai.data import MetaTensor
+from monai.transforms.lazy.utils import affine_from_pending
 from monai.utils import TraceKeys
 from monai_npy.nonlinear import BSplineFreeFormDeformationd
 from omegaconf import OmegaConf
@@ -56,6 +57,7 @@ from data.transforms import (
     RandomNonOverlappingPatchesB,
     RandDeformationAugmentedPositivePaird,
     SpacingB,
+    _sampled_grid,
 )
 from data.wrappers import RepeatedDataset
 
@@ -1333,6 +1335,36 @@ def test_deformation_aug_failed_sampling_leaves_pair_undeformed():
     assert len(transformed["c2"].pending_operations) == 0
 
 
+def test_deformation_aug_retries_params_at_fixed_sigma_and_side(monkeypatch):
+    transform = _fixed_deformation_transform(lazy=True)
+    transform.overlap_threshold = 0.5
+    transform.max_resample_attempts = 3
+    sigma_calls = []
+    overlap_values = iter([0.1, 0.2, 0.8])
+
+    def sample_sigma():
+        sigma_calls.append(None)
+        return 0.75
+
+    monkeypatch.setattr(transform, "_sample_sigma", sample_sigma)
+    monkeypatch.setattr(
+        transform,
+        "deformation_overlap",
+        lambda spatial_shape, params: next(overlap_values),
+    )
+
+    params, tried_params, failed = transform.sample_deformation_attempts(
+        spatial_shape=(16, 16, 16)
+    )
+
+    assert not failed
+    assert params is tried_params[-1]
+    assert len(tried_params) == 3
+    assert len(sigma_calls) == 1
+    assert {tried.sigma for tried in tried_params} == {0.75}
+    assert len({tried.key_idx for tried in tried_params}) == 1
+
+
 def _fixed_deformation_transform(lazy=False):
     return RandDeformationAugmentedPositivePaird(
         keys=["c1", "c2"],
@@ -1461,6 +1493,63 @@ def test_deformation_aug_fixed_affine_nonlinear_matches_fixed_monai_chain(rng):
     )(expected, lazy=False)
 
     _assert_pair_tensors_close(actual, expected)
+
+
+def test_deformation_overlap_uses_applied_monai_affine(rng):
+    sample = _fixed_deformation_sample(rng)
+    params = _fixed_deformation_params(apply_linear=True, apply_non_linear=False)
+    transform = _fixed_deformation_transform(lazy=True)
+    spatial_shape = tuple(int(v) for v in sample["c2"].shape[1:])
+    coords = _sampled_grid(spatial_shape, transform.overlap_grid_stride)
+
+    transformed = transform.apply_deformation(sample, params, lazy=True)
+    pending_affine = affine_from_pending(
+        transformed["c2"].pending_operations[-1]
+    ).detach().cpu().numpy()
+    homogeneous = np.concatenate(
+        [coords, np.ones((1, coords.shape[1]), dtype=np.float32)],
+        axis=0,
+    )
+    mapped = (pending_affine @ homogeneous)[:3]
+    upper = np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1) - 1.0
+    expected_overlap = np.logical_and(mapped >= 0.0, mapped <= upper).all(
+        axis=0
+    ).mean()
+
+    assert transform.deformation_overlap(spatial_shape, params) == pytest.approx(
+        expected_overlap
+    )
+
+
+def test_deformation_overlap_grid_is_symmetric_for_opposite_translations():
+    transform = _fixed_deformation_transform(lazy=True)
+    spatial_shape = (32, 32, 32)
+    control_points = np.zeros((3, 4, 4, 4), dtype=np.float32)
+
+    def translation_params(translation):
+        return JointDeformationParams(
+            sigma=1.0,
+            key_idx=1,
+            apply_linear=True,
+            apply_non_linear=False,
+            rotate=(0.0, 0.0, 0.0),
+            scale=(1.0, 1.0, 1.0),
+            shear=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+            translate=translation,
+            control_points=control_points,
+            overlap=0.0,
+        )
+
+    positive = transform.deformation_overlap(
+        spatial_shape,
+        translation_params((3.0, 0.0, 0.0)),
+    )
+    negative = transform.deformation_overlap(
+        spatial_shape,
+        translation_params((-3.0, 0.0, 0.0)),
+    )
+
+    assert positive == pytest.approx(negative)
 
 
 def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
