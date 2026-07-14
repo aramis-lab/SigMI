@@ -1,0 +1,10 @@
+defaults:
+  - metric: ssd
+  - solver: torch_affine
+  - _self_
+
+visualization:
+  max_samples: 5
+  step_indices: [0, 19, 39, 59, 79]
+
+wandb_tags: ["eval", "registration"]

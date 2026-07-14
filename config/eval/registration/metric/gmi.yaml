@@ -1,0 +1,8 @@
+name: gmi
+requires_checkpoint: false
+channel_mode: first # first | all
+kernel_type: gaussian
+num_bins: 23
+sigma_ratio: 0.5
+smooth_nr: 1e-7
+smooth_dr: 1e-7

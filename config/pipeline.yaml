@@ -49,6 +49,9 @@ local_logging:
   km:
     enabled: true
     dir: km_eval
+  registration:
+    enabled: true
+    dir: registration_eval
 
 hydra:
   run:

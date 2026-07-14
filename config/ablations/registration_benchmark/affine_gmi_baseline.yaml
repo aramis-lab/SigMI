@@ -1,0 +1,9 @@
+# @package _global_
+
+defaults:
+  - override /eval/registration/metric: gmi
+
+eval:
+  registration:
+    dataset:
+      transform_types: ["affine"]

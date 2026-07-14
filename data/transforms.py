@@ -458,7 +458,6 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         keys,
         patch_size,
         count,
-        count_bins=None,
         patch_id_key="patch_id",
         patch_location_key="patch_location",
         allow_missing_keys: bool = False,
@@ -474,17 +473,6 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
 
         self.patch_size = tuple(int(v) for v in patch_size)
         self.count = int(count)
-        self.count_bins = (
-            [
-                {
-                    "upper": float(bin_cfg["upper"]),
-                    "count": int(bin_cfg["count"]),
-                }
-                for bin_cfg in count_bins
-            ]
-            if count_bins is not None
-            else None
-        )
         self.patch_id_key = patch_id_key
         self.patch_location_key = patch_location_key
         self._offset_grid_cache = {}
@@ -492,11 +480,6 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         assert self.count >= 1, "patching.count must be >= 1"
         assert len(self.patch_size) == 3, "patching expects 3D patch_size"
         assert all(v > 0 for v in self.patch_size), "patch_size values must be > 0"
-        if self.count_bins is not None:
-            assert self.count_bins[-1]["count"] == 1, "last patch count bin must use count 1"
-            assert self.count_bins[0]["count"] == self.count, (
-                "first patch count bin must match patching.count"
-            )
 
     def _spatial_shape(self, sample):
         shapes = []
@@ -672,16 +655,16 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
                 value.meta[PatchKeys.LOCATION] = location
                 value.meta[PatchKeys.COUNT] = count
 
-    def _count_for_sample(self, sample):
-        if self.count_bins is None:
-            return self.count
-
-        spacing = sample["spacing"]
-        spacing_value = float(torch.as_tensor(spacing).max().item())
-        for bin_cfg in self.count_bins:
-            if spacing_value <= bin_cfg["upper"]:
-                return bin_cfg["count"]
-        raise ValueError(f"No patch count bin covers spacing {spacing_value}")
+    def _count_for_shape(self, spatial_shape):
+        """
+        use as many non-overlapping patches as fit, capped by count.
+        undersized axes contribute one cell because the patch is padded later.
+        """
+        max_grid_shape = tuple(
+            max(1, axis_size // patch_axis_size)
+            for axis_size, patch_axis_size in zip(spatial_shape, self.patch_size)
+        )
+        return min(self.count, int(np.prod(max_grid_shape)))
 
     def _make_patch_sample(self, sample, patch_idx, start, lazy, count):
         end = tuple(
@@ -705,7 +688,7 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         lazy_ = self.lazy if lazy is None else lazy
         for sample in batch_list:
             spatial_shape = self._spatial_shape(sample)
-            count = self._count_for_sample(sample)
+            count = self._count_for_shape(spatial_shape)
             starts = self._sample_starts(spatial_shape, count)
             patch_samples = [
                 self._make_patch_sample(
@@ -909,6 +892,7 @@ class SpacingB(MapTransform, LazyTransform):
         keys,
         pixdim,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -920,11 +904,13 @@ class SpacingB(MapTransform, LazyTransform):
         LazyTransform.__init__(self, lazy=lazy)
         self.spacing_key = spacing_key
         self.pixdim = pixdim
+        self.padding_mode = padding_mode
 
         self.spacing_transform = Spacingd(
             keys=self.keys,
             pixdim=self.pixdim,
             mode=("trilinear",) * len(self.keys),
+            padding_mode=(self.padding_mode,) * len(self.keys),
         )
 
     def __call__(self, batch_list, lazy=None):
@@ -944,6 +930,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
         keys,
         pixdim_choices,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -956,6 +943,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
         LazyTransform.__init__(self, lazy=lazy)
 
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = None
         self.chosen_pixdims = None
@@ -972,6 +960,7 @@ class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
                     keys=self.keys,
                     pixdim=pixdim,
                     mode=("trilinear",) * len(self.keys),
+                    padding_mode=(self.padding_mode,) * len(self.keys),
                     lazy=self.lazy if lazy is None else lazy,
                 )
             )
@@ -993,6 +982,7 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
         group_key,
         pixdim_choices,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -1005,6 +995,7 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
 
         self.group_key = group_key
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = None
         self.spacing_values = None
@@ -1023,6 +1014,7 @@ class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
                 lazy=self.lazy if lazy is None else lazy,
             )
             self.spacing_values[group_idx] = pixdim
@@ -1047,6 +1039,8 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
         pixdim_max,
         spacing_key,
         isotropic,
+        distribution,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -1059,27 +1053,44 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
         LazyTransform.__init__(self, lazy=lazy)
 
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_min = [float(v) for v in pixdim_min]
         self.pixdim_max = [float(v) for v in pixdim_max]
         self.isotropic = isotropic
+        self.distribution = str(distribution)
         self.spacing_transforms = None
         self.chosen_pixdims = None
 
         assert len(self.pixdim_min) == len(self.pixdim_max)
         assert all(low <= high for low, high in zip(self.pixdim_min, self.pixdim_max))
+        assert self.distribution in ["uniform", "log_uniform"], (
+            f"unsupported spacing distribution {self.distribution}"
+        )
+        if self.distribution == "log_uniform":
+            assert all(low > 0.0 for low in self.pixdim_min), (
+                "log-uniform spacing requires positive lower bounds"
+            )
         if self.isotropic:
             assert len(set(self.pixdim_min)) == 1
             assert len(set(self.pixdim_max)) == 1
 
     def _sample_pixdim(self):
+        sample_bounds = list(zip(self.pixdim_min, self.pixdim_max))
+        if self.distribution == "log_uniform":
+            sample_bounds = [
+                (np.log(low), np.log(high)) for low, high in sample_bounds
+            ]
+
         if self.isotropic:
-            pixdim = self.R.uniform(self.pixdim_min[0], self.pixdim_max[0])
+            pixdim = self.R.uniform(*sample_bounds[0])
+            if self.distribution == "log_uniform":
+                pixdim = np.exp(pixdim)
             return [pixdim] * len(self.pixdim_min)
 
-        return [
-            self.R.uniform(low, high)
-            for low, high in zip(self.pixdim_min, self.pixdim_max)
-        ]
+        pixdim = [self.R.uniform(low, high) for low, high in sample_bounds]
+        if self.distribution == "log_uniform":
+            pixdim = [np.exp(value) for value in pixdim]
+        return pixdim
 
     def randomize(self, batch_size, lazy=None):
         self.spacing_transforms = []
@@ -1092,6 +1103,7 @@ class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransfor
                     keys=self.keys,
                     pixdim=pixdim,
                     mode=("trilinear",) * len(self.keys),
+                    padding_mode=(self.padding_mode,) * len(self.keys),
                     lazy=self.lazy if lazy is None else lazy,
                 )
             )
@@ -1130,6 +1142,7 @@ class RandomContinuousSpacingGroupedB(RandomContinuousSpacingB):
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
                 lazy=self.lazy if lazy is None else lazy,
             )
             self.spacing_values[group_idx] = pixdim
@@ -1152,6 +1165,7 @@ class FixedDiscreteSpacingGroupedB(MapTransform, LazyTransform):
         group_key,
         pixdim_choices,
         spacing_key,
+        padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
@@ -1164,12 +1178,14 @@ class FixedDiscreteSpacingGroupedB(MapTransform, LazyTransform):
 
         self.group_key = group_key
         self.spacing_key = spacing_key
+        self.padding_mode = padding_mode
         self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
         self.spacing_transforms = [
             Spacingd(
                 keys=self.keys,
                 pixdim=pixdim,
                 mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
                 lazy=self.lazy,
             )
             for pixdim in self.pixdim_choices

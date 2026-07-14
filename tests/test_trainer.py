@@ -6,6 +6,7 @@ from train.trainer import (
     DiscriminatorTrainer,
     _bce_with_logits_loss,
     _build_pairs,
+    _scale_variable_microbatch_loss,
     _symmetric_group_infonce_loss,
 )
 
@@ -113,6 +114,8 @@ def _trainer_cfg(
                 },
                 "batch_viz": {
                     "max_samples": 2,
+                    "train_interval": 0,
+                    "val_interval": 0,
                 },
             }
         }
@@ -269,6 +272,53 @@ def test_bce_with_logits_loss_supports_pair_count_normalization():
     )
     torch.testing.assert_close(per_pair_loss, expected_per_pair)
     torch.testing.assert_close(loss, expected_per_pair.mean())
+
+
+def test_variable_microbatch_loss_scales_by_actual_sample_count():
+    loss = torch.tensor(3.0)
+
+    scaled = _scale_variable_microbatch_loss(
+        loss=loss,
+        batch_size=2,
+        nominal_batch_size=32,
+    )
+    full = _scale_variable_microbatch_loss(
+        loss=loss,
+        batch_size=32,
+        nominal_batch_size=32,
+    )
+
+    torch.testing.assert_close(scaled, torch.tensor(3.0 / 16.0))
+    torch.testing.assert_close(full, loss)
+
+
+def test_training_step_logs_raw_loss_and_returns_sample_weighted_loss():
+    cfg = _trainer_cfg()
+    cfg.train.effective_train_batch_size = 4
+    cfg.train.micro_batch_size = 4
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+    logged = {}
+
+    def capture_log(name, value, **kwargs):
+        logged[name] = value
+
+    trainer.log = capture_log
+    batch = {
+        "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
+        "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
+        "neg_indices": torch.tensor([[1], [0]]),
+        "group_idx": torch.tensor([0, 0]),
+    }
+
+    optimization_loss = trainer.training_step(batch=batch, batch_idx=0)
+
+    torch.testing.assert_close(optimization_loss, logged["train/loss"] * 0.5)
+    torch.testing.assert_close(logged["train/optimization_loss"], optimization_loss)
+    assert "train/bce_loss_per_pair" in logged
+    assert logged["train/micro_batch_size"] == 2.0
 
 
 def test_discriminator_loss_normalization_comes_from_config():

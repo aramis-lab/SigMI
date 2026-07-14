@@ -544,6 +544,11 @@ def _minimal_cfg(scipy_lazy: bool):
             "data": {
                 "root_dir": ".",
                 "processing": {
+                    "padding": {
+                        "resampling_mode": "zeros",
+                        "patch_mode": "constant",
+                        "patch_value": 0.0,
+                    },
                     "backend": {
                         "scipy_lazy": scipy_lazy,
                         "resolve_io": "z_slab",
@@ -556,16 +561,12 @@ def _minimal_cfg(scipy_lazy: bool):
                         },
                     },
                     "grouping": {
-                        "group_size": 2,
+                        "group_size": 4,
                     },
                     "patching": {
                         "count": 2,
                         "strategy": "random_non_overlapping",
-                        "fill_mode": "duplicate",
-                        "count_bins": [
-                            {"count": 2, "upper": 8.0},
-                            {"count": 1, "upper": 16.0},
-                        ],
+                        "fill_mode": "leave_empty",
                     },
                     "neg_construction": {
                         "mode": "random",
@@ -585,7 +586,8 @@ def _minimal_cfg(scipy_lazy: bool):
                                 "group_equal": True,
                                 "isotropic": True,
                                 "pixdim_min": [0.75, 0.75, 0.75],
-                                "pixdim_max": [8.0, 8.0, 8.0],
+                                "pixdim_max": [5.0, 5.0, 5.0],
+                                "distribution": "log_uniform",
                             },
                         },
                         "val": {
@@ -625,7 +627,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "shape": "log_uniform",
                         },
                         "mode": "bilinear",
-                        "padding_mode": "border",
+                        "padding_mode": "${data.processing.padding.resampling_mode}",
                         "overlap_check": {
                             "threshold": 0.7,
                             "grid_stride": 2,
@@ -650,7 +652,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "translate_range": [1.0, 1.0, 1.0],
                             "scale_range": [0.1, 0.1, 0.1],
                             "mode": "bilinear",
-                            "padding_mode": "reflection",
+                            "padding_mode": "${data.processing.padding.resampling_mode}",
                         },
                         "bspline_ffd": {
                             "enabled": False,
@@ -690,12 +692,13 @@ def _minimal_cfg(scipy_lazy: bool):
             },
             "train": {
                 "micro_batch_size": 4,
-                "val_batch_size": 4,
+                "effective_val_batch_size": 4,
+                "val_patches_per_volume": 2,
                 "train_loader_kwargs": {
                     "batch_size": 2,
                 },
                 "val_loader_kwargs": {
-                    "batch_size": 4,
+                    "batch_size": 2,
                 },
             },
             "eval": {
@@ -754,9 +757,13 @@ def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
                     {"name": "synthetic", "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "enabled": True},
-                    {"name": "c2", "enabled": True},
-                    {"name": "segmentations", "enabled": False},
+                    {"name": "c1", "enabled": True, "mask_format": "none"},
+                    {"name": "c2", "enabled": True, "mask_format": "none"},
+                    {
+                        "name": "segmentations",
+                        "enabled": False,
+                        "mask_format": "nonzero_labelmap",
+                    },
                 ],
             }
         }
@@ -811,7 +818,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
             ]
             captured["cache_dir"] = cache_dir
 
-    monkeypatch.setattr("data.dataset.NpyPersistentDataset", CapturingDataset)
+    monkeypatch.setattr("data.dataset.MemmappedPersistentDataset", CapturingDataset)
     metadata = {
         "categories": {
             "synthetic": {
@@ -854,9 +861,13 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                     {"name": "synthetic", "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "enabled": True},
-                    {"name": "c2", "enabled": True},
-                    {"name": "segmentations", "enabled": False},
+                    {"name": "c1", "enabled": True, "mask_format": "none"},
+                    {"name": "c2", "enabled": True, "mask_format": "none"},
+                    {
+                        "name": "segmentations",
+                        "enabled": False,
+                        "mask_format": "nonzero_labelmap",
+                    },
                 ],
             }
         }
@@ -869,6 +880,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
         "EnsureChannelFirstd",
         "EnsureTyped",
         "Orientationd",
+        "Lambdad",
         "ScaleIntensityd",
         "CropForegroundd",
         "DeleteItemsd",
@@ -887,7 +899,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
             captured["cache_dir"] = cache_dir
             captured["track_meta"] = track_meta
 
-    monkeypatch.setattr("data.dataset.NpyPersistentDataset", CapturingDataset)
+    monkeypatch.setattr("data.dataset.MemmappedPersistentDataset", CapturingDataset)
     metadata = {
         "categories": {
             "synthetic": {
@@ -922,6 +934,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
             "data": {
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
+                "limit_samples": {"val": None},
                 "processing": {
                     "backend": {
                         "scipy_lazy": True,
@@ -939,9 +952,13 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                     {"name": "synthetic", "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "enabled": True},
-                    {"name": "c2", "enabled": True},
-                    {"name": "segmentations", "enabled": False},
+                    {"name": "c1", "enabled": True, "mask_format": "none"},
+                    {"name": "c2", "enabled": True, "mask_format": "none"},
+                    {
+                        "name": "segmentations",
+                        "enabled": False,
+                        "mask_format": "nonzero_labelmap",
+                    },
                 ],
             },
         }
@@ -962,6 +979,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "EnsureChannelFirstd",
         "EnsureTyped",
         "Orientationd",
+        "Lambdad",
         "ScaleIntensityd",
         "CropForegroundd",
         "DeleteItemsd",
@@ -970,13 +988,19 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
     assert captured["track_meta"] is True
 
 
-def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
-    root = tmp_path / "images_structural_unstripped"
+def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypatch):
+    root = tmp_path / "NIfTI-files"
+    unstripped_root = root / "images_structural_unstripped"
+    brain_root = root / "images_structural"
     for scan_id in ("UPENN-GBM-00001_11", "UPENN-GBM-00001_21"):
-        scan_dir = root / scan_id
+        scan_dir = unstripped_root / scan_id
         scan_dir.mkdir(parents=True)
         for modality in ("T1", "T2", "T1GD", "FLAIR"):
             (scan_dir / f"{scan_id}_{modality}_unstripped.nii.gz").write_text("")
+        brain_dir = brain_root / scan_id
+        brain_dir.mkdir(parents=True)
+        for modality in ("T1", "T2", "T1GD", "FLAIR"):
+            (brain_dir / f"{scan_id}_{modality}.nii.gz").write_text("")
 
     class DummyImage:
         shape = (8, 9, 10)
@@ -988,10 +1012,20 @@ def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
             "seed": 0,
             "data": {
                 "root_dir": str(root),
-                "sample_glob_pattern": "*_11/*_T[12]_unstripped.nii.gz",
+                "sample_glob_patterns": [
+                    "images_structural_unstripped/*_11/*_T[12]_unstripped.nii.gz",
+                    "images_structural/*_11/*_T1.nii.gz",
+                ],
+                "sample_regex_target": "relative_path",
                 "sample_regex_pattern": (
-                    "(?P<orig_index>UPENN-GBM-\\d+)_11_"
-                    "(?P<modality_code>T[12])_unstripped\\.nii\\.gz"
+                    "images_structural_unstripped/"
+                    "(?P<orig_index>UPENN-GBM-\\d+)_11/"
+                    "(?P=orig_index)_11_"
+                    "(?P<modality_code_unstripped>T[12])_unstripped\\.nii\\.gz|"
+                    "images_structural/"
+                    "(?P<orig_index_brain>UPENN-GBM-\\d+)_11/"
+                    "(?P=orig_index_brain)_11_"
+                    "(?P<modality_code_brain>T1)\\.nii\\.gz"
                 ),
                 "metadata": {"file": str(metadata_path)},
                 "splits": {"train": 1.0, "val": 0.0, "test": 0.0},
@@ -999,8 +1033,24 @@ def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
                     {"name": "default", "code": None, "enabled": True},
                 ],
                 "modalities": [
-                    {"name": "c1", "code": "T1", "enabled": True},
-                    {"name": "c2", "code": "T2", "enabled": True},
+                    {
+                        "name": "c1",
+                        "code": "unstripped_T1",
+                        "enabled": True,
+                        "mask_format": "none",
+                    },
+                    {
+                        "name": "c2",
+                        "code": "unstripped_T2",
+                        "enabled": True,
+                        "mask_format": "none",
+                    },
+                    {
+                        "name": "segmentations",
+                        "code": "brain_T1",
+                        "enabled": False,
+                        "mask_format": "nonzero_intensity",
+                    },
                 ],
             },
         }
@@ -1013,8 +1063,18 @@ def test_upenn_gbm_config_only_includes_baseline_t1_t2(tmp_path, monkeypatch):
     assert metadata["total_n_samples"] == 1
     assert samples[0]["orig_id"] == "UPENN-GBM-00001"
     assert samples[0]["modality_relfiles"] == {
-        "c1": "UPENN-GBM-00001_11/UPENN-GBM-00001_11_T1_unstripped.nii.gz",
-        "c2": "UPENN-GBM-00001_11/UPENN-GBM-00001_11_T2_unstripped.nii.gz",
+        "c1": (
+            "images_structural_unstripped/UPENN-GBM-00001_11/"
+            "UPENN-GBM-00001_11_T1_unstripped.nii.gz"
+        ),
+        "c2": (
+            "images_structural_unstripped/UPENN-GBM-00001_11/"
+            "UPENN-GBM-00001_11_T2_unstripped.nii.gz"
+        ),
+        "segmentations": (
+            "images_structural/UPENN-GBM-00001_11/"
+            "UPENN-GBM-00001_11_T1.nii.gz"
+        ),
     }
 
 
@@ -1093,6 +1153,14 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     assert affine_index < ensure_typed_index < noise_index
     assert transforms[affine_index].lazy
     assert tuple(transforms[affine_index].keys) == ("c1", "c2")
+    assert transforms[affine_index].padding_mode == ("zeros", "zeros")
+
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, SpacingB)
+    )
+    assert spacing.padding_mode == "zeros"
 
 
 def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypatch):
@@ -1122,6 +1190,7 @@ def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypat
 
     assert deform_index == ensure_typed_index - 1
     assert transforms[deform_index].lazy
+    assert transforms[deform_index].padding_mode == "zeros"
 
 
 def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
@@ -1468,9 +1537,12 @@ def test_val_ds_backend_and_compose_lazy_policy(
     assert ds.post_transform.lazy is None
 
 
-def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch):
+def test_val_ds_samples_adjacent_patches_before_negative_construction(
+    tmp_path, monkeypatch
+):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.patching.count = 4
+    cfg.train.effective_val_batch_size = 8
+    cfg.train.val_patches_per_volume = 4
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -1480,11 +1552,28 @@ def test_val_ds_uses_center_resize_crop_not_batch_patching(tmp_path, monkeypatch
         split="val",
     )
 
-    assert not any(
-        isinstance(transform, (RandomNonOverlappingPatchesB, AdjacentPatchesB))
-        for transform in ds.batch_transform.transforms
+    patch_idx = next(
+        i
+        for i, transform in enumerate(ds.batch_transform.transforms)
+        if isinstance(transform, AdjacentPatchesB)
     )
+    negative_idx = next(
+        i
+        for i, transform in enumerate(ds.batch_transform.transforms)
+        if isinstance(transform, AddDerangedNegativeIndicesB)
+    )
+    patching = ds.batch_transform.transforms[patch_idx]
+
+    assert patching.count == 4
+    assert patch_idx < negative_idx
     assert isinstance(ds.post_transform.transforms[0], mT.ResizeWithPadOrCropd)
+
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, FixedDiscreteSpacingGroupedB)
+    )
+    assert spacing.padding_mode == "zeros"
 
 
 def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
@@ -1517,13 +1606,36 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     assert torch.equal(batch[0]["spacing"], batch[1]["spacing"])
     assert not torch.equal(batch[0]["spacing"], batch[2]["spacing"])
     assert torch.all(batch[0]["spacing"] >= 0.75)
-    assert torch.all(batch[0]["spacing"] <= 8.0)
+    assert torch.all(batch[0]["spacing"] <= 5.0)
     assert torch.unique(batch[0]["spacing"]).numel() == 1
+
+
+def test_continuous_spacing_log_uniform_samples_in_log_space():
+    transform = RandomContinuousSpacingGroupedB(
+        keys=["c1"],
+        group_key="group_idx",
+        pixdim_min=[0.75, 0.75, 0.75],
+        pixdim_max=[5.0, 5.0, 5.0],
+        spacing_key="spacing",
+        isotropic=True,
+        distribution="log_uniform",
+        padding_mode="zeros",
+        lazy=True,
+    )
+    transform.set_random_state(seed=0)
+    batch = [{"c1": make_metatensor(), "group_idx": 0}]
+
+    sampled = transform(batch)[0]["spacing"][0]
+    expected = np.exp(
+        np.random.RandomState(0).uniform(np.log(0.75), np.log(5.0))
+    )
+
+    torch.testing.assert_close(sampled, torch.tensor(expected, dtype=torch.float32))
 
 
 def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.val_batch_size = 6
+    cfg.train.effective_val_batch_size = 12
     cfg.train.val_loader_kwargs.batch_size = 6
     cfg.data.processing.spacing.val.pixdims = [
         [1.0, 1.0, 1.0],
@@ -1567,7 +1679,7 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     cfg.data.processing.grouping.group_size = -1
     cfg.train.micro_batch_size = 64
     cfg.train.train_loader_kwargs.batch_size = 32
-    cfg.train.val_batch_size = 8
+    cfg.train.effective_val_batch_size = 16
     cfg.train.val_loader_kwargs.batch_size = 8
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
@@ -1596,6 +1708,21 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     )
     assert train_group.group_size == 32
     assert val_group.group_size == 8
+
+
+def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.data.processing.grouping.group_size = cfg.data.processing.patching.count
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    with pytest.raises(AssertionError, match="at least twice patching.count"):
+        get_train_ds(
+            cfg=cfg,
+            metadata_path=metadata_path,
+            split="train",
+            group_size=cfg.data.processing.grouping.group_size,
+        )
 
 
 def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatch):
@@ -1687,7 +1814,12 @@ def _make_batch_transform_dataset():
 
     batch_transforms = [
         AddGroupIndexB(key="group_idx", group_size=1),
-        SpacingB(keys=["c1", "c2"], pixdim=[1.0, 1.0, 1.0], spacing_key="spacing"),
+        SpacingB(
+            keys=["c1", "c2"],
+            pixdim=[1.0, 1.0, 1.0],
+            spacing_key="spacing",
+            padding_mode="zeros",
+        ),
         RandomNonOverlappingPatchesB(
             keys=["c1", "c2"],
             patch_size=[8, 8, 8],
@@ -1815,6 +1947,45 @@ def test_sample_patches_keeps_volume_patches_in_same_group():
     assert [sample["group_idx"] for sample in flattened] == [0, 0, 1, 1]
 
 
+def test_many_patches_from_two_volumes_give_balanced_negative_sources():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 32, 32, 32)),
+            "group_idx": 0,
+            "volume_id": volume_id,
+        }
+        for volume_id in range(2)
+    ]
+    patching = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=8,
+        lazy=True,
+    )
+    negatives = AddDerangedNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
+    patching.set_random_state(seed=0)
+    negatives.set_random_state(seed=0)
+
+    flattened = negatives(patching(batch_list))
+
+    negative_indices = torch.stack(
+        [sample["neg_indices"] for sample in flattened]
+    ).squeeze(1)
+    negative_volume_ids = [
+        flattened[negative_idx]["volume_id"] for negative_idx in negative_indices
+    ]
+    within_volume = sum(
+        sample["volume_id"] == negative_volume_id
+        for sample, negative_volume_id in zip(flattened, negative_volume_ids)
+    )
+
+    assert len(flattened) == 16
+    assert 4 <= within_volume <= 12
+
+
 def test_sample_patches_random_strategy_is_non_overlapping():
     patch_size = [8, 8, 8]
     batch_list = [{"c1": make_metatensor((1, 24, 24, 24))}]
@@ -1850,7 +2021,7 @@ def test_sample_patches_adjacent_strategy_is_connected():
     _assert_grid_connected(locations, patch_size)
 
 
-def test_sample_patches_impossible_count_raises():
+def test_sample_patches_caps_count_at_shape_capacity():
     batch_list = [{"c1": make_metatensor((1, 8, 8, 8))}]
     transform = RandomNonOverlappingPatchesB(
         keys=["c1"],
@@ -1859,8 +2030,9 @@ def test_sample_patches_impossible_count_raises():
         lazy=True,
     )
 
-    with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
-        transform(batch_list)
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 1
 
 
 def test_sample_patches_allows_single_patch_smaller_than_patch_size():
@@ -1884,7 +2056,7 @@ def test_sample_patches_allows_single_patch_smaller_than_patch_size():
     assert flattened[0]["patch_location"].shape == torch.Size([3])
 
 
-def test_sample_patches_undersized_shape_still_raises_for_impossible_count():
+def test_sample_patches_undersized_shape_caps_count_at_one():
     batch_list = [
         {
             "c1": make_metatensor((1, 30, 39, 35)),
@@ -1899,14 +2071,15 @@ def test_sample_patches_undersized_shape_still_raises_for_impossible_count():
     )
     transform.set_random_state(seed=0)
 
-    with pytest.raises(ValueError, match="Cannot sample 2 non-overlapping patches"):
-        transform(batch_list)
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 1
 
 
-def test_sample_patches_bins_can_leave_empty_group_slots():
+def test_sample_patches_dynamic_count_can_leave_empty_group_slots():
     batch_list = [
         {
-            "c1": make_metatensor((1, 16, 16, 16)),
+            "c1": make_metatensor((1, 8, 8, 8)),
             "group_idx": 0,
             "spacing": torch.tensor([4.0, 4.0, 4.0]),
         }
@@ -1915,10 +2088,6 @@ def test_sample_patches_bins_can_leave_empty_group_slots():
         keys=["c1"],
         patch_size=[8, 8, 8],
         count=2,
-        count_bins=[
-            {"count": 2, "upper": 2.0},
-            {"count": 1, "upper": 8.0},
-        ],
         lazy=True,
     )
     transform.set_random_state(seed=0)
@@ -1929,10 +2098,38 @@ def test_sample_patches_bins_can_leave_empty_group_slots():
     assert flattened[0]["patch_id"] == 0
 
 
+def test_two_low_capacity_volumes_still_form_valid_negative_group():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 8, 8, 8)),
+            "group_idx": 0,
+        }
+        for _ in range(2)
+    ]
+    patch_transform = RandomNonOverlappingPatchesB(
+        keys=["c1"],
+        patch_size=[8, 8, 8],
+        count=16,
+        lazy=True,
+    )
+    add_negatives = AddAllNegativeIndicesB(
+        key="neg_indices",
+        group_key="group_idx",
+    )
+
+    flattened = add_negatives(patch_transform(batch_list))
+
+    assert len(flattened) == 2
+    assert torch.stack([sample["neg_indices"] for sample in flattened]).tolist() == [
+        [1],
+        [0],
+    ]
+
+
 def test_fill_patch_groups_duplicates_to_target_group_size():
     batch_list = [
         {
-            "c1": make_metatensor((1, 16, 16, 16)),
+            "c1": make_metatensor((1, 8, 8, 8)),
             "group_idx": 0,
             "spacing": torch.tensor([4.0, 4.0, 4.0]),
         }
@@ -1941,10 +2138,6 @@ def test_fill_patch_groups_duplicates_to_target_group_size():
         keys=["c1"],
         patch_size=[8, 8, 8],
         count=2,
-        count_bins=[
-            {"count": 2, "upper": 2.0},
-            {"count": 1, "upper": 8.0},
-        ],
         lazy=True,
     )
     patch_transform.set_random_state(seed=0)
@@ -2056,6 +2249,7 @@ def test_fixed_discrete_spacing_grouped_assigns_one_spacing_per_group():
             [3.0, 3.0, 3.0],
         ],
         spacing_key="spacing",
+        padding_mode="zeros",
     )
 
     batch_list = transform(batch_list)

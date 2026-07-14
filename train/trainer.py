@@ -116,6 +116,18 @@ def _bce_with_logits_loss(logits, labels, batch_size, normalization):
     )
 
 
+def _scale_variable_microbatch_loss(loss, batch_size, nominal_batch_size):
+    """
+    weight accumulated gradients by the number of samples actually present.
+    full microbatches retain the previous loss scale.
+    """
+    assert 1 <= batch_size <= nominal_batch_size, (
+        f"actual microbatch size {batch_size} must be within "
+        f"[1, {nominal_batch_size}]"
+    )
+    return loss * (batch_size / nominal_batch_size)
+
+
 class DiscriminatorTrainer(L.LightningModule):
     def __init__(self, cfg, discriminator: Discriminator):
         super().__init__()
@@ -376,7 +388,13 @@ class DiscriminatorTrainer(L.LightningModule):
         )
         loss = losses["loss"]
         discriminator_loss = losses["discriminator_loss"]
+        per_pair_bce_loss = losses["per_pair_bce_loss"]
         infonce_loss = losses["infonce_loss"]
+        optimization_loss = _scale_variable_microbatch_loss(
+            loss=loss,
+            batch_size=batch_size,
+            nominal_batch_size=self.cfg.train.micro_batch_size,
+        )
 
         if discriminator_loss is not None:
             self.log(
@@ -384,6 +402,14 @@ class DiscriminatorTrainer(L.LightningModule):
                 discriminator_loss,
                 on_step=True,
                 prog_bar=True,
+                logger=True,
+                batch_size=batch_size,
+            )
+            self.log(
+                "train/bce_loss_per_pair",
+                per_pair_bce_loss.mean(),
+                on_step=True,
+                prog_bar=False,
                 logger=True,
                 batch_size=batch_size,
             )
@@ -404,6 +430,22 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        self.log(
+            "train/optimization_loss",
+            optimization_loss,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            "train/micro_batch_size",
+            float(batch_size),
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
         self._log_deformation_stats(batch=batch, batch_size=batch_size)
 
         self._maybe_log_batch_viz(
@@ -415,7 +457,7 @@ class DiscriminatorTrainer(L.LightningModule):
             indices_2=indices_2,
         )
 
-        return loss
+        return optimization_loss
 
     def validation_step(self, batch, batch_idx):
         batch_size = batch["c1"].shape[0]

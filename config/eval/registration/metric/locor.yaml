@@ -1,0 +1,3 @@
+name: locor
+requires_checkpoint: false
+channel_mode: all # first | all

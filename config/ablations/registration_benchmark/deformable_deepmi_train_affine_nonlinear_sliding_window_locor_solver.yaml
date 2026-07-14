@@ -1,0 +1,22 @@
+# @package _global_
+
+defaults:
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: locor
+
+eval:
+  registration:
+    dataset:
+      transform_types: ["deformable"]
+    metric:
+      loss_mode: sliding_window
+      embedding_score: cosine
+      sliding_window:
+        stride: [24, 24, 24]
+  target:
+    run_id: 20260713_225605_siglip_deform_aug_joint_200k
+    hydra_run_dir: ${eval.target.hydra_multirun_dir}/1_${eval.target.run_id}
+
+data:
+  registration_synthetic:
+    transform_types: ["deformable"]

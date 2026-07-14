@@ -2,9 +2,13 @@ defaults:
   - processing: default_processing
   - _self_
 
+name: remind
+
 # in
 root_dir: ds/remind_preprocessed_us_space
-sample_glob_pattern: "Case*-*.nii.gz"
+sample_glob_patterns:
+  - "Case*-*.nii.gz"
+sample_regex_target: name
 sample_regex_pattern: "(?P<orig_index>Case\\d+)-(?P<modality_code>[^.]+)\\.nii\\.gz"
 
 # out
@@ -14,6 +18,23 @@ metadata:
 cache:
   dir: ${oc.env:SCRATCH}/cache/remind_us_space
   force_rebuild: false
+
+registration_synthetic:
+  split: ${eval.split}
+  output_dir: ${project_root}/registration_synthetic/${data.name}/${data.registration_synthetic.split}
+  transform_types: ["rigid", "affine", "deformable"]
+  n_samples: null
+  n_landmarks: 256
+  seed: 7142
+  max_rotation_deg: 12.0
+  max_translation_norm: 0.18
+  max_scale_delta: 0.08
+  max_shear: 0.05
+  control_grid_shape: [5, 5, 5]
+  max_displacement_norm: 0.08
+  visualization_n_cases: 3
+  visualization_landmarks: 16
+  visualization_landmark_radius_vox: 2
 
 splits:
   train: 0.6
@@ -29,18 +50,23 @@ modalities:
   - name: c1
     code: cet1
     enabled: true
+    mask_format: none
   - name: mri-t2
     code: t2
     enabled: false
+    mask_format: none
   - name: mri-flair
     code: flair
     enabled: false
+    mask_format: none
   - name: target
     code: target
     enabled: false
+    mask_format: none
   - name: c2
     code: us
     enabled: true
+    mask_format: none
 
 limit_samples:
   train: null

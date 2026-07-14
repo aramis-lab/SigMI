@@ -1,42 +1,34 @@
 grouping:
-  group_size: 16
+  group_size: 32
+
+padding:
+  resampling_mode: zeros # samples outside the available source volume are zero
+  patch_mode: constant # fill undersized patches with a constant
+  patch_value: 0.0
 
 patching:
   count: 16
   strategy: adjacent # random_non_overlapping | adjacent
-  fill_mode: duplicate # duplicate | leave_empty
-  count_bins: # numbers below computed for romain's synthetic data
-    # - count: 32
-    #   upper: ${oc.eval:"1.15 if ${data.processing.precache.crop_foreground.enabled} else 1.52"}
-    - count: 16
-      upper: ${oc.eval:"1.35 if ${data.processing.precache.crop_foreground.enabled} else 1.72"}
-    - count: 8
-      upper: ${oc.eval:"1.87 if ${data.processing.precache.crop_foreground.enabled} else 2.48"}
-    - count: 4
-      upper: ${oc.eval:"1.98 if ${data.processing.precache.crop_foreground.enabled} else 2.60"}
-    - count: 2
-      upper: ${oc.eval:"2.34 if ${data.processing.precache.crop_foreground.enabled} else 3.08"}
-    - count: 1
-      upper: 8.0
+  fill_mode: leave_empty # duplicate | leave_empty
 
 deformation_augmentation_joint:
   affine:
     enabled: true
     rotation:
       enabled: true
-      sigma_multiplier: 0.261799 # angle at sigma = 1; 15 deg in radians
+      sigma_multiplier: 0.087267 # angle at sigma = 1; 5 deg in radians
     scaling:
       enabled: true
-      sigma_multiplier: 0.1 # relative scaling at sigma = 1
+      sigma_multiplier: 0.05 # relative scaling at sigma = 1
     shear:
       enabled: true
-      sigma_multiplier: 0.1 # slant at sigma = 1; 0.1 means roughly 1 voxel shift at 10 voxels from center
+      sigma_multiplier: 0.05 # slant at sigma = 1
     translation:
       enabled: true
-      sigma_multiplier: 3.0 # translation in voxels at sigma=1.0
+      sigma_multiplier: 2.0 # translation in voxels at sigma=1.0
   non_linear:
     enabled: true
-    sigma_multiplier: 2.0 # control-point displacement std in voxels at sigma=1.0
+    sigma_multiplier: 3.0 # control-point displacement std in voxels at sigma=1.0
     n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
   deform_schedule:
     alpha: 0.3 # percentage of samples without deformation augmentation
@@ -44,9 +36,9 @@ deformation_augmentation_joint:
     sigma_max: 1.0 # upper smooth-deformation scale; multipliers below define real units
     shape: uniform # log_uniform | uniform
   mode: bilinear # interpolation mode for the deformed side
-  padding_mode: border # samples outside the patch use edge values
+  padding_mode: ${data.processing.padding.resampling_mode}
   overlap_check:
-    threshold: 0.7 # reject params when fewer sampled grid points stay in patch
+    threshold: 0.5 # reject params when fewer sampled grid points stay in patch
     grid_stride: 4 # lowres coord grid used for overlap computation
     max_attempts: 8 # if no valid deform after this, leave undeformed
 
@@ -82,10 +74,11 @@ spacing:
         - [8.0, 8.0, 8.0]
       group_equal: true
     cont:
-      pixdim_min: [0.5, 0.5, 0.5]
-      pixdim_max: [2.0, 2.0, 2.0]
+      pixdim_min: [0.75, 0.75, 0.75]
+      pixdim_max: [5.0, 5.0, 5.0]
       group_equal: true
       isotropic: true
+      distribution: log_uniform # uniform | log_uniform
   val:
     pixdims:
       - [0.05, 0.05, 0.05]
@@ -113,7 +106,7 @@ train_aug:
     translate_range: [5.0, 5.0, 5.0] # voxels
     scale_range: [0.25, 0.25, 0.25]
     mode: bilinear
-    padding_mode: reflection
+    padding_mode: ${data.processing.padding.resampling_mode}
   gaussian_noise:
     prob: 0.5
     mean: 0.0

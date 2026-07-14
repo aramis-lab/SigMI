@@ -1,0 +1,3 @@
+name: ssd
+requires_checkpoint: false
+channel_mode: first # first | all
