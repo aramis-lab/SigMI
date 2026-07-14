@@ -1,9 +1,0 @@
-# @package _global_
-
-data:
-  processing:
-    deformation_augmentation_joint:
-      affine:
-        enabled: true
-      non_linear:
-        enabled: true

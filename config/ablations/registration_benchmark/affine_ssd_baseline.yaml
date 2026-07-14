@@ -1,9 +1,0 @@
-# @package _global_
-
-defaults:
-  - override /eval/registration/metric: ssd
-
-eval:
-  registration:
-    dataset:
-      transform_types: ["affine"]

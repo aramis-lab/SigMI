@@ -1,7 +1,0 @@
-# @package _global_
-
-data:
-  processing:
-    patching:
-      count: 1
-      strategy: random_non_overlapping
