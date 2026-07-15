@@ -10,6 +10,7 @@ from utils.scripts.generate_registration_synthetic import (
     _ordered_rows_by_transform,
     _row_for_sample,
     _save_case_preview_niftis,
+    _save_nifti_volume,
     _voxel_xyz_from_normalized,
 )
 
@@ -88,6 +89,30 @@ def test_landmark_colors_are_rgb_uint8():
     assert colors.shape == (25, 3)
     assert colors.dtype == np.uint8
     np.testing.assert_array_equal(colors[0], colors[20])
+
+
+def test_save_nifti_volume_uses_canonical_ras_orientation(tmp_path):
+    native_xyz = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
+    native_zyx = native_xyz.transpose(2, 1, 0)
+    native_affine = np.array(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0, 3.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
+    reference_image = nib.Nifti1Image(native_xyz, native_affine)
+    output_path = tmp_path / "canonical.nii.gz"
+
+    _save_nifti_volume(output_path, native_zyx, reference_image, np.float32)
+
+    saved = nib.load(output_path)
+    assert nib.aff2axcodes(saved.affine) == ("R", "A", "S")
+    np.testing.assert_array_equal(
+        np.asarray(saved.dataobj),
+        np.flip(native_xyz, axis=2),
+    )
 
 
 def test_rows_reuse_one_reference_landmark_set_per_case(tmp_path):
@@ -196,6 +221,8 @@ def test_save_case_preview_niftis_writes_requested_files(tmp_path):
     _save_case_preview_niftis(preview_dir, rows, cfg)
 
     metadata = json.loads((preview_dir / "metadata.json").read_text())
+    assert metadata["volume_orientation"] == "RAS"
+    assert metadata["landmark_voxel_coordinate_space"] == "native_xyz"
     expected_names = [
         "fixed",
         "foreground_mask",

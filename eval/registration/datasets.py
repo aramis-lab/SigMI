@@ -49,8 +49,10 @@ class RegistrationManifestDataset:
 
     def __getitem__(self, index):
         row = self.rows[index]
-        fixed, spacing_xyz = load_native_nifti_tensor(row["fixed_path"])
-        aligned_moving, _ = load_native_nifti_tensor(row["moving_path"])
+        fixed, spacing_xyz, fixed_nifti_affine = load_native_nifti_tensor(
+            row["fixed_path"]
+        )
+        aligned_moving, _, _ = load_native_nifti_tensor(row["moving_path"])
         assert (
             fixed.shape == aligned_moving.shape
         ), "registration expects paired native shapes"
@@ -78,6 +80,7 @@ class RegistrationManifestDataset:
             "moving": moving,
             "aligned_moving": aligned_moving,
             "spacing_xyz": spacing_xyz,
+            "fixed_nifti_affine": fixed_nifti_affine,
             "target_affine": target_affine,
             "reference_landmarks": reference_landmarks,
             "target_landmarks": target_landmarks,

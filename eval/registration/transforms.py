@@ -16,7 +16,8 @@ def load_native_nifti_tensor(path):
         [float(spacing[0]), float(spacing[1]), float(spacing[2])],
         dtype=torch.float32,
     )
-    return _scale_to_unit_range(tensor).float(), spacing_xyz
+    nifti_affine = torch.from_numpy(np.asarray(image.affine, dtype=np.float64))
+    return _scale_to_unit_range(tensor).float(), spacing_xyz, nifti_affine
 
 
 def _scale_to_unit_range(tensor):

@@ -277,6 +277,7 @@ def _save_nifti_volume(path, volume_zyx, reference_image, dtype):
     header.set_data_dtype(np.dtype(dtype))
     header.set_data_shape(volume_xyz.shape)
     image = nib.Nifti1Image(volume_xyz, reference_image.affine, header)
+    image = nib.as_closest_canonical(image)
     path.parent.mkdir(parents=True, exist_ok=True)
     nib.save(image, path)
 
@@ -290,8 +291,8 @@ def _save_case_preview_niftis(case_dir, rows, cfg):
     mask_path = first_row["mask_path"]
     mask_format = first_row["mask_format"]
 
-    fixed, _ = load_native_nifti_tensor(fixed_path)
-    moving_undeformed, _ = load_native_nifti_tensor(moving_path)
+    fixed, _, _ = load_native_nifti_tensor(fixed_path)
+    moving_undeformed, _, _ = load_native_nifti_tensor(moving_path)
     assert fixed.shape == moving_undeformed.shape, "preview expects paired native shapes"
     spatial_size = fixed.shape[2:]
     mask = _load_native_mask(mask_path, mask_format)
@@ -388,6 +389,8 @@ def _save_case_preview_niftis(case_dir, rows, cfg):
         "coordinate_space": first_row["coordinate_space"],
         "spatial_size_zyx": [int(v) for v in spatial_size],
         "volume_axis": "x_y_z",
+        "volume_orientation": "RAS",
+        "landmark_voxel_coordinate_space": "native_xyz",
         "volumes": volumes,
         "transform_types": list(gen_cfg.transform_types),
         "landmark_label_values": {
