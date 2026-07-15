@@ -514,7 +514,7 @@ class DiscriminatorTrainer(L.LightningModule):
             self.log(
                 "val/bce_loss",
                 discriminator_loss,
-                prog_bar=True,
+                prog_bar=False,
                 batch_size=batch_size,
             )
         if infonce_loss is not None:
@@ -549,6 +549,7 @@ class DiscriminatorTrainer(L.LightningModule):
         self.log(
             "val/auroc",
             self.val_auroc,
+            prog_bar=True,
             batch_size=batch_size,
         )
 
@@ -632,8 +633,8 @@ class DiscriminatorTrainer(L.LightningModule):
         simple_metrics = [
             "train/bce_loss",
             "train/infonce_loss",
-            "val/bce_loss",
             "val/infonce_loss",
+            "val/auroc",
         ]
         metrics_line = " | ".join(
             [

@@ -321,6 +321,61 @@ def test_training_step_logs_raw_loss_and_returns_sample_weighted_loss():
     assert logged["train/micro_batch_size"] == 2.0
 
 
+def test_validation_progress_bar_shows_auroc_instead_of_bce_loss():
+    trainer = DiscriminatorTrainer(
+        cfg=_trainer_cfg(),
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+    logged_kwargs = {}
+
+    def capture_log(name, value, **kwargs):
+        logged_kwargs[name] = kwargs
+
+    trainer.log = capture_log
+    trainer._trainer = type("Trainer", (), {"sanity_checking": False})()
+    batch = {
+        "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
+        "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
+        "neg_indices": torch.tensor([[1], [0]]),
+        "group_idx": torch.tensor([0, 0]),
+        "spacing": torch.ones(2, 3),
+    }
+
+    trainer.validation_step(batch=batch, batch_idx=0)
+
+    assert logged_kwargs["val/bce_loss"]["prog_bar"] is False
+    assert logged_kwargs["val/auroc"]["prog_bar"] is True
+
+
+def test_validation_hydra_log_shows_auroc_instead_of_bce_loss(caplog):
+    trainer = DiscriminatorTrainer(
+        cfg=_trainer_cfg(),
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+    trainer._trainer = type(
+        "Trainer",
+        (),
+        {
+            "sanity_checking": False,
+            "global_step": 2000,
+            "callback_metrics": {
+                "train/bce_loss": torch.tensor(0.1234),
+                "val/bce_loss": torch.tensor(0.4321),
+                "val/auroc": torch.tensor(0.9877),
+            },
+        },
+    )()
+
+    with caplog.at_level("INFO", logger="train.trainer"):
+        trainer.on_validation_end()
+
+    assert (
+        "val at step 002000 | train/bce_loss: 0.1234 | val/auroc: 0.9877"
+        in caplog.messages
+    )
+    assert all("val/bce_loss" not in message for message in caplog.messages)
+
+
 def test_discriminator_loss_normalization_comes_from_config():
     trainer = DiscriminatorTrainer(
         cfg=_trainer_cfg(
