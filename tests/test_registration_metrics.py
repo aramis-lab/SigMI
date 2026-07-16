@@ -1,3 +1,5 @@
+from itertools import product
+
 from omegaconf import OmegaConf
 import torch
 import torch.nn as nn
@@ -35,7 +37,15 @@ def _gmi_cfg(channel_mode="first"):
     )
 
 
-def _deepmi_sliding_window_cfg(channel_mode="first", embedding_score="cosine"):
+def _deepmi_sliding_window_cfg(
+    channel_mode="first",
+    embedding_score="cosine",
+    stride=(1, 1, 1),
+    sampling_mode="full",
+    effective_stride=(1, 1, 1),
+    loss_mode="sliding_window",
+    random_patch_count_coefficient=8.0,
+):
     return OmegaConf.create(
         {
             "eval": {
@@ -45,12 +55,19 @@ def _deepmi_sliding_window_cfg(channel_mode="first", embedding_score="cosine"):
                         "requires_checkpoint": True,
                         "channel_mode": channel_mode,
                         "patch_size": [2, 2, 2],
-                        "loss_mode": "sliding_window",
+                        "patch_batch_size": 4,
+                        "loss_mode": loss_mode,
                         "embedding_score": embedding_score,
                         "sliding_window": {
-                            "stride": [1, 1, 1],
+                            "stride": list(stride),
+                            "sampling_mode": sampling_mode,
+                            "cyclic_offset": {
+                                "effective_stride": list(effective_stride),
+                            },
                             "include_edge_patches": True,
-                            "batch_size": 4,
+                        },
+                        "random_patches": {
+                            "patch_count_coefficient": random_patch_count_coefficient,
                         },
                     }
                 }
@@ -320,6 +337,207 @@ def test_deepmi_sliding_window_reuses_fixed_embeddings_for_repeated_loss_calls()
     metric.loss(fixed=fixed, warped_moving=moving)
 
     assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4]
+
+
+def test_deepmi_cyclic_offsets_partition_dense_effective_stride_grid():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            sampling_mode="cyclic_offset",
+            effective_stride=(1, 1, 1),
+        ),
+        model=CountingEmbeddingModel(),
+    )
+
+    phases = metric._patch_grid_phases(
+        spatial_shape=(6, 6, 6),
+        patch_size=(2, 2, 2),
+    )
+    dense_slices = metric._patch_grid_slices_at_stride(
+        spatial_shape=(6, 6, 6),
+        patch_size=(2, 2, 2),
+        stride=(1, 1, 1),
+    )
+
+    assert len(phases) == 8
+    phase_starts = sorted(
+        tuple(axis_slice.start for axis_slice in patch_slices)
+        for phase in phases
+        for patch_slices in phase
+    )
+    dense_starts = sorted(
+        tuple(axis_slice.start for axis_slice in patch_slices)
+        for patch_slices in dense_slices
+    )
+    assert phase_starts == dense_starts
+
+
+def test_deepmi_cyclic_offset_cycle_averages_to_dense_objective():
+    fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
+        1, 1, 6, 6, 6
+    )
+    moving = torch.flip(fixed, dims=(2,))
+    full_metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(stride=(1, 1, 1)),
+        model=CountingEmbeddingModel(),
+    )
+    cyclic_model = CountingEmbeddingModel()
+    cyclic_metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            sampling_mode="cyclic_offset",
+            effective_stride=(1, 1, 1),
+        ),
+        model=cyclic_model,
+    )
+    full_metric.init_fixed(fixed)
+    cyclic_metric.init_fixed(fixed)
+
+    full_loss = full_metric.loss(fixed=fixed, warped_moving=moving)
+    encode_calls_after_fixed_cache = len(cyclic_model.encode_batch_sizes)
+    cyclic_losses = [
+        cyclic_metric.loss(fixed=fixed, warped_moving=moving)
+        for _ in range(8)
+    ]
+
+    torch.testing.assert_close(torch.stack(cyclic_losses).mean(), full_loss)
+    phase_batch_counts = [
+        len(phase["patch_batches"])
+        for phase in cyclic_metric.fixed_cache[0]["patch_phases"]
+    ]
+    assert (
+        len(cyclic_model.encode_batch_sizes) - encode_calls_after_fixed_cache
+        == sum(phase_batch_counts)
+    )
+    assert max(phase_batch_counts) < len(
+        full_metric.fixed_cache[0]["patch_phases"][0]["patch_batches"]
+    )
+
+
+def test_deepmi_random_patches_sample_voxel_centers_without_replacement():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            loss_mode="random_patches",
+            random_patch_count_coefficient=8.0,
+        ),
+        model=CountingEmbeddingModel(),
+    )
+
+    patch_slices = metric._random_patch_grid_slices(
+        spatial_shape=(6, 6, 6),
+        patch_size=(2, 2, 2),
+    )
+    centers = {
+        tuple(axis_slice.start + 1 for axis_slice in patch)
+        for patch in patch_slices
+    }
+
+    assert len(patch_slices) == 216
+    assert len(centers) == 216
+    assert centers == set(product(range(6), repeat=3))
+
+
+def test_deepmi_random_edge_centered_patch_is_zero_padded():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(loss_mode="random_patches"),
+        model=CountingEmbeddingModel(),
+    )
+    image = torch.ones((1, 1, 3, 3, 3))
+
+    patch = metric._crop_pad_patch(
+        image=image,
+        patch_slices=(slice(-1, 1), slice(-1, 1), slice(-1, 1)),
+        patch_size=(2, 2, 2),
+    )
+
+    assert patch.shape == (1, 1, 2, 2, 2)
+    assert patch.sum() == 1
+
+
+def test_deepmi_random_sampling_resamples_without_caching_iteration_phases(
+    monkeypatch,
+):
+    fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
+        1, 1, 6, 6, 6
+    )
+    moving = torch.flip(fixed, dims=(2,))
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            loss_mode="random_patches",
+            random_patch_count_coefficient=1.0,
+        ),
+        model=CountingEmbeddingModel(),
+    )
+    sampled_starts = []
+    random_patch_grid_slices = metric._random_patch_grid_slices
+
+    def record_random_patch_grid_slices(
+        spatial_shape,
+        patch_size,
+        random_seed=None,
+    ):
+        patch_slices = random_patch_grid_slices(
+            spatial_shape=spatial_shape,
+            patch_size=patch_size,
+            random_seed=random_seed,
+        )
+        sampled_starts.append(
+            [
+                tuple(axis_slice.start for axis_slice in patch)
+                for patch in patch_slices
+            ]
+        )
+        return patch_slices
+
+    monkeypatch.setattr(
+        metric,
+        "_random_patch_grid_slices",
+        record_random_patch_grid_slices,
+    )
+
+    metric.init_fixed(fixed)
+    assert "patch_phases" not in metric.fixed_cache[0]
+    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.loss(fixed=fixed, warped_moving=moving)
+
+    assert len(sampled_starts) == 2
+    assert sampled_starts[0] != sampled_starts[1]
+
+
+def test_deepmi_random_sampling_caches_fixed_embeddings_by_voxel_center(
+    monkeypatch,
+):
+    fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
+        1, 1, 6, 6, 6
+    )
+    moving = torch.flip(fixed, dims=(2,))
+    model = CountingEmbeddingModel()
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            loss_mode="random_patches",
+            random_patch_count_coefficient=1.0,
+        ),
+        model=model,
+    )
+    patch_slices = metric._random_patch_grid_slices(
+        spatial_shape=(6, 6, 6),
+        patch_size=(2, 2, 2),
+        random_seed=0,
+    )
+    monkeypatch.setattr(
+        metric,
+        "_random_patch_grid_slices",
+        lambda spatial_shape, patch_size, random_seed=None: patch_slices,
+    )
+
+    metric.init_fixed(fixed)
+    metric.loss(fixed=fixed, warped_moving=moving)
+    n_encode_calls_after_first_loss = len(model.encode_batch_sizes)
+    metric.loss(fixed=fixed, warped_moving=moving)
+
+    assert len(metric.fixed_cache[0]["fixed_embeddings_by_center"]) == 27
+    assert n_encode_calls_after_first_loss == 14
+    assert len(model.encode_batch_sizes) == 21
 
 
 def test_deepmi_p_joint_uses_calibrated_discriminator_probability():

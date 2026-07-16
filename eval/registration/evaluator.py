@@ -1,5 +1,8 @@
 import logging
+from statistics import median
+from time import perf_counter
 
+import torch
 from tqdm import tqdm
 
 from eval.registration.datasets import RegistrationManifestDataset
@@ -51,6 +54,7 @@ def evaluate_solution(sample, affine):
 
 def _aggregate(rows):
     assert len(rows) > 0, "registration eval needs at least one sample"
+    registration_runtimes = [row["registration_runtime_seconds"] for row in rows]
     return {
         "num_samples": len(rows),
         "initial_tre_mean_mm": sum(row["initial_tre_mean_mm"] for row in rows)
@@ -65,7 +69,16 @@ def _aggregate(rows):
             row["tre_median_improvement_mm"] for row in rows
         )
         / len(rows),
+        "registration_runtime_mean_seconds": sum(registration_runtimes) / len(rows),
+        "registration_runtime_median_seconds": median(registration_runtimes),
+        "registration_runtime_total_seconds": sum(registration_runtimes),
     }
+
+
+def _synchronize_registration_device(device):
+    device = torch.device(device)
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
 
 
 def run_registration_eval(cfg, model, output_dir):
@@ -85,12 +98,16 @@ def run_registration_eval(cfg, model, output_dir):
         logger.info(
             f"Registering sample={sample['sample_id']} metric={metric.name} solver={solver.name}"
         )
+        _synchronize_registration_device(cfg.device)
+        registration_start = perf_counter()
         solution = solver.register(
             cfg=cfg,
             metric=metric,
             sample=sample,
             sample_dir=sample_dir,
         )
+        _synchronize_registration_device(cfg.device)
+        registration_runtime_seconds = perf_counter() - registration_start
         history = solution["history"]
         debug_warped = solution["debug_warped"]
         _validate_history(history)
@@ -99,7 +116,8 @@ def run_registration_eval(cfg, model, output_dir):
             f"Registration loss sample={sample['sample_id']} "
             f"progress={sample_index + 1}/{len(dataset)} "
             f"metric={metric.name} solver={solver.name} "
-            f"unregistered={history[0]['loss']:.6f} final={history[-1]['loss']:.6f}"
+            f"unregistered={history[0]['loss']:.6f} final={history[-1]['loss']:.6f} "
+            f"runtime_seconds={registration_runtime_seconds:.3f}"
         )
         metric_sample = dict(sample)
         if "estimated_landmarks" in solution:
@@ -116,6 +134,7 @@ def run_registration_eval(cfg, model, output_dir):
             "transform_type": sample["transform_type"],
             "metric": metric.name,
             "solver": solver.name,
+            "registration_runtime_seconds": registration_runtime_seconds,
             "initial_tre_mean_mm": initial_metrics["tre_mean_mm"],
             "initial_tre_median_mm": initial_metrics["tre_median_mm"],
             **metrics,
@@ -126,6 +145,8 @@ def run_registration_eval(cfg, model, output_dir):
             "final_loss": solution["history"][-1]["loss"],
         }
         rows.append(row)
+        if local_dir is not None:
+            write_json(sample_dir / "metrics.json", row)
 
         if local_dir is not None and should_log_sample(cfg, sample_index):
             save_registration_slice(
@@ -140,7 +161,6 @@ def run_registration_eval(cfg, model, output_dir):
                 debug_warped=debug_warped,
             )
             write_json(sample_dir / "history.json", solution["history"])
-            write_json(sample_dir / "metrics.json", row)
 
     results = _aggregate(rows)
     if local_dir is not None:

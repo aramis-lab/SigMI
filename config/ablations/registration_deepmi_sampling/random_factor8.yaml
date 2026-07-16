@@ -1,0 +1,8 @@
+# @package _global_
+
+eval:
+  registration:
+    metric:
+      loss_mode: random_patches
+      random_patches:
+        patch_count_coefficient: 8.0
