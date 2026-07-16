@@ -15,8 +15,11 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         * cfg.train.val_patches_per_volume
     )
     assert cfg.train.val_loader_kwargs.batch_size == (
-        2 * len(cfg.data.processing.spacing.val.pixdims)
+        2 * cfg.data.processing.spacing.val.num_spacings
     )
+    assert cfg.data.processing.spacing.val.pixdim_min == [0.75, 0.75, 0.75]
+    assert cfg.data.processing.spacing.val.pixdim_max == [5.0, 5.0, 5.0]
+    assert cfg.data.processing.spacing.val.num_spacings == 8
     assert cfg.train.val_patches_per_volume == 8
     assert cfg.train.num_validation_epochs == 100
     assert cfg.train.trainer_kwargs.val_check_interval == (

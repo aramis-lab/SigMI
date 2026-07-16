@@ -593,7 +593,9 @@ def _minimal_cfg(scipy_lazy: bool):
                             },
                         },
                         "val": {
-                            "pixdims": [[1.0, 1.0, 1.0]],
+                            "pixdim_min": [1.0, 1.0, 1.0],
+                            "pixdim_max": [1.0, 1.0, 1.0],
+                            "num_spacings": 1,
                         },
                     },
                     "patch_size": [8, 8, 8],
@@ -1726,11 +1728,9 @@ def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
     cfg.train.effective_val_batch_size = 12
     cfg.train.val_loader_kwargs.batch_size = 6
-    cfg.data.processing.spacing.val.pixdims = [
-        [1.0, 1.0, 1.0],
-        [2.0, 2.0, 2.0],
-        [3.0, 3.0, 3.0],
-    ]
+    cfg.data.processing.spacing.val.pixdim_min = [1.0, 1.0, 1.0]
+    cfg.data.processing.spacing.val.pixdim_max = [3.0, 3.0, 3.0]
+    cfg.data.processing.spacing.val.num_spacings = 3
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 

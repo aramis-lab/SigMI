@@ -7,6 +7,7 @@ from pathlib import Path
 
 import nibabel as nib
 import monai.transforms as mT
+import numpy as np
 from omegaconf import OmegaConf
 from torch.utils.data import Subset
 
@@ -692,21 +693,24 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
 
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
 
-    pixdim_choices = OmegaConf.to_container(
-        cfg.data.processing.spacing.val.pixdims, resolve=True
-    )
+    val_spacing_cfg = cfg.data.processing.spacing.val
+    pixdim_choices = np.linspace(
+        OmegaConf.to_container(val_spacing_cfg.pixdim_min, resolve=True),
+        OmegaConf.to_container(val_spacing_cfg.pixdim_max, resolve=True),
+        val_spacing_cfg.num_spacings,
+    ).tolist()
     assert cfg.train.effective_val_batch_size % cfg.train.val_patches_per_volume == 0, (
         "effective_val_batch_size must be divisible by val_patches_per_volume"
     )
     volume_batch_size = (
         cfg.train.effective_val_batch_size // cfg.train.val_patches_per_volume
     )
-    assert volume_batch_size % len(pixdim_choices) == 0, (
+    assert volume_batch_size % val_spacing_cfg.num_spacings == 0, (
         f"validation source-volume batch size must be divisible by the number "
         f"of pixdim choices "
-        f"({len(pixdim_choices)})"
+        f"({val_spacing_cfg.num_spacings})"
     )
-    volume_group_size = volume_batch_size // len(pixdim_choices)
+    volume_group_size = volume_batch_size // val_spacing_cfg.num_spacings
 
     add_group_idx = AddGroupIndexB(
         key="group_idx",
