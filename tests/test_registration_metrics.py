@@ -1,4 +1,5 @@
 from itertools import product
+from weakref import ref
 
 from omegaconf import OmegaConf
 import torch
@@ -111,6 +112,25 @@ class CountingEmbeddingModel(nn.Module):
         all_emb = self.encode(all_imgs)
         batch_size = multiple_imgs[0].shape[0]
         return all_emb.split(batch_size, dim=0)
+
+
+class GradModeRecordingEmbeddingModel(CountingEmbeddingModel):
+    def __init__(self):
+        super().__init__()
+        self.encode_grad_modes = []
+        self.fixed_batch_ref = None
+        self.fixed_batch_alive_during_moving_encode = []
+
+    def encode(self, imgs):
+        grad_enabled = torch.is_grad_enabled()
+        self.encode_grad_modes.append(grad_enabled)
+        if grad_enabled:
+            self.fixed_batch_alive_during_moving_encode.append(
+                self.fixed_batch_ref() is not None
+            )
+        else:
+            self.fixed_batch_ref = ref(imgs)
+        return super().encode(imgs)
 
 
 class PairedChannelModel(nn.Module):
@@ -538,6 +558,30 @@ def test_deepmi_random_sampling_caches_fixed_embeddings_by_voxel_center(
     assert len(metric.fixed_cache[0]["fixed_embeddings_by_center"]) == 27
     assert n_encode_calls_after_first_loss == 14
     assert len(model.encode_batch_sizes) == 21
+
+
+def test_deepmi_random_sampling_encodes_fixed_before_differentiable_moving_batch():
+    fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
+        1, 1, 6, 6, 6
+    )
+    moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
+    model = GradModeRecordingEmbeddingModel()
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            loss_mode="random_patches",
+            random_patch_count_coefficient=1.0,
+        ),
+        model=model,
+    )
+
+    metric.init_fixed(fixed)
+    loss = metric.loss(fixed=fixed, warped_moving=moving)
+    loss.backward()
+
+    assert model.encode_grad_modes == [False, True] * 7
+    assert model.fixed_batch_alive_during_moving_encode == [False] * 7
+    assert moving.grad is not None
+    assert torch.isfinite(moving.grad).all()
 
 
 def test_deepmi_p_joint_uses_calibrated_discriminator_probability():

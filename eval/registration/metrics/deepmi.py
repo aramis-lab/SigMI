@@ -252,13 +252,7 @@ class DeepMIMetric(RegistrationMetric):
             phase = cache["patch_phases"][phase_index]
         cache["next_phase_index"] += 1
         for start, batch_slices, batch_weight, is_last_batch in phase["patch_batches"]:
-            moving_batch = self._patch_grid_from_slices(
-                image=warped_moving,
-                patch_slices=batch_slices,
-                patch_size=patch_size,
-            )
             if self.model.architecture in EMBEDDING_ARCHITECTURES:
-                moving_emb = self._embedding(moving_batch)
                 if cache["loss_mode"] == "random_patches":
                     center_keys = [
                         tuple(
@@ -286,6 +280,7 @@ class DeepMIMetric(RegistrationMetric):
                         )
                         with torch.no_grad():
                             missing_embeddings = self._embedding(fixed_batch).detach()
+                        del fixed_batch
                         for (center_key, _), embedding in zip(
                             missing,
                             missing_embeddings,
@@ -299,12 +294,23 @@ class DeepMIMetric(RegistrationMetric):
                     fixed_emb = phase["embeddings"][
                         start : start + len(batch_slices)
                     ]
+                moving_batch = self._patch_grid_from_slices(
+                    image=warped_moving,
+                    patch_slices=batch_slices,
+                    patch_size=patch_size,
+                )
+                moving_emb = self._embedding(moving_batch)
                 batch_loss = self._embedding_loss(
                     fixed_emb=fixed_emb,
                     moving_emb=moving_emb,
                 )
             else:
                 assert fixed is not None, "paired-channel DeepMI needs fixed image patches"
+                moving_batch = self._patch_grid_from_slices(
+                    image=warped_moving,
+                    patch_slices=batch_slices,
+                    patch_size=patch_size,
+                )
                 fixed_batch = self._patch_grid_from_slices(
                     image=fixed,
                     patch_slices=batch_slices,
