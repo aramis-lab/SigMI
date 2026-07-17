@@ -36,33 +36,44 @@ class DeepMIMetric(RegistrationMetric):
         patch_size = tuple(int(v) for v in self.cfg.eval.registration.metric.patch_size)
         spatial_shape = tuple(int(v) for v in fixed.shape[2:])
         loss_mode = self.cfg.eval.registration.metric.loss_mode
+        sampling_mode = self.cfg.eval.registration.metric.sliding_window.sampling_mode
         cache = {
             "spatial_shape": spatial_shape,
             "next_phase_index": 0,
             "loss_mode": loss_mode,
         }
         if loss_mode == "sliding_window":
-            patch_phases = self._patch_grid_phases(
-                spatial_shape=spatial_shape,
-                patch_size=patch_size,
-            )
-            cache["patch_phases"] = self._build_patch_phases(
-                patch_phases=patch_phases,
-                batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
-            )
-        elif loss_mode == "random_patches":
+            cache["sampling_mode"] = sampling_mode
+            if sampling_mode == "random_offset":
+                cache["base_patch_slices"] = self._patch_grid_slices(
+                    spatial_shape=spatial_shape,
+                    patch_size=patch_size,
+                )
+            else:
+                patch_phases = self._patch_grid_phases(
+                    spatial_shape=spatial_shape,
+                    patch_size=patch_size,
+                )
+                cache["patch_phases"] = self._build_patch_phases(
+                    patch_phases=patch_phases,
+                    batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
+                )
+        elif loss_mode not in ("random_patches", "resize"):
+            raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
+        uses_lazy_cache = loss_mode == "random_patches" or (
+            loss_mode == "sliding_window" and sampling_mode == "random_offset"
+        )
+        if uses_lazy_cache:
             if random_seed is None:
                 random_seed = int(torch.randint(0, 2**31, ()).item())
             cache["random_seed"] = random_seed
             cache["fixed"] = fixed.detach()
             cache["fixed_embeddings_by_center"] = {}
-        elif loss_mode != "resize":
-            raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
         if self.model.architecture in EMBEDDING_ARCHITECTURES:
             if loss_mode == "resize":
                 with torch.no_grad():
                     cache["embeddings"] = self._embedding(self._model_patch(fixed)).detach()
-            elif loss_mode == "sliding_window":
+            elif loss_mode == "sliding_window" and not uses_lazy_cache:
                 with torch.no_grad():
                     for phase in cache["patch_phases"]:
                         fixed_embeddings = []
@@ -76,7 +87,7 @@ class DeepMIMetric(RegistrationMetric):
                                 self._embedding(fixed_batch).detach()
                             )
                         phase["embeddings"] = torch.cat(fixed_embeddings, dim=0)
-            elif loss_mode != "random_patches":
+            elif not uses_lazy_cache:
                 raise ValueError(
                     f"Unsupported DeepMI registration loss_mode: "
                     f"{loss_mode}"
@@ -94,7 +105,11 @@ class DeepMIMetric(RegistrationMetric):
         reference_values = self._selected_mapping_channels(reference_values)
         self.fixed_mapping_masks[direction_index] = reference_mask
         random_seed = None
-        if self.cfg.eval.registration.metric.loss_mode == "random_patches":
+        loss_mode = self.cfg.eval.registration.metric.loss_mode
+        sampling_mode = self.cfg.eval.registration.metric.sliding_window.sampling_mode
+        if loss_mode == "random_patches" or (
+            loss_mode == "sliding_window" and sampling_mode == "random_offset"
+        ):
             random_seed = int(torch.randint(0, 2**31, ()).item())
         for channel_index in range(reference_values.shape[1]):
             fixed = reference_values[:, channel_index : channel_index + 1]
@@ -247,13 +262,22 @@ class DeepMIMetric(RegistrationMetric):
                 patch_phases=[patch_slices],
                 batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
             )[0]
+        elif cache["sampling_mode"] == "random_offset":
+            patch_slices = self._random_offset_patch_grid_slices(
+                base_patch_slices=cache["base_patch_slices"],
+                random_seed=cache["random_seed"] + cache["next_phase_index"],
+            )
+            phase = self._build_patch_phases(
+                patch_phases=[patch_slices],
+                batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
+            )[0]
         else:
             phase_index = cache["next_phase_index"] % len(cache["patch_phases"])
             phase = cache["patch_phases"][phase_index]
         cache["next_phase_index"] += 1
         for start, batch_slices, batch_weight, is_last_batch in phase["patch_batches"]:
             if self.model.architecture in EMBEDDING_ARCHITECTURES:
-                if cache["loss_mode"] == "random_patches":
+                if "fixed_embeddings_by_center" in cache:
                     center_keys = [
                         tuple(
                             axis_slice.start + patch_size_value // 2
@@ -267,22 +291,22 @@ class DeepMIMetric(RegistrationMetric):
                     fixed_embeddings_by_center = cache[
                         "fixed_embeddings_by_center"
                     ]
-                    missing = [
-                        (center_key, patch)
+                    missing_by_center = {
+                        center_key: patch
                         for center_key, patch in zip(center_keys, batch_slices)
                         if center_key not in fixed_embeddings_by_center
-                    ]
-                    if missing:
+                    }
+                    if missing_by_center:
                         fixed_batch = self._patch_grid_from_slices(
                             image=cache["fixed"],
-                            patch_slices=[patch for _, patch in missing],
+                            patch_slices=list(missing_by_center.values()),
                             patch_size=patch_size,
                         )
                         with torch.no_grad():
                             missing_embeddings = self._embedding(fixed_batch).detach()
                         del fixed_batch
-                        for (center_key, _), embedding in zip(
-                            missing,
+                        for center_key, embedding in zip(
+                            missing_by_center,
                             missing_embeddings,
                         ):
                             fixed_embeddings_by_center[center_key] = embedding.unsqueeze(0)
@@ -428,6 +452,33 @@ class DeepMIMetric(RegistrationMetric):
             phases[phase].append(patch_slices)
         assert all(phases.values()), "each cyclic offset phase must contain at least one patch"
         return list(phases.values())
+
+    def _random_offset_patch_grid_slices(
+        self,
+        base_patch_slices,
+        random_seed=None,
+    ):
+        """jitter every sliding-window patch independently along each axis."""
+        stride = tuple(
+            int(v) for v in self.cfg.eval.registration.metric.sliding_window.stride
+        )
+        random = Random(random_seed)
+        jittered_patch_slices = []
+        for patch_slices in base_patch_slices:
+            jittered_axes = []
+            for axis_slice, stride_value in zip(patch_slices, stride):
+                offset = random.randint(
+                    -(stride_value // 2),
+                    stride_value // 2,
+                )
+                jittered_axes.append(
+                    slice(
+                        axis_slice.start + offset,
+                        axis_slice.stop + offset,
+                    )
+                )
+            jittered_patch_slices.append(tuple(jittered_axes))
+        return jittered_patch_slices
 
     def _random_patch_grid_slices(
         self,

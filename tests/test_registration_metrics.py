@@ -434,6 +434,153 @@ def test_deepmi_cyclic_offset_cycle_averages_to_dense_objective():
     )
 
 
+def test_deepmi_random_offset_jitters_each_patch_axis_within_half_stride():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            sampling_mode="random_offset",
+        ),
+        model=CountingEmbeddingModel(),
+    )
+    base_patch_slices = metric._patch_grid_slices(
+        spatial_shape=(6, 6, 6),
+        patch_size=(2, 2, 2),
+    )
+
+    jittered_patch_slices = metric._random_offset_patch_grid_slices(
+        base_patch_slices=base_patch_slices,
+        random_seed=0,
+    )
+    offsets = [
+        tuple(
+            jittered_axis.start - base_axis.start
+            for jittered_axis, base_axis in zip(jittered_patch, base_patch)
+        )
+        for jittered_patch, base_patch in zip(
+            jittered_patch_slices,
+            base_patch_slices,
+        )
+    ]
+
+    assert all(
+        -1 <= offset <= 1
+        for patch_offsets in offsets
+        for offset in patch_offsets
+    )
+    assert len(set(offsets)) > 1
+
+
+def test_deepmi_random_offset_zero_pads_jittered_border_patch():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            sampling_mode="random_offset",
+        ),
+        model=CountingEmbeddingModel(),
+    )
+    image = torch.ones((1, 1, 6, 6, 6))
+    base_patch_slices = [(slice(0, 2), slice(0, 2), slice(0, 2))]
+    jittered_patch = metric._random_offset_patch_grid_slices(
+        base_patch_slices=base_patch_slices,
+        random_seed=0,
+    )[0]
+
+    patch = metric._crop_pad_patch(
+        image=image,
+        patch_slices=jittered_patch,
+        patch_size=(2, 2, 2),
+    )
+
+    assert any(axis_slice.start < 0 for axis_slice in jittered_patch)
+    assert patch.shape == (1, 1, 2, 2, 2)
+    assert 0 < patch.sum() < patch.numel()
+
+
+def test_deepmi_random_offset_resamples_and_lazily_caches_fixed_embeddings(
+    monkeypatch,
+):
+    fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
+        1, 1, 6, 6, 6
+    )
+    moving = torch.flip(fixed, dims=(2,))
+    model = CountingEmbeddingModel()
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            sampling_mode="random_offset",
+        ),
+        model=model,
+    )
+    sampled_starts = []
+    random_offset_patch_grid_slices = metric._random_offset_patch_grid_slices
+
+    def record_random_offset_patch_grid_slices(base_patch_slices, random_seed=None):
+        patch_slices = random_offset_patch_grid_slices(
+            base_patch_slices=base_patch_slices,
+            random_seed=random_seed,
+        )
+        sampled_starts.append(
+            [
+                tuple(axis_slice.start for axis_slice in patch)
+                for patch in patch_slices
+            ]
+        )
+        return patch_slices
+
+    monkeypatch.setattr(
+        metric,
+        "_random_offset_patch_grid_slices",
+        record_random_offset_patch_grid_slices,
+    )
+
+    metric.init_fixed(fixed)
+    assert model.encode_batch_sizes == []
+    assert metric.fixed_cache[0]["fixed_embeddings_by_center"] == {}
+    assert "patch_phases" not in metric.fixed_cache[0]
+
+    metric.loss(fixed=fixed, warped_moving=moving)
+    assert metric.fixed_cache[0]["fixed_embeddings_by_center"]
+    metric.loss(fixed=fixed, warped_moving=moving)
+
+    assert len(sampled_starts) == 2
+    assert sampled_starts[0] != sampled_starts[1]
+
+
+def test_deepmi_random_offset_reuses_cached_fixed_embeddings(monkeypatch):
+    fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
+        1, 1, 6, 6, 6
+    )
+    moving = torch.flip(fixed, dims=(2,))
+    model = CountingEmbeddingModel()
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            sampling_mode="random_offset",
+        ),
+        model=model,
+    )
+    base_patch_slices = metric._patch_grid_slices(
+        spatial_shape=(6, 6, 6),
+        patch_size=(2, 2, 2),
+    )
+    monkeypatch.setattr(
+        metric,
+        "_random_offset_patch_grid_slices",
+        lambda base_patch_slices, random_seed=None: base_patch_slices,
+    )
+
+    metric.init_fixed(fixed)
+    metric.loss(fixed=fixed, warped_moving=moving)
+    n_encode_calls_after_first_loss = len(model.encode_batch_sizes)
+    metric.loss(fixed=fixed, warped_moving=moving)
+
+    assert len(metric.fixed_cache[0]["fixed_embeddings_by_center"]) == len(
+        base_patch_slices
+    )
+    assert n_encode_calls_after_first_loss == 14
+    assert len(model.encode_batch_sizes) == 21
+
+
 def test_deepmi_random_patches_sample_voxel_centers_without_replacement():
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
