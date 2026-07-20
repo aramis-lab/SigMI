@@ -33,32 +33,34 @@ OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
 def _get_dataloaders(cfg):
+    train_cfg = cfg.train
+
     # maybe delete cache
-    cache_dir = Path(cfg.data.cache.dir)
-    if cfg.data.cache.force_rebuild:
+    cache_dir = Path(train_cfg.data.cache.dir)
+    if train_cfg.data.cache.force_rebuild:
         shutil.rmtree(cache_dir, ignore_errors=True)
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     # maybe create metadata
-    metadata_path = Path(cfg.data.metadata.file)
-    if cfg.data.metadata.force_overwrite or not metadata_path.exists():
-        create_metadata(cfg, metadata_path)
+    metadata_path = Path(train_cfg.data.metadata.file)
+    if train_cfg.data.metadata.force_overwrite or not metadata_path.exists():
+        create_metadata(train_cfg.data, seed=cfg.seed, metadata_path=metadata_path)
 
     # datasets
     assert (
-        cfg.train.micro_batch_size % cfg.data.processing.grouping.group_size == 0
-    ), f"train batch_size must be divisible by group_size ({cfg.data.processing.grouping.group_size})"
+        train_cfg.micro_batch_size % train_cfg.data.processing.grouping.group_size == 0
+    ), f"train batch_size must be divisible by group_size ({train_cfg.data.processing.grouping.group_size})"
     train_ds = get_train_ds(
-        cfg,
+        train_cfg,
         metadata_path,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=train_cfg.data.processing.grouping.group_size,
     )
-    val_ds = get_val_ds(cfg, metadata_path, split="val")
+    val_ds = get_val_ds(train_cfg, metadata_path, split="val")
     seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
     seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 
-    patch_count = cfg.data.processing.patching.count
+    patch_count = train_cfg.data.processing.patching.count
     train_loader_kwargs = OmegaConf.to_container(
         cfg.train.train_loader_kwargs, resolve=True
     )
@@ -101,7 +103,7 @@ def _get_model(cfg, output_dir):
     pytorch_module = Discriminator(cfg)
     log_model_info(
         pytorch_module,
-        cfg.data.processing.patch_size,
+        cfg.train.data.processing.patch_size,
         output_dir=output_dir,
     )
     lightning_module = DiscriminatorTrainer(cfg=cfg, discriminator=pytorch_module)

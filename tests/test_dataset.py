@@ -716,6 +716,16 @@ def _minimal_cfg(scipy_lazy: bool):
     )
 
 
+def _training_cfg(cfg):
+    cfg.train.data = cfg.data
+    return cfg.train
+
+
+def _cbr_cfg(cfg):
+    cfg.eval.cbr.data = cfg.data
+    return cfg.eval.cbr
+
+
 def _write_dummy_metadata(tmp_path):
     metadata_path = tmp_path / "metadata.json"
     metadata_path.write_text('{"categories": {}}')
@@ -968,7 +978,12 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         }
     )
 
-    get_km_ds(cfg, metadata_path=metadata_path, split="val")
+    cfg.eval.km.data = cfg.data
+    get_km_ds(
+        cfg.eval.km,
+        metadata_path=metadata_path,
+        split="val",
+    )
 
     assert captured["data_keys"] == {
         "c1",
@@ -1060,7 +1075,7 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
         }
     )
 
-    create_metadata(cfg)
+    create_metadata(cfg.data, seed=cfg.seed)
 
     metadata = json.loads(metadata_path.read_text())
     samples = metadata["categories"]["default"]["splits"]["train"]["samples"]
@@ -1112,7 +1127,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1131,7 +1146,7 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1174,7 +1189,7 @@ def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypat
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1560,7 +1575,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
     _stub_base_ds(monkeypatch)
 
     independent_ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1573,7 +1588,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
 
     cfg.data.processing.train_aug.non_spatial_sampling = "shared"
     shared_ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1595,7 +1610,7 @@ def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1616,7 +1631,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
     _stub_base_ds(monkeypatch)
 
     ds = get_val_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="val",
     )
@@ -1638,7 +1653,7 @@ def test_val_ds_samples_adjacent_patches_before_negative_construction(
     _stub_base_ds(monkeypatch)
 
     ds = get_val_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="val",
     )
@@ -1674,7 +1689,7 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
@@ -1735,7 +1750,7 @@ def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     _stub_base_ds(monkeypatch)
 
     ds = get_val_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="val",
     )
@@ -1774,13 +1789,13 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     _stub_base_ds(monkeypatch)
 
     train_ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.train.micro_batch_size,
     )
     val_ds = get_val_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="val",
     )
@@ -1807,7 +1822,7 @@ def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypa
 
     with pytest.raises(AssertionError, match="at least twice patching.count"):
         get_train_ds(
-            cfg=cfg,
+            cfg=_training_cfg(cfg),
             metadata_path=metadata_path,
             split="train",
             group_size=cfg.data.processing.grouping.group_size,
@@ -1821,13 +1836,13 @@ def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatc
     _stub_base_ds(monkeypatch)
 
     train_ds = get_train_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="train",
         group_size=cfg.data.processing.grouping.group_size,
     )
     val_ds = get_val_ds(
-        cfg=cfg,
+        cfg=_training_cfg(cfg),
         metadata_path=metadata_path,
         split="val",
     )
@@ -1855,7 +1870,7 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     _stub_base_ds(monkeypatch)
 
     ds = get_cbr_ds(
-        cfg=cfg,
+        cfg=_cbr_cfg(cfg),
         metadata_path=metadata_path,
         split="test",
         spacing=[2.0, 2.0, 2.0],
@@ -1876,7 +1891,7 @@ def test_cbr_ds_can_use_center_patch_location(tmp_path, monkeypatch):
     _stub_base_ds(monkeypatch)
 
     ds = get_cbr_ds(
-        cfg=cfg,
+        cfg=_cbr_cfg(cfg),
         metadata_path=metadata_path,
         split="test",
         spacing=[2.0, 2.0, 2.0],

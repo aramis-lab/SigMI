@@ -21,7 +21,7 @@ cache:
 
 registration_synthetic:
   split: ${eval.split}
-  output_dir: ${project_root}/registration_synthetic/${data.name}/${data.registration_synthetic.split}
+  output_dir: ${project_root}/registration_synthetic/${..name}/${.split}
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
   n_landmarks: 256

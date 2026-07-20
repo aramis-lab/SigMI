@@ -225,7 +225,7 @@ def _score_patch_pair(cfg, model, patches_c1, patches_c2, sample_name):
 
 
 def _pair_row(cfg, model, sample):
-    patch_size = tuple(int(v) for v in cfg.data.processing.patch_size)
+    patch_size = tuple(int(v) for v in cfg.eval.km.data.processing.patch_size)
     patches_c1, slices_c1 = extract_patch_grid(
         image=sample["c1"],
         patch_size=patch_size,
@@ -313,7 +313,7 @@ def _log_results(cfg, results, pair_rows, wandb_run, local_dir):
 
 def run_km_eval(cfg, model, metadata_path, wandb_run, output_dir):
     dataset = get_km_ds(
-        cfg=cfg,
+        cfg=cfg.eval.km,
         metadata_path=metadata_path,
         split=cfg.eval.split,
     )

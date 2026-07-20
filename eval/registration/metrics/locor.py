@@ -31,9 +31,9 @@ class LocorMetric(RegistrationMetric):
     name = "locor"
     is_symmetric = False
 
-    def __init__(self, cfg):
-        self.cfg = cfg
-        self.channel_mode = metric_channel_mode(cfg)
+    def __init__(self, metric_cfg):
+        self.metric_cfg = metric_cfg
+        self.channel_mode = metric_channel_mode(metric_cfg)
         self.feature_extractors: list[FeatureExtractor] = []
 
     def loss(self, fixed, warped_moving):

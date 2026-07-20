@@ -362,6 +362,7 @@ def test_validation_hydra_log_shows_auroc_instead_of_bce_loss(caplog):
                 "train/bce_loss": torch.tensor(0.1234),
                 "val/bce_loss": torch.tensor(0.4321),
                 "val/auroc": torch.tensor(0.9877),
+                "val/registration_tre_mean_mm": torch.tensor(2.3456),
             },
         },
     )()
@@ -370,10 +371,73 @@ def test_validation_hydra_log_shows_auroc_instead_of_bce_loss(caplog):
         trainer.on_validation_end()
 
     assert (
-        "val at step 002000 | train/bce_loss: 0.1234 | val/auroc: 0.9877"
+        "val at step 002000 | train/bce_loss: 0.1234 | val/auroc: 0.9877 | "
+        "val/registration_tre_mean_mm: 2.3456"
         in caplog.messages
     )
     assert all("val/bce_loss" not in message for message in caplog.messages)
+
+
+def test_registration_validation_runs_every_fifth_validation_epoch(
+    tmp_path,
+    monkeypatch,
+):
+    cfg = _trainer_cfg()
+    cfg.train.registration = {
+        "enabled": True,
+        "every_n_validation_epochs": 5,
+        "artifact_dir": "registration_eval/training_validation",
+        "data": {
+            "registration_synthetic": {
+                "output_dir": "registration_synthetic/synthetic/val",
+                "transform_types": ["deformable"],
+                "n_samples": 3,
+            }
+        },
+    }
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+    trainer._trainer = type(
+        "Trainer",
+        (),
+        {
+            "default_root_dir": str(tmp_path),
+            "global_step": 1000,
+            "sanity_checking": False,
+        },
+    )()
+    calls = []
+    logged = {}
+
+    def fake_registration_eval(**kwargs):
+        calls.append(kwargs)
+        return {"tre_mean_mm": 2.5}
+
+    monkeypatch.setattr("train.trainer.run_registration_eval", fake_registration_eval)
+    trainer.log = lambda name, value, **kwargs: logged.update({name: (value, kwargs)})
+
+    for _ in range(4):
+        trainer._maybe_run_registration_validation()
+    assert calls == []
+    assert torch.isnan(
+        torch.tensor(logged["val/registration_tre_mean_mm"][0])
+    )
+
+    trainer._maybe_run_registration_validation()
+
+    assert len(calls) == 1
+    assert calls[0]["dataset_cfg"].n_samples == 3
+    assert calls[0]["dataset_cfg"].transform_types == ["deformable"]
+    assert calls[0]["model"] is trainer.discriminator
+    assert calls[0]["output_dir"] == (
+        tmp_path
+        / "registration_eval/training_validation"
+        / "validation_epoch_0005_step_001000"
+    )
+    assert logged["val/registration_tre_mean_mm"][0] == 2.5
+    assert logged["val/registration_tre_mean_mm"][1]["prog_bar"] is False
 
 
 def test_discriminator_loss_normalization_comes_from_config():

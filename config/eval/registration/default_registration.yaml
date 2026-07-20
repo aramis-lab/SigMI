@@ -1,4 +1,5 @@
 defaults:
+  - /data@data: upenn-gbm
   - metric: ssd
   - solver: torch_affine
   - _self_

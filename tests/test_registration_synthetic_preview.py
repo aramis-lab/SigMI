@@ -118,22 +118,26 @@ def test_save_nifti_volume_uses_canonical_ras_orientation(tmp_path):
 def test_rows_reuse_one_reference_landmark_set_per_case(tmp_path):
     cfg = OmegaConf.create(
         {
-            "data": {
-                "root_dir": str(tmp_path),
-                "modalities": [
-                    {
-                        "name": "segmentations",
-                        "mask_format": "nonzero_intensity",
+            "eval": {
+                "registration": {
+                    "data": {
+                        "root_dir": str(tmp_path),
+                        "modalities": [
+                            {
+                                "name": "segmentations",
+                                "mask_format": "nonzero_intensity",
+                            }
+                        ],
+                        "registration_synthetic": {
+                            "max_rotation_deg": 12.0,
+                            "max_translation_norm": 0.18,
+                            "max_scale_delta": 0.08,
+                            "max_shear": 0.05,
+                            "control_grid_shape": [2, 2, 2],
+                            "max_displacement_norm": 0.08,
+                        },
                     }
-                ],
-                "registration_synthetic": {
-                    "max_rotation_deg": 12.0,
-                    "max_translation_norm": 0.18,
-                    "max_scale_delta": 0.08,
-                    "max_shear": 0.05,
-                    "control_grid_shape": [2, 2, 2],
-                    "max_displacement_norm": 0.08,
-                },
+                }
             }
         }
     )
@@ -207,11 +211,15 @@ def test_save_case_preview_niftis_writes_requested_files(tmp_path):
         )
     cfg = OmegaConf.create(
         {
-            "data": {
-                "registration_synthetic": {
-                    "transform_types": ["rigid", "affine", "deformable"],
-                    "visualization_landmarks": 2,
-                    "visualization_landmark_radius_vox": 1,
+            "eval": {
+                "registration": {
+                    "data": {
+                        "registration_synthetic": {
+                            "transform_types": ["rigid", "affine", "deformable"],
+                            "visualization_landmarks": 2,
+                            "visualization_landmark_radius_vox": 1,
+                        }
+                    }
                 }
             }
         }

@@ -65,15 +65,16 @@ def _active_direction_items(
 class LocorSolver(RegistrationSolver):
     name = "locor"
 
-    def __init__(self, cfg):
-        self.cfg = cfg
+    def __init__(self, registration_cfg, device):
+        self.registration_cfg = registration_cfg
+        self.device = torch.device(device)
 
-    def register(self, cfg, metric, sample, sample_dir):
+    def register(self, metric, sample, sample_dir):
         assert hasattr(metric, "initialize_registration_state"), "LoCoR solver needs metric hooks"
         assert hasattr(metric, "registration_stage_optimizers"), "LoCoR solver needs metric hooks"
         assert hasattr(metric, "sampled_masked_loss"), "LoCoR solver needs metric hooks"
 
-        device = torch.device(cfg.device)
+        device = self.device
         reference = _tensor_to_locor_volume(
             tensor=sample["fixed"],
             spacing_xyz=sample["spacing_xyz"],
@@ -83,14 +84,16 @@ class LocorSolver(RegistrationSolver):
             spacing_xyz=sample["spacing_xyz"],
         )
         parameters = _build_parameters(
-            cfg=cfg,
+            solver_cfg=self.registration_cfg.solver,
             reference=reference,
             moving=moving,
         )
         bidirectional_for_symmetric_metrics = (
-            cfg.eval.registration.solver.bidirectional_for_symmetric_metrics
+            self.registration_cfg.solver.bidirectional_for_symmetric_metrics
         )
-        debug_steps = {int(v) for v in cfg.eval.registration.visualization.step_indices}
+        debug_steps = {
+            int(v) for v in self.registration_cfg.visualization.step_indices
+        }
         (deformation_to_moving, _), history, debug_warped = register_locor(
             reference=reference,
             moving=moving,
@@ -571,8 +574,7 @@ def _landmarks_from_displacement(reference_landmarks, displacement):
     return landmarks_from_locor_displacement(reference_landmarks, displacement)
 
 
-def _build_parameters(cfg, reference, moving):
-    solver_cfg = cfg.eval.registration.solver
+def _build_parameters(solver_cfg, reference, moving):
     learning_rate_multiplier = float(solver_cfg.learning_rate_multiplier)
     n_dims = len(reference.coordinate_system.spatial_shape)
     reference_spacing = reference.coordinate_system.grid_spacing_cpu()

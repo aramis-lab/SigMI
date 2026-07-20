@@ -1,4 +1,5 @@
 import json
+from math import isfinite
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -61,7 +62,7 @@ def plot_metric_curves(path, metric_names, title, history):
         points = [
             (row["step"], row[metric_name])
             for row in history
-            if metric_name in row
+            if metric_name in row and isfinite(row[metric_name])
         ]
         if len(points) == 0:
             continue
@@ -72,6 +73,48 @@ def plot_metric_curves(path, metric_names, title, history):
     ax.set_xlabel("global step")
     ax.grid(True, alpha=0.3)
     ax.legend()
+    fig.tight_layout()
+    save_figure(fig, path)
+    plt.close(fig)
+
+
+def plot_dual_axis_metric_curves(
+    path,
+    left_metric,
+    right_metric,
+    left_label,
+    right_label,
+    title,
+    history,
+):
+    """plot two differently scaled validation metrics in one compact chart."""
+    fig, left_ax = plt.subplots(figsize=(8, 5))
+    right_ax = left_ax.twinx()
+    for axis, metric_name, label, color in (
+        (left_ax, left_metric, left_label, "tab:blue"),
+        (right_ax, right_metric, right_label, "tab:orange"),
+    ):
+        points = [
+            (row["step"], row[metric_name])
+            for row in history
+            if metric_name in row and isfinite(row[metric_name])
+        ]
+        if len(points) > 0:
+            steps, values = zip(*points)
+            axis.plot(
+                steps,
+                values,
+                marker="o",
+                linewidth=1.5,
+                label=label,
+                color=color,
+            )
+        axis.set_ylabel(label, color=color)
+        axis.tick_params(axis="y", labelcolor=color)
+
+    left_ax.set_title(title)
+    left_ax.set_xlabel("global step")
+    left_ax.grid(True, alpha=0.3)
     fig.tight_layout()
     save_figure(fig, path)
     plt.close(fig)

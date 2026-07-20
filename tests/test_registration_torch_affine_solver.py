@@ -18,18 +18,13 @@ class MeanIntensityMetric(RegistrationMetric):
 def test_torch_affine_clamps_delta_updates():
     cfg = OmegaConf.create(
         {
-            "device": "cpu",
-            "eval": {
-                "registration": {
-                    "solver": {
-                        "n_steps": 3,
-                        "learning_rate": 1.0,
-                        "affine_regularization": 0.0,
-                        "delta_clamp_abs": 0.01,
-                    },
-                    "visualization": {"step_indices": []},
-                }
+            "solver": {
+                "n_steps": 3,
+                "learning_rate": 1.0,
+                "affine_regularization": 0.0,
+                "delta_clamp_abs": 0.01,
             },
+            "visualization": {"step_indices": []},
         }
     )
     moving = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
@@ -39,8 +34,7 @@ def test_torch_affine_clamps_delta_updates():
         "moving": moving,
     }
 
-    solution = TorchAffineSolver().register(
-        cfg=cfg,
+    solution = TorchAffineSolver(registration_cfg=cfg, device="cpu").register(
         metric=MeanIntensityMetric(),
         sample=sample,
         sample_dir=None,

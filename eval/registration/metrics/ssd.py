@@ -7,8 +7,8 @@ class SSDMetric(RegistrationMetric):
     name = "ssd"
     is_symmetric = True
 
-    def __init__(self, cfg):
-        self.channel_mode = metric_channel_mode(cfg)
+    def __init__(self, metric_cfg):
+        self.channel_mode = metric_channel_mode(metric_cfg)
 
     def loss(self, fixed, warped_moving):
         return F.mse_loss(warped_moving, fixed)

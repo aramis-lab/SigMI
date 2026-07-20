@@ -92,5 +92,5 @@ def save_step_slices(sample_dir, sample, debug_warped):
         )
 
 
-def should_log_sample(cfg, sample_index):
-    return sample_index < int(cfg.eval.registration.visualization.max_samples)
+def should_log_sample(registration_cfg, sample_index):
+    return sample_index < int(registration_cfg.visualization.max_samples)

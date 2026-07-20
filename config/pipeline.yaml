@@ -1,5 +1,4 @@
 defaults:
-  - data: synthetic
   - discriminator: siglip
   - train: siglip
   - eval: default_eval

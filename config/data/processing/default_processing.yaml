@@ -36,7 +36,7 @@ deformation_augmentation_joint:
     sigma_max: 1.0 # upper smooth-deformation scale; multipliers below define real units
     shape: uniform # log_uniform | uniform
   mode: bilinear # interpolation mode for the deformed side
-  padding_mode: ${data.processing.padding.resampling_mode}
+  padding_mode: ${..padding.resampling_mode}
   overlap_check:
     threshold: 0.5 # reject params when fewer sampled grid points stay in patch
     grid_stride: 4 # lowres coord grid used for overlap computation
@@ -49,7 +49,7 @@ neg_construction: # applied within groups
 
 backend:
   scipy_lazy: true
-  resolve_io: ${oc.eval:"'full' if ${data.processing.patching.count} > 2 else 'z_slab'"} # mmap | z_slab | full
+  resolve_io: ${oc.eval:"'full' if ${..patching.count} > 2 else 'z_slab'"} # mmap | z_slab | full
 
 precache:
   crop_foreground:
@@ -100,7 +100,7 @@ train_aug:
     translate_range: [5.0, 5.0, 5.0] # voxels
     scale_range: [0.25, 0.25, 0.25]
     mode: bilinear
-    padding_mode: ${data.processing.padding.resampling_mode}
+    padding_mode: ${...padding.resampling_mode}
   gaussian_noise:
     prob: 0.5
     mean: 0.0

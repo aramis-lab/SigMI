@@ -18,9 +18,8 @@ class RegistrationManifestDataset:
     each json owns transform parameters while this class materializes images.
     """
 
-    def __init__(self, cfg):
-        self.cfg = cfg
-        self.path = Path(cfg.data.registration_synthetic.output_dir)
+    def __init__(self, dataset_cfg):
+        self.path = Path(dataset_cfg.output_dir)
         assert (
             self.path.exists()
         ), f"registration sample dir does not exist: {self.path}"
@@ -32,7 +31,7 @@ class RegistrationManifestDataset:
         for sample_path in sample_paths:
             with sample_path.open("r") as f:
                 self.rows.append(json.load(f))
-        transform_types = set(cfg.data.registration_synthetic.transform_types)
+        transform_types = set(dataset_cfg.transform_types)
         self.rows = [
             row for row in self.rows if row["transform_type"] in transform_types
         ]
@@ -40,7 +39,7 @@ class RegistrationManifestDataset:
             f"registration transform type filter matched no rows: "
             f"transform_types={transform_types}, path={self.path}"
         )
-        n_samples = cfg.data.registration_synthetic.n_samples
+        n_samples = dataset_cfg.n_samples
         if n_samples is not None:
             self.rows = self.rows[: int(n_samples)]
 

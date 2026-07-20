@@ -26,7 +26,7 @@ VAL_LOG_RE = re.compile(r"val at step (?P<step>\d+)")
 RUN_ID_DISPLAY_CHARS = 10
 LABEL_EXCLUDED_OVERRIDE_KEYS = {"train", "discriminator"}
 LABEL_CONFIG_KEYS = [
-    "data.processing.grouping.group_size",
+    "train.data.processing.grouping.group_size",
     "discriminator.embedding_dim",
     "run.name",
     "train.effective_train_batch_size",

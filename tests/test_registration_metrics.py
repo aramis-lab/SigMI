@@ -20,20 +20,14 @@ from eval.registration.solvers.locor import _active_direction_items
 def _gmi_cfg(channel_mode="first"):
     return OmegaConf.create(
         {
-            "eval": {
-                "registration": {
-                    "metric": {
-                        "name": "gmi",
-                        "requires_checkpoint": False,
-                        "channel_mode": channel_mode,
-                        "kernel_type": "gaussian",
-                        "num_bins": 23,
-                        "sigma_ratio": 0.5,
-                        "smooth_nr": 1e-7,
-                        "smooth_dr": 1e-7,
-                    }
-                }
-            }
+            "name": "gmi",
+            "requires_checkpoint": False,
+            "channel_mode": channel_mode,
+            "kernel_type": "gaussian",
+            "num_bins": 23,
+            "sigma_ratio": 0.5,
+            "smooth_nr": 1e-7,
+            "smooth_dr": 1e-7,
         }
     )
 
@@ -49,29 +43,23 @@ def _deepmi_sliding_window_cfg(
 ):
     return OmegaConf.create(
         {
-            "eval": {
-                "registration": {
-                    "metric": {
-                        "name": "deepmi",
-                        "requires_checkpoint": True,
-                        "channel_mode": channel_mode,
-                        "patch_size": [2, 2, 2],
-                        "patch_batch_size": 4,
-                        "loss_mode": loss_mode,
-                        "embedding_score": embedding_score,
-                        "sliding_window": {
-                            "stride": list(stride),
-                            "sampling_mode": sampling_mode,
-                            "cyclic_offset": {
-                                "effective_stride": list(effective_stride),
-                            },
-                            "include_edge_patches": True,
-                        },
-                        "random_patches": {
-                            "patch_count_coefficient": random_patch_count_coefficient,
-                        },
-                    }
-                }
+            "name": "deepmi",
+            "requires_checkpoint": True,
+            "channel_mode": channel_mode,
+            "patch_size": [2, 2, 2],
+            "patch_batch_size": 4,
+            "loss_mode": loss_mode,
+            "embedding_score": embedding_score,
+            "sliding_window": {
+                "stride": list(stride),
+                "sampling_mode": sampling_mode,
+                "cyclic_offset": {
+                    "effective_stride": list(effective_stride),
+                },
+                "include_edge_patches": True,
+            },
+            "random_patches": {
+                "patch_count_coefficient": random_patch_count_coefficient,
             },
         }
     )
@@ -80,15 +68,9 @@ def _deepmi_sliding_window_cfg(
 def _ssd_cfg(channel_mode="first"):
     return OmegaConf.create(
         {
-            "eval": {
-                "registration": {
-                    "metric": {
-                        "name": "ssd",
-                        "requires_checkpoint": False,
-                        "channel_mode": channel_mode,
-                    }
-                }
-            }
+            "name": "ssd",
+            "requires_checkpoint": False,
+            "channel_mode": channel_mode,
         }
     )
 

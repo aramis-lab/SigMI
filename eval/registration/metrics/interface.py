@@ -1,6 +1,6 @@
-def metric_channel_mode(cfg):
+def metric_channel_mode(metric_cfg):
     """read and validate the metric's solver-independent channel selection."""
-    channel_mode = cfg.eval.registration.metric.channel_mode
+    channel_mode = metric_cfg.channel_mode
     assert channel_mode in ("first", "all"), "metric channel_mode must be 'first' or 'all'"
     return channel_mode
 

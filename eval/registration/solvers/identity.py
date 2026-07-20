@@ -5,7 +5,7 @@ from eval.registration.transforms import warp_image
 class IdentitySolver(RegistrationSolver):
     name = "identity"
 
-    def register(self, cfg, metric, sample, sample_dir):
+    def register(self, metric, sample, sample_dir):
         affine = sample["initial_affine"].clone()
         warped = warp_image(sample["moving"], affine)
         metric.init_fixed(sample["fixed"])

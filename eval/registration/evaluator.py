@@ -81,15 +81,39 @@ def _synchronize_registration_device(device):
         torch.cuda.synchronize(device)
 
 
-def run_registration_eval(cfg, model, output_dir):
-    dataset = RegistrationManifestDataset(cfg)
-    metric = build_metric(cfg, model=model)
-    solver = build_solver(cfg)
-    local_dir = (
-        output_dir / cfg.local_logging.registration.dir
-        if cfg.local_logging.registration.enabled
-        else None
-    )
+def _prepare_registration_model(model):
+    if model is None:
+        return None
+    state = {
+        "training": model.training,
+        "requires_grad": [parameter.requires_grad for parameter in model.parameters()],
+    }
+    model.eval()
+    for parameter in model.parameters():
+        parameter.requires_grad_(False)
+    return state
+
+
+def _restore_registration_model(model, state):
+    if model is None:
+        return
+    for parameter, requires_grad in zip(model.parameters(), state["requires_grad"]):
+        parameter.requires_grad_(requires_grad)
+    model.train(state["training"])
+
+
+def _run_registration_eval(
+    registration_cfg,
+    dataset_cfg,
+    device,
+    model,
+    output_dir,
+):
+    dataset = RegistrationManifestDataset(dataset_cfg)
+    model_state = _prepare_registration_model(model)
+    metric = build_metric(registration_cfg.metric, model=model)
+    solver = build_solver(registration_cfg=registration_cfg, device=device)
+    local_dir = output_dir
 
     rows = []
     for sample_index in tqdm(range(len(dataset)), desc="registration samples", leave=True):
@@ -98,15 +122,14 @@ def run_registration_eval(cfg, model, output_dir):
         logger.info(
             f"Registering sample={sample['sample_id']} metric={metric.name} solver={solver.name}"
         )
-        _synchronize_registration_device(cfg.device)
+        _synchronize_registration_device(device)
         registration_start = perf_counter()
         solution = solver.register(
-            cfg=cfg,
             metric=metric,
             sample=sample,
             sample_dir=sample_dir,
         )
-        _synchronize_registration_device(cfg.device)
+        _synchronize_registration_device(device)
         registration_runtime_seconds = perf_counter() - registration_start
         history = solution["history"]
         debug_warped = solution["debug_warped"]
@@ -148,7 +171,7 @@ def run_registration_eval(cfg, model, output_dir):
         if local_dir is not None:
             write_json(sample_dir / "metrics.json", row)
 
-        if local_dir is not None and should_log_sample(cfg, sample_index):
+        if local_dir is not None and should_log_sample(registration_cfg, sample_index):
             save_registration_slice(
                 sample_dir / "registration_slices.png",
                 sample=sample,
@@ -170,4 +193,23 @@ def run_registration_eval(cfg, model, output_dir):
             {f"eval_registration/{k}": v for k, v in results.items()},
         )
         write_csv(local_dir / "sample_metrics.csv", rows, columns=list(rows[0].keys()))
+    _restore_registration_model(model, model_state)
     return results
+
+
+def run_registration_eval(
+    registration_cfg,
+    dataset_cfg,
+    device,
+    model,
+    output_dir,
+):
+    """run one registration benchmark from an explicit reusable config subtree."""
+    with torch.inference_mode(False), torch.enable_grad():
+        return _run_registration_eval(
+            registration_cfg=registration_cfg,
+            dataset_cfg=dataset_cfg,
+            device=device,
+            model=model,
+            output_dir=output_dir,
+        )

@@ -271,7 +271,7 @@ def _retrieval_metrics_for_probs_matrix(probs_matrix: torch.Tensor, top_ks):
 def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
     spacing_name = spacing_to_name(spacing)
     dataset = get_cbr_ds(
-        cfg=cfg,
+        cfg=cfg.eval.cbr,
         metadata_path=metadata_path,
         split=cfg.eval.split,
         spacing=spacing,

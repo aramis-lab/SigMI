@@ -3,7 +3,7 @@ class RegistrationSolver:
 
     name = "base"
 
-    def register(self, cfg, metric, sample, sample_dir):
+    def register(self, metric, sample, sample_dir):
         """estimate a transform for one registration sample.
 
         implementations own the optimization loop and call the metric either as

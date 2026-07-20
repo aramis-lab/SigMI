@@ -4,14 +4,14 @@ from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.ssd import SSDMetric
 
 
-def build_metric(cfg, model):
-    metric_name = cfg.eval.registration.metric.name
+def build_metric(metric_cfg, model):
+    metric_name = metric_cfg.name
     if metric_name == "ssd":
-        return SSDMetric(cfg=cfg)
+        return SSDMetric(metric_cfg=metric_cfg)
     if metric_name == "deepmi":
-        return DeepMIMetric(cfg=cfg, model=model)
+        return DeepMIMetric(metric_cfg=metric_cfg, model=model)
     if metric_name == "gmi":
-        return GlobalMutualInformationMetric(cfg=cfg)
+        return GlobalMutualInformationMetric(metric_cfg=metric_cfg)
     if metric_name == "locor":
-        return LocorMetric(cfg=cfg)
+        return LocorMetric(metric_cfg=metric_cfg)
     raise ValueError(f"Unsupported registration metric: {metric_name}")

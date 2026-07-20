@@ -165,13 +165,13 @@ def _normalize_embeddings(emb):
 
 
 def _negatives_per_positive(cfg):
-    neg_construction_cfg = cfg.data.processing.neg_construction
+    neg_construction_cfg = cfg.train.data.processing.neg_construction
     if neg_construction_cfg.mode == "random":
         n_negatives = int(neg_construction_cfg.random.n_negatives_per_positive)
     elif neg_construction_cfg.mode == "derange":
         n_negatives = 1
     elif neg_construction_cfg.mode == "all":
-        group_size = int(cfg.data.processing.grouping.group_size)
+        group_size = int(cfg.train.data.processing.grouping.group_size)
         n_negatives = group_size - 1
     else:
         raise ValueError(

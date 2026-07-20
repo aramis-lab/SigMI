@@ -22,6 +22,7 @@ from train.log import (
 )
 from discriminator.model import Discriminator
 from train.gradients import discriminator_gradient_norms
+from eval.registration.evaluator import run_registration_eval
 from utils.spacing import spacing_to_name
 
 logger = logging.getLogger(__name__)
@@ -135,6 +136,8 @@ class DiscriminatorTrainer(L.LightningModule):
         self.discriminator = discriminator
         self.train_batch_iteration = 0
         self.val_batch_iteration = 0
+        self.completed_validation_epochs = 0
+        self.latest_registration_tre_mean_mm = float("nan")
 
         self.val_accuracy = BinaryAccuracy()
         self.val_precision = BinaryPrecision()
@@ -624,6 +627,45 @@ class DiscriminatorTrainer(L.LightningModule):
             sync_dist=True,
         )
         self.val_spacing_outputs.clear()
+        self._maybe_run_registration_validation()
+
+    def _maybe_run_registration_validation(self):
+        if self.trainer.sanity_checking:
+            return
+        self.completed_validation_epochs += 1
+        registration_cfg = self.cfg.train.registration
+        if not registration_cfg.enabled:
+            return
+        should_run = (
+            self.completed_validation_epochs
+            % registration_cfg.every_n_validation_epochs
+            == 0
+        )
+        if should_run:
+            artifact_dir = (
+                Path(self.trainer.default_root_dir)
+                / registration_cfg.artifact_dir
+                / (
+                    f"validation_epoch_{self.completed_validation_epochs:04d}_"
+                    f"step_{self.global_step:06d}"
+                )
+            )
+            results = run_registration_eval(
+                registration_cfg=registration_cfg,
+                dataset_cfg=registration_cfg.data.registration_synthetic,
+                device=self.device,
+                model=self.discriminator,
+                output_dir=artifact_dir,
+            )
+            self.latest_registration_tre_mean_mm = results["tre_mean_mm"]
+        self.log(
+            "val/registration_tre_mean_mm",
+            self.latest_registration_tre_mean_mm,
+            on_step=False,
+            on_epoch=True,
+            prog_bar=False,
+            logger=True,
+        )
 
     def on_validation_end(self):
         if self.trainer.sanity_checking:
@@ -635,12 +677,14 @@ class DiscriminatorTrainer(L.LightningModule):
             "train/infonce_loss",
             "val/infonce_loss",
             "val/auroc",
+            "val/registration_tre_mean_mm",
         ]
         metrics_line = " | ".join(
             [
                 f"{k}: {self.trainer.callback_metrics[k].item():.4f}"
                 for k in simple_metrics
                 if k in self.trainer.callback_metrics
+                and torch.isfinite(self.trainer.callback_metrics[k]).item()
             ]
         )
         logger.info(f"val at step {self.global_step:06d} | {metrics_line}")

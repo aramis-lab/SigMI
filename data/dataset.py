@@ -303,32 +303,32 @@ def _update_size_stats(size_stats, spatial_size):
     ]
 
 
-def create_metadata(cfg, metadata_path=None):
+def create_metadata(data_cfg, seed, metadata_path=None):
     """
     split samples by category,
     create ds splits per category,
     write ds metadata file
     """
-    root = Path(cfg.data.root_dir)
+    root = Path(data_cfg.root_dir)
 
-    sample_regex = re.compile(cfg.data.sample_regex_pattern)
+    sample_regex = re.compile(data_cfg.sample_regex_pattern)
     all_sample_files = sorted(
         sample_file
-        for sample_glob_pattern in cfg.data.sample_glob_patterns
+        for sample_glob_pattern in data_cfg.sample_glob_patterns
         for sample_file in root.glob(sample_glob_pattern)
     )
 
     modality_name_by_code = {
-        modality_cfg.code: modality_cfg.name for modality_cfg in cfg.data.modalities
+        modality_cfg.code: modality_cfg.name for modality_cfg in data_cfg.modalities
     }
     category_name_by_code = {
-        category_cfg.code: category_cfg.name for category_cfg in cfg.data.categories
+        category_cfg.code: category_cfg.name for category_cfg in data_cfg.categories
     }
 
     # build sample list
     samples_by_key = {}
     for sample_file in all_sample_files:
-        regex_text = _get_regex_text(sample_file, root, cfg.data.sample_regex_target)
+        regex_text = _get_regex_text(sample_file, root, data_cfg.sample_regex_target)
         match = sample_regex.fullmatch(regex_text)
         assert (
             match is not None
@@ -351,9 +351,9 @@ def create_metadata(cfg, metadata_path=None):
             category_name = category_name_by_code[category_code]
         else:
             assert (
-                len(cfg.data.categories) == 1
+                len(data_cfg.categories) == 1
             ), "Regex has no category_code but config defines multiple categories"
-            category_name = cfg.data.categories[0].name
+            category_name = data_cfg.categories[0].name
 
         # original index
         orig_index = _get_orig_index(captures)
@@ -381,7 +381,7 @@ def create_metadata(cfg, metadata_path=None):
     dataset_size_stats = {"min_size": None, "max_size": None}
     category_size_stats = {
         category_cfg.name: {"min_size": None, "max_size": None}
-        for category_cfg in cfg.data.categories
+        for category_cfg in data_cfg.categories
     }
     for sample in all_samples:
         relfile = next(iter(sample["modality_relfiles"].values()))
@@ -404,16 +404,16 @@ def create_metadata(cfg, metadata_path=None):
 
     # splits per category
     assert (
-        abs((cfg.data.splits.train + cfg.data.splits.val + cfg.data.splits.test) - 1.0)
+        abs((data_cfg.splits.train + data_cfg.splits.val + data_cfg.splits.test) - 1.0)
         < 1e-8
     ), "Split ratios must sum to 1"
     splits_per_category = {}
     for c, samples in samples_by_category.items():
-        rg = random.Random(cfg.seed)
+        rg = random.Random(seed)
         rg.shuffle(samples)
         n_samples = len(samples)
-        n_train = int(n_samples * cfg.data.splits.train)
-        n_val = int(n_samples * cfg.data.splits.val)
+        n_train = int(n_samples * data_cfg.splits.train)
+        n_val = int(n_samples * data_cfg.splits.val)
 
         splits_per_category[c] = {
             "train": samples[:n_train],
@@ -437,7 +437,7 @@ def create_metadata(cfg, metadata_path=None):
             },
         }
     metadata_file = (
-        Path(cfg.data.metadata.file) if metadata_path is None else metadata_path
+        Path(data_cfg.metadata.file) if metadata_path is None else metadata_path
     )
     with metadata_file.open("w") as f:
         json.dump(metadata, f, indent=4)
@@ -568,7 +568,7 @@ def get_train_ds(
     base_ds, image_keys = _get_base_ds(cfg, metadata, split=split)
     patch_count = cfg.data.processing.patching.count
     assert (
-        cfg.train.micro_batch_size % group_size == 0
+        cfg.micro_batch_size % group_size == 0
     ), f"train batch_size must be divisible by group_size ({group_size})"
     assert (
         group_size % patch_count == 0
@@ -699,11 +699,11 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         OmegaConf.to_container(val_spacing_cfg.pixdim_max, resolve=True),
         val_spacing_cfg.num_spacings,
     ).tolist()
-    assert cfg.train.effective_val_batch_size % cfg.train.val_patches_per_volume == 0, (
+    assert cfg.effective_val_batch_size % cfg.val_patches_per_volume == 0, (
         "effective_val_batch_size must be divisible by val_patches_per_volume"
     )
     volume_batch_size = (
-        cfg.train.effective_val_batch_size // cfg.train.val_patches_per_volume
+        cfg.effective_val_batch_size // cfg.val_patches_per_volume
     )
     assert volume_batch_size % val_spacing_cfg.num_spacings == 0, (
         f"validation source-volume batch size must be divisible by the number "
@@ -730,7 +730,7 @@ def get_val_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
             cfg.data.processing.patch_size,
             resolve=True,
         ),
-        count=cfg.train.val_patches_per_volume,
+        count=cfg.val_patches_per_volume,
         lazy=True,
     )
     add_neg_indices = AddDerangedNegativeIndicesB(
@@ -787,14 +787,14 @@ def get_cbr_ds(
         cfg.data.processing.patch_size,
         resolve=True,
     )
-    if cfg.eval.cbr.patch_location_mode == "random":
+    if cfg.patch_location_mode == "random":
         patch_crop = mT.RandSpatialCropd(
             keys=image_keys,
             roi_size=patch_size,
             random_size=False,
             lazy=True,
         )
-    elif cfg.eval.cbr.patch_location_mode == "center":
+    elif cfg.patch_location_mode == "center":
         patch_crop = mT.CenterSpatialCropd(
             keys=image_keys,
             roi_size=patch_size,
@@ -802,7 +802,7 @@ def get_cbr_ds(
         )
     else:
         raise ValueError(
-            f"Unsupported CBR patch location mode: {cfg.eval.cbr.patch_location_mode}"
+            f"Unsupported CBR patch location mode: {cfg.patch_location_mode}"
         )
 
     pre = [
@@ -830,12 +830,12 @@ def get_cbr_ds(
         resolve_io=cfg.data.processing.backend.resolve_io,
     )
 
-    n_samples = cfg.eval.cbr.n_samples
+    n_samples = cfg.n_samples
     if n_samples is not None:
         n = min(int(n_samples), len(cbr_ds))
         cbr_ds = Subset(cbr_ds, indices=range(n))
 
-    cbr_ds = RepeatedDataset(cbr_ds, repeats=cfg.eval.cbr.patches_per_sample)
+    cbr_ds = RepeatedDataset(cbr_ds, repeats=cfg.patches_per_sample)
     return cbr_ds
 
 
@@ -860,7 +860,7 @@ def get_km_ds(cfg, metadata_path, split: Literal["train", "val", "test"]):
         resolve_io=cfg.data.processing.backend.resolve_io,
     )
 
-    n_samples = cfg.eval.km.n_samples
+    n_samples = cfg.n_samples
     if n_samples is not None:
         n = min(int(n_samples), len(km_ds))
         km_ds = Subset(km_ds, indices=range(n))

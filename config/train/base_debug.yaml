@@ -5,7 +5,7 @@ val_patches_per_volume: 4 # 64 / 4 / 8 spacings = 2 volumes: 3 within vs 4 cross
 num_validation_epochs: 2
 
 train_loader_kwargs:
-  batch_size: ${oc.eval:${train.micro_batch_size} // ${data.processing.patching.count}}
+  batch_size: ${oc.eval:${train.micro_batch_size} // ${train.data.processing.patching.count}}
   num_workers: 0
   pin_memory: false
   persistent_workers: false

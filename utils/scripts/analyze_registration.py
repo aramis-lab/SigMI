@@ -14,13 +14,13 @@ VISUAL_COMPARISON_SAMPLE_LIMIT = 3
 SOURCE_LABEL_CONFIG_KEYS = [
     "discriminator.architecture",
     "discriminator.embedding_dim",
-    "data.processing.grouping.group_size",
-    "data.processing.spacing.train.mode",
-    "data.processing.patch_size",
-    "data.processing.patching.count",
-    "data.processing.patching.strategy",
-    "data.processing.deformation_augmentation_joint.affine.enabled",
-    "data.processing.deformation_augmentation_joint.non_linear.enabled",
+    "train.data.processing.grouping.group_size",
+    "train.data.processing.spacing.train.mode",
+    "train.data.processing.patch_size",
+    "train.data.processing.patching.count",
+    "train.data.processing.patching.strategy",
+    "train.data.processing.deformation_augmentation_joint.affine.enabled",
+    "train.data.processing.deformation_augmentation_joint.non_linear.enabled",
     "train.effective_train_batch_size",
     "train.trainer_kwargs.accumulate_grad_batches",
     "train.trainer_kwargs.max_steps",
@@ -31,12 +31,9 @@ REGISTRATION_SETTING_KEYS = [
     "+ablations/registration_solver",
     "eval.registration.metric.name",
     "eval.registration.solver.name",
-    "data.registration_synthetic.transform_types",
-    "data.registration_synthetic.n_samples",
-    "data.registration_synthetic.output_dir",
-    "eval.registration.dataset.transform_types",
-    "eval.registration.dataset.n_samples",
-    "eval.registration.dataset.transform_set_path",
+    "eval.registration.data.registration_synthetic.transform_types",
+    "eval.registration.data.registration_synthetic.n_samples",
+    "eval.registration.data.registration_synthetic.output_dir",
     "eval.split",
 ]
 REGISTRATION_METRIC_COLUMNS = [
@@ -322,13 +319,6 @@ def _registration_setting(eval_overrides, eval_config):
     return row
 
 
-def _setting_value(eval_overrides, eval_config, key, fallback_key):
-    value = eval_overrides.get(key, eval_config.get(key, ""))
-    if value == "":
-        value = eval_overrides.get(fallback_key, eval_config.get(fallback_key, ""))
-    return value
-
-
 def _setting_name(eval_overrides, eval_config):
     solver_override = eval_overrides.get("+ablations/registration_solver", "")
     solver = (
@@ -337,23 +327,17 @@ def _setting_name(eval_overrides, eval_config):
         else eval_config["eval.registration.solver.name"]
     )
     metric = eval_config["eval.registration.metric.name"]
-    sample_dir = _setting_value(
-        eval_overrides,
-        eval_config,
-        "data.registration_synthetic.output_dir",
-        "eval.registration.dataset.transform_set_path",
+    sample_dir = eval_overrides.get(
+        "eval.registration.data.registration_synthetic.output_dir",
+        eval_config["eval.registration.data.registration_synthetic.output_dir"],
     )
-    transform_types = _setting_value(
-        eval_overrides,
-        eval_config,
-        "data.registration_synthetic.transform_types",
-        "eval.registration.dataset.transform_types",
+    transform_types = eval_overrides.get(
+        "eval.registration.data.registration_synthetic.transform_types",
+        eval_config["eval.registration.data.registration_synthetic.transform_types"],
     )
-    n_samples = _setting_value(
-        eval_overrides,
-        eval_config,
-        "data.registration_synthetic.n_samples",
-        "eval.registration.dataset.n_samples",
+    n_samples = eval_overrides.get(
+        "eval.registration.data.registration_synthetic.n_samples",
+        eval_config["eval.registration.data.registration_synthetic.n_samples"],
     )
     return (
         f"metric={metric}, solver={solver}, "

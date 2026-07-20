@@ -8,9 +8,13 @@ from eval.registration.transforms import warp_image
 class TorchAffineSolver(RegistrationSolver):
     name = "torch_affine"
 
-    def register(self, cfg, metric, sample, sample_dir):
-        solver_cfg = cfg.eval.registration.solver
-        device = torch.device(cfg.device)
+    def __init__(self, registration_cfg, device):
+        self.registration_cfg = registration_cfg
+        self.device = torch.device(device)
+
+    def register(self, metric, sample, sample_dir):
+        solver_cfg = self.registration_cfg.solver
+        device = self.device
         fixed = sample["fixed"].to(device)
         moving = sample["moving"].to(device)
         metric.init_fixed(fixed)
@@ -25,13 +29,15 @@ class TorchAffineSolver(RegistrationSolver):
             optimizer_params.append(
                 {
                     "params": metric_params,
-                    "lr": float(cfg.eval.registration.metric.learning_rate),
+                    "lr": float(self.registration_cfg.metric.learning_rate),
                 }
             )
         optimizer = torch.optim.Adam(optimizer_params)
         history = []
         debug_warped = []
-        debug_steps = {int(v) for v in cfg.eval.registration.visualization.step_indices}
+        debug_steps = {
+            int(v) for v in self.registration_cfg.visualization.step_indices
+        }
         progress = tqdm(
             range(int(solver_cfg.n_steps)),
             desc=f"{sample['sample_id']} | register",

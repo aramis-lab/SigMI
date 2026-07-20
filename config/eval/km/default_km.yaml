@@ -1,3 +1,7 @@
+defaults:
+  - /data@data: synthetic
+  - _self_
+
 n_samples: null # use all samples from split
 
 include_edge_patches: true

@@ -27,9 +27,8 @@ class GlobalMutualInformationMetric(RegistrationMetric):
     name = "gmi"
     is_symmetric = True
 
-    def __init__(self, cfg):
-        metric_cfg = cfg.eval.registration.metric
-        self.channel_mode = metric_channel_mode(cfg)
+    def __init__(self, metric_cfg):
+        self.channel_mode = metric_channel_mode(metric_cfg)
         self.loss_fn = GlobalMutualInformationLoss(
             kernel_type=metric_cfg.kernel_type,
             num_bins=int(metric_cfg.num_bins),

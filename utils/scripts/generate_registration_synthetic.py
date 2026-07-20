@@ -24,17 +24,20 @@ logger = logging.getLogger(__name__)
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 def _metadata_samples(cfg):
-    metadata_path = Path(cfg.data.metadata.file)
-    if cfg.data.metadata.force_overwrite or not metadata_path.exists():
-        create_metadata(cfg, metadata_path)
+    data_cfg = cfg.eval.registration.data
+    metadata_path = Path(data_cfg.metadata.file)
+    if data_cfg.metadata.force_overwrite or not metadata_path.exists():
+        create_metadata(data_cfg, seed=cfg.seed, metadata_path=metadata_path)
     with metadata_path.open("r") as f:
         metadata = json.load(f)
 
-    enabled_categories = [category.name for category in cfg.data.categories if category.enabled]
+    enabled_categories = [
+        category.name for category in data_cfg.categories if category.enabled
+    ]
     rows = []
     for category in enabled_categories:
         split_rows = metadata["categories"][category]["splits"][
-            cfg.data.registration_synthetic.split
+            data_cfg.registration_synthetic.split
         ]["samples"]
         for row in split_rows:
             if all(
@@ -42,7 +45,7 @@ def _metadata_samples(cfg):
                 for key in ("c1", "c2", "segmentations")
             ):
                 rows.append(row)
-    n_samples = cfg.data.registration_synthetic.n_samples
+    n_samples = data_cfg.registration_synthetic.n_samples
     if n_samples is not None:
         rows = rows[: int(n_samples)]
     return rows
@@ -69,7 +72,7 @@ def _rotation_matrix(angles):
 
 
 def _sample_affine(rng, cfg, transform_type):
-    gen_cfg = cfg.data.registration_synthetic
+    gen_cfg = cfg.eval.registration.data.registration_synthetic
     rotation_width = np.deg2rad(float(gen_cfg.max_rotation_deg))
     rotation = _rotation_matrix(rng.uniform(-rotation_width, rotation_width, 3))
     translation = rng.uniform(
@@ -109,7 +112,7 @@ def _sample_affine(rng, cfg, transform_type):
 def _sample_displacement(rng, cfg, transform_type):
     if transform_type != "deformable":
         return None
-    gen_cfg = cfg.data.registration_synthetic
+    gen_cfg = cfg.eval.registration.data.registration_synthetic
     control_grid_shape = tuple(int(v) for v in gen_cfg.control_grid_shape)
     displacement = rng.normal(0.0, 1.0, (*control_grid_shape, 3)).astype(np.float32)
     norm = np.linalg.norm(displacement, axis=-1, keepdims=True)
@@ -150,7 +153,7 @@ def _normalized_xyz_from_zyx(indices_zyx, spatial_size):
 
 
 def _sample_landmarks(rng, cfg, mask):
-    n_landmarks = int(cfg.data.registration_synthetic.n_landmarks)
+    n_landmarks = int(cfg.eval.registration.data.registration_synthetic.n_landmarks)
     foreground_zyx = np.argwhere(mask)
     assert len(foreground_zyx) >= n_landmarks, (
         f"registration mask has fewer foreground voxels than landmarks: "
@@ -283,7 +286,7 @@ def _save_nifti_volume(path, volume_zyx, reference_image, dtype):
 
 
 def _save_case_preview_niftis(case_dir, rows, cfg):
-    gen_cfg = cfg.data.registration_synthetic
+    gen_cfg = cfg.eval.registration.data.registration_synthetic
     ordered_rows = _ordered_rows_by_transform(rows, gen_cfg.transform_types)
     first_row = ordered_rows[0]
     fixed_path = first_row["fixed_path"]
@@ -414,7 +417,7 @@ def _row_for_sample(
     spatial_size,
     reference_landmarks,
 ):
-    ds_root = Path(cfg.data.root_dir)
+    ds_root = Path(cfg.eval.registration.data.root_dir)
     fixed_path = ds_root / sample["modality_relfiles"]["c1"]
     moving_path = ds_root / sample["modality_relfiles"]["c2"]
     mask_path = ds_root / sample["modality_relfiles"]["segmentations"]
@@ -462,7 +465,8 @@ def _row_for_sample(
 
 def _modality_mask_format(cfg, modality_name):
     mask_formats = {
-        modality_cfg.name: modality_cfg.mask_format for modality_cfg in cfg.data.modalities
+        modality_cfg.name: modality_cfg.mask_format
+        for modality_cfg in cfg.eval.registration.data.modalities
     }
     return mask_formats[modality_name]
 
@@ -473,9 +477,10 @@ def _modality_mask_format(cfg, modality_name):
     config_name="pipeline",
 )
 def main(cfg):
-    gen_cfg = cfg.data.registration_synthetic
+    data_cfg = cfg.eval.registration.data
+    gen_cfg = data_cfg.registration_synthetic
     rng = np.random.default_rng(int(gen_cfg.seed))
-    output_dir = Path(cfg.data.registration_synthetic.output_dir)
+    output_dir = Path(gen_cfg.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     samples = _metadata_samples(cfg)
 
@@ -487,8 +492,8 @@ def main(cfg):
         for sample_index in range(min(n_preview_cases, len(samples)))
     }
     for sample_index, sample in enumerate(samples):
-        fixed_path = Path(cfg.data.root_dir) / sample["modality_relfiles"]["c1"]
-        mask_path = Path(cfg.data.root_dir) / sample["modality_relfiles"]["segmentations"]
+        fixed_path = Path(data_cfg.root_dir) / sample["modality_relfiles"]["c1"]
+        mask_path = Path(data_cfg.root_dir) / sample["modality_relfiles"]["segmentations"]
         mask_format = _modality_mask_format(cfg, "segmentations")
         spatial_size = spatial_size_by_fixed_path.setdefault(
             fixed_path,

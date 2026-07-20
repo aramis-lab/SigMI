@@ -2,8 +2,24 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import torch
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
+
 from eval.registration import evaluator
 from eval.registration.evaluator import _aggregate
+
+
+def test_registration_eval_defaults_to_upenn():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    OmegaConf.resolve(cfg)
+
+    assert cfg.eval.registration.data.name == "upenn-gbm"
+    assert cfg.eval.registration.data.registration_synthetic.output_dir.endswith(
+        "/registration_synthetic/upenn-gbm/val"
+    )
 
 
 def test_registration_aggregate_includes_initial_and_improvement_tre():
@@ -72,8 +88,8 @@ class _Dataset:
 class _Solver:
     name = "test_solver"
 
-    def register(self, cfg, metric, sample, sample_dir):
-        _ = cfg, metric, sample, sample_dir
+    def register(self, metric, sample, sample_dir):
+        _ = metric, sample, sample_dir
         return {
             "affine": "registered",
             "warped_moving": None,
@@ -86,22 +102,23 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     tmp_path,
     monkeypatch,
 ):
-    cfg = SimpleNamespace(
-        device="cpu",
-        local_logging=SimpleNamespace(
-            registration=SimpleNamespace(enabled=True, dir="registration")
-        ),
-        eval=SimpleNamespace(
-            registration=SimpleNamespace(
-                visualization=SimpleNamespace(max_samples=0)
-            )
-        ),
+    registration_cfg = SimpleNamespace(
+        metric=SimpleNamespace(name="test_metric"),
+        solver=SimpleNamespace(name="test_solver"),
+        visualization=SimpleNamespace(max_samples=0),
     )
+    dataset_cfg = SimpleNamespace()
     metric = SimpleNamespace(name="test_metric")
+    model = torch.nn.Linear(1, 1)
+    model.train()
     times = iter([10.0, 12.0, 20.0, 25.0])
     monkeypatch.setattr(evaluator, "RegistrationManifestDataset", _Dataset)
-    monkeypatch.setattr(evaluator, "build_metric", lambda cfg, model: metric)
-    monkeypatch.setattr(evaluator, "build_solver", lambda cfg: _Solver())
+    monkeypatch.setattr(evaluator, "build_metric", lambda metric_cfg, model: metric)
+    monkeypatch.setattr(
+        evaluator,
+        "build_solver",
+        lambda registration_cfg, device: _Solver(),
+    )
     monkeypatch.setattr(evaluator, "perf_counter", lambda: next(times))
     monkeypatch.setattr(
         evaluator,
@@ -113,7 +130,13 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         },
     )
 
-    results = evaluator.run_registration_eval(cfg, model=None, output_dir=tmp_path)
+    results = evaluator.run_registration_eval(
+        registration_cfg=registration_cfg,
+        dataset_cfg=dataset_cfg,
+        device="cpu",
+        model=model,
+        output_dir=tmp_path / "registration",
+    )
 
     registration_dir = Path(tmp_path) / "registration"
     for sample_id, runtime in (("sample_0", 2.0), ("sample_1", 5.0)):
@@ -124,3 +147,5 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         assert metrics["registration_runtime_seconds"] == runtime
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
+    assert model.training
+    assert all(parameter.requires_grad for parameter in model.parameters())

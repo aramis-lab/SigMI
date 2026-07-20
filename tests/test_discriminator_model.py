@@ -28,7 +28,7 @@ def _cfg(
     if mlp_hidden_dims is None:
         mlp_hidden_dims = [13, 13]
 
-    return OmegaConf.create(
+    cfg = OmegaConf.create(
         {
             "data": {
                 "processing": {
@@ -86,6 +86,9 @@ def _cfg(
             }
         }
     )
+    cfg.train.data = cfg.data
+    del cfg.data
+    return cfg
 
 
 @pytest.mark.parametrize("img_size", [16, 32, 64])
@@ -192,8 +195,8 @@ def test_siglip_discriminator_uses_learned_scale_and_bias_logits():
 
 def test_siglip_auto_bias_uses_all_negative_group_size():
     cfg = _cfg("densenet121", 16, architecture="siglip")
-    cfg.data.processing.neg_construction.mode = "all"
-    cfg.data.processing.grouping.group_size = -1
+    cfg.train.data.processing.neg_construction.mode = "all"
+    cfg.train.data.processing.grouping.group_size = -1
     cfg.train.micro_batch_size = 8
 
     model = Discriminator(cfg)

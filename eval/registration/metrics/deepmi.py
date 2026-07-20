@@ -15,28 +15,26 @@ SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
 class DeepMIMetric(RegistrationMetric):
     name = "deepmi"
 
-    def __init__(self, cfg, model):
+    def __init__(self, metric_cfg, model):
         assert model is not None, "deepmi registration metric requires a checkpoint model"
-        self.cfg = cfg
+        self.metric_cfg = metric_cfg
         self.model = model
-        self.channel_mode = metric_channel_mode(cfg)
-        self.embedding_score = cfg.eval.registration.metric.embedding_score
+        self.channel_mode = metric_channel_mode(metric_cfg)
+        self.embedding_score = metric_cfg.embedding_score
         assert self.embedding_score in [
             "cosine",
             "p_joint",
         ], "DeepMI embedding_score must be cosine or p_joint"
         self.model.eval()
-        for parameter in self.model.parameters():
-            parameter.requires_grad_(False)
         self.is_symmetric = self.model.architecture in SYMMETRIC_ARCHITECTURES
         self.fixed_cache = {}
         self.fixed_mapping_masks = {}
 
     def init_fixed(self, fixed, cache_key=0, random_seed=None):
-        patch_size = tuple(int(v) for v in self.cfg.eval.registration.metric.patch_size)
+        patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
         spatial_shape = tuple(int(v) for v in fixed.shape[2:])
-        loss_mode = self.cfg.eval.registration.metric.loss_mode
-        sampling_mode = self.cfg.eval.registration.metric.sliding_window.sampling_mode
+        loss_mode = self.metric_cfg.loss_mode
+        sampling_mode = self.metric_cfg.sliding_window.sampling_mode
         cache = {
             "spatial_shape": spatial_shape,
             "next_phase_index": 0,
@@ -56,7 +54,7 @@ class DeepMIMetric(RegistrationMetric):
                 )
                 cache["patch_phases"] = self._build_patch_phases(
                     patch_phases=patch_phases,
-                    batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
+                    batch_size=int(self.metric_cfg.patch_batch_size),
                 )
         elif loss_mode not in ("random_patches", "resize"):
             raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
@@ -105,8 +103,8 @@ class DeepMIMetric(RegistrationMetric):
         reference_values = self._selected_mapping_channels(reference_values)
         self.fixed_mapping_masks[direction_index] = reference_mask
         random_seed = None
-        loss_mode = self.cfg.eval.registration.metric.loss_mode
-        sampling_mode = self.cfg.eval.registration.metric.sliding_window.sampling_mode
+        loss_mode = self.metric_cfg.loss_mode
+        sampling_mode = self.metric_cfg.sliding_window.sampling_mode
         if loss_mode == "random_patches" or (
             loss_mode == "sliding_window" and sampling_mode == "random_offset"
         ):
@@ -121,7 +119,7 @@ class DeepMIMetric(RegistrationMetric):
             )
 
     def loss(self, fixed, warped_moving):
-        loss_mode = self.cfg.eval.registration.metric.loss_mode
+        loss_mode = self.metric_cfg.loss_mode
         if loss_mode == "resize":
             return self._resize_loss(
                 fixed=fixed,
@@ -144,7 +142,7 @@ class DeepMIMetric(RegistrationMetric):
         cache_key=0,
         retain_graph=False,
     ):
-        loss_mode = self.cfg.eval.registration.metric.loss_mode
+        loss_mode = self.metric_cfg.loss_mode
         if loss_mode in ("sliding_window", "random_patches"):
             return self._patch_aggregate_loss_and_backward(
                 fixed=fixed,
@@ -246,7 +244,7 @@ class DeepMIMetric(RegistrationMetric):
     def _patch_aggregate_batch_losses(self, fixed, warped_moving, cache_key):
         if fixed is not None:
             assert fixed.shape == warped_moving.shape, "local patch images must match"
-        patch_size = tuple(int(v) for v in self.cfg.eval.registration.metric.patch_size)
+        patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
         self._validate_fixed_cache(
             spatial_shape=warped_moving.shape[2:],
             cache_key=cache_key,
@@ -260,7 +258,7 @@ class DeepMIMetric(RegistrationMetric):
             )
             phase = self._build_patch_phases(
                 patch_phases=[patch_slices],
-                batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
+                batch_size=int(self.metric_cfg.patch_batch_size),
             )[0]
         elif cache["sampling_mode"] == "random_offset":
             patch_slices = self._random_offset_patch_grid_slices(
@@ -269,7 +267,7 @@ class DeepMIMetric(RegistrationMetric):
             )
             phase = self._build_patch_phases(
                 patch_phases=[patch_slices],
-                batch_size=int(self.cfg.eval.registration.metric.patch_batch_size),
+                batch_size=int(self.metric_cfg.patch_batch_size),
             )[0]
         else:
             phase_index = cache["next_phase_index"] % len(cache["patch_phases"])
@@ -372,7 +370,7 @@ class DeepMIMetric(RegistrationMetric):
         ], "DeepMI fixed cache shape must match the current fixed image"
 
     def _model_patch(self, image):
-        patch_size = tuple(int(v) for v in self.cfg.eval.registration.metric.patch_size)
+        patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
         return F.interpolate(
             image,
             size=patch_size,
@@ -390,7 +388,7 @@ class DeepMIMetric(RegistrationMetric):
 
     def _patch_grid_slices(self, spatial_shape, patch_size):
         stride = tuple(
-            int(v) for v in self.cfg.eval.registration.metric.sliding_window.stride
+            int(v) for v in self.metric_cfg.sliding_window.stride
         )
         return self._patch_grid_slices_at_stride(
             spatial_shape=spatial_shape,
@@ -400,7 +398,7 @@ class DeepMIMetric(RegistrationMetric):
 
     def _patch_grid_phases(self, spatial_shape, patch_size):
         """build the patch sets consumed by consecutive metric calls."""
-        sliding_window_cfg = self.cfg.eval.registration.metric.sliding_window
+        sliding_window_cfg = self.metric_cfg.sliding_window
         sampling_mode = sliding_window_cfg.sampling_mode
         assert sampling_mode in ("full", "cyclic_offset"), (
             "cached patch phases require full or cyclic_offset sampling"
@@ -460,7 +458,7 @@ class DeepMIMetric(RegistrationMetric):
     ):
         """jitter every sliding-window patch independently along each axis."""
         stride = tuple(
-            int(v) for v in self.cfg.eval.registration.metric.sliding_window.stride
+            int(v) for v in self.metric_cfg.sliding_window.stride
         )
         random = Random(random_seed)
         jittered_patch_slices = []
@@ -488,7 +486,7 @@ class DeepMIMetric(RegistrationMetric):
     ):
         """sample unique voxel centers uniformly from the full image grid."""
         coefficient = float(
-            self.cfg.eval.registration.metric.random_patches.patch_count_coefficient
+            self.metric_cfg.random_patches.patch_count_coefficient
         )
         assert coefficient > 0.0, "random patch_count_coefficient must be positive"
         dense_patch_count = len(
@@ -561,7 +559,7 @@ class DeepMIMetric(RegistrationMetric):
             for stride_value, patch_value in zip(stride, patch_size)
         ), "sliding window stride must be positive and no larger than its patch dimension"
         include_edge_patches = (
-            self.cfg.eval.registration.metric.sliding_window.include_edge_patches
+            self.metric_cfg.sliding_window.include_edge_patches
         )
         if include_edge_patches:
             return dense_patch_slices(

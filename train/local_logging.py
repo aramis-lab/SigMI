@@ -2,7 +2,11 @@ from pathlib import Path
 
 from lightning.pytorch.callbacks import Callback
 
-from utils.offline_logging import plot_metric_curves, read_metric_history
+from utils.offline_logging import (
+    plot_dual_axis_metric_curves,
+    plot_metric_curves,
+    read_metric_history,
+)
 
 
 LOSS_COMPONENT_METRICS = [
@@ -19,6 +23,7 @@ MAIN_CURVE_METRICS = [
     "val/precision",
     "val/recall",
     "val/auroc",
+    "val/registration_tre_mean_mm",
 ]
 
 
@@ -70,6 +75,15 @@ class LocalCurvePlotCallback(Callback):
             ["val/auroc"],
             "validation auroc",
             history,
+        )
+        plot_dual_axis_metric_curves(
+            curves_dir / "auroc_registration_tre.png",
+            left_metric="val/auroc",
+            right_metric="val/registration_tre_mean_mm",
+            left_label="validation AUROC",
+            right_label="mean registration TRE (mm)",
+            title="validation AUROC vs registration TRE",
+            history=history,
         )
 
     def _read_csv_history(self):

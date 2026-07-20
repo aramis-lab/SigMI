@@ -71,9 +71,14 @@ def main(cfg):
         output_dir.mkdir(parents=True, exist_ok=True)
 
         # dataset metadata
-        metadata_path = Path(cfg.data.metadata.file)
-        if cfg.data.metadata.force_overwrite or not metadata_path.exists():
-            create_metadata(cfg, metadata_path)
+        data_cfg = cfg.eval.cbr.data
+        metadata_path = Path(data_cfg.metadata.file)
+        if data_cfg.metadata.force_overwrite or not metadata_path.exists():
+            create_metadata(
+                data_cfg,
+                seed=cfg.seed,
+                metadata_path=metadata_path,
+            )
 
         wandb_run = _get_wandb_run(cfg) if cfg.wandb.enabled else None
         model = _get_model(cfg)
