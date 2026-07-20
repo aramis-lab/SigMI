@@ -416,11 +416,11 @@ def test_deepmi_cyclic_offset_cycle_averages_to_dense_objective():
     )
 
 
-def test_deepmi_random_offset_jitters_each_patch_axis_within_half_stride():
+def test_deepmi_jitter_shifts_each_patch_axis_within_half_stride():
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
-            sampling_mode="random_offset",
+            sampling_mode="jitter",
         ),
         model=CountingEmbeddingModel(),
     )
@@ -429,7 +429,7 @@ def test_deepmi_random_offset_jitters_each_patch_axis_within_half_stride():
         patch_size=(2, 2, 2),
     )
 
-    jittered_patch_slices = metric._random_offset_patch_grid_slices(
+    jittered_patch_slices = metric._jitter_patch_grid_slices(
         base_patch_slices=base_patch_slices,
         random_seed=0,
     )
@@ -452,17 +452,17 @@ def test_deepmi_random_offset_jitters_each_patch_axis_within_half_stride():
     assert len(set(offsets)) > 1
 
 
-def test_deepmi_random_offset_zero_pads_jittered_border_patch():
+def test_deepmi_jitter_zero_pads_border_patch():
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
-            sampling_mode="random_offset",
+            sampling_mode="jitter",
         ),
         model=CountingEmbeddingModel(),
     )
     image = torch.ones((1, 1, 6, 6, 6))
     base_patch_slices = [(slice(0, 2), slice(0, 2), slice(0, 2))]
-    jittered_patch = metric._random_offset_patch_grid_slices(
+    jittered_patch = metric._jitter_patch_grid_slices(
         base_patch_slices=base_patch_slices,
         random_seed=0,
     )[0]
@@ -478,7 +478,7 @@ def test_deepmi_random_offset_zero_pads_jittered_border_patch():
     assert 0 < patch.sum() < patch.numel()
 
 
-def test_deepmi_random_offset_resamples_and_lazily_caches_fixed_embeddings(
+def test_deepmi_jitter_resamples_and_lazily_caches_fixed_embeddings(
     monkeypatch,
 ):
     fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
@@ -489,15 +489,15 @@ def test_deepmi_random_offset_resamples_and_lazily_caches_fixed_embeddings(
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
-            sampling_mode="random_offset",
+            sampling_mode="jitter",
         ),
         model=model,
     )
     sampled_starts = []
-    random_offset_patch_grid_slices = metric._random_offset_patch_grid_slices
+    jitter_patch_grid_slices = metric._jitter_patch_grid_slices
 
-    def record_random_offset_patch_grid_slices(base_patch_slices, random_seed=None):
-        patch_slices = random_offset_patch_grid_slices(
+    def record_jitter_patch_grid_slices(base_patch_slices, random_seed=None):
+        patch_slices = jitter_patch_grid_slices(
             base_patch_slices=base_patch_slices,
             random_seed=random_seed,
         )
@@ -511,8 +511,8 @@ def test_deepmi_random_offset_resamples_and_lazily_caches_fixed_embeddings(
 
     monkeypatch.setattr(
         metric,
-        "_random_offset_patch_grid_slices",
-        record_random_offset_patch_grid_slices,
+        "_jitter_patch_grid_slices",
+        record_jitter_patch_grid_slices,
     )
 
     metric.init_fixed(fixed)
@@ -528,7 +528,7 @@ def test_deepmi_random_offset_resamples_and_lazily_caches_fixed_embeddings(
     assert sampled_starts[0] != sampled_starts[1]
 
 
-def test_deepmi_random_offset_reuses_cached_fixed_embeddings(monkeypatch):
+def test_deepmi_jitter_reuses_cached_fixed_embeddings(monkeypatch):
     fixed = torch.linspace(0.0, 1.0, 216, dtype=torch.float32).reshape(
         1, 1, 6, 6, 6
     )
@@ -537,7 +537,7 @@ def test_deepmi_random_offset_reuses_cached_fixed_embeddings(monkeypatch):
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
-            sampling_mode="random_offset",
+            sampling_mode="jitter",
         ),
         model=model,
     )
@@ -547,7 +547,7 @@ def test_deepmi_random_offset_reuses_cached_fixed_embeddings(monkeypatch):
     )
     monkeypatch.setattr(
         metric,
-        "_random_offset_patch_grid_slices",
+        "_jitter_patch_grid_slices",
         lambda base_patch_slices, random_seed=None: base_patch_slices,
     )
 

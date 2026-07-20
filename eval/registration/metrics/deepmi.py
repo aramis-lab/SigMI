@@ -42,7 +42,7 @@ class DeepMIMetric(RegistrationMetric):
         }
         if loss_mode == "sliding_window":
             cache["sampling_mode"] = sampling_mode
-            if sampling_mode == "random_offset":
+            if sampling_mode == "jitter":
                 cache["base_patch_slices"] = self._patch_grid_slices(
                     spatial_shape=spatial_shape,
                     patch_size=patch_size,
@@ -59,7 +59,7 @@ class DeepMIMetric(RegistrationMetric):
         elif loss_mode not in ("random_patches", "resize"):
             raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
         uses_lazy_cache = loss_mode == "random_patches" or (
-            loss_mode == "sliding_window" and sampling_mode == "random_offset"
+            loss_mode == "sliding_window" and sampling_mode == "jitter"
         )
         if uses_lazy_cache:
             if random_seed is None:
@@ -106,7 +106,7 @@ class DeepMIMetric(RegistrationMetric):
         loss_mode = self.metric_cfg.loss_mode
         sampling_mode = self.metric_cfg.sliding_window.sampling_mode
         if loss_mode == "random_patches" or (
-            loss_mode == "sliding_window" and sampling_mode == "random_offset"
+            loss_mode == "sliding_window" and sampling_mode == "jitter"
         ):
             random_seed = int(torch.randint(0, 2**31, ()).item())
         for channel_index in range(reference_values.shape[1]):
@@ -260,8 +260,8 @@ class DeepMIMetric(RegistrationMetric):
                 patch_phases=[patch_slices],
                 batch_size=int(self.metric_cfg.patch_batch_size),
             )[0]
-        elif cache["sampling_mode"] == "random_offset":
-            patch_slices = self._random_offset_patch_grid_slices(
+        elif cache["sampling_mode"] == "jitter":
+            patch_slices = self._jitter_patch_grid_slices(
                 base_patch_slices=cache["base_patch_slices"],
                 random_seed=cache["random_seed"] + cache["next_phase_index"],
             )
@@ -451,7 +451,7 @@ class DeepMIMetric(RegistrationMetric):
         assert all(phases.values()), "each cyclic offset phase must contain at least one patch"
         return list(phases.values())
 
-    def _random_offset_patch_grid_slices(
+    def _jitter_patch_grid_slices(
         self,
         base_patch_slices,
         random_seed=None,

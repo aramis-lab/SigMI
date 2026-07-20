@@ -9,8 +9,8 @@ embedding_score: cosine # cosine | p_joint
 sliding_window:
   # SRWCR uses a window width of 4 * stride, giving the same 75% overlap.
   stride: [24, 24, 24]
-  # random_offset jitters every patch axis independently by up to half its stride.
-  sampling_mode: full # full | cyclic_offset | random_offset
+  # jitter shifts every patch axis independently by up to half its stride.
+  sampling_mode: full # full | cyclic_offset | jitter
   cyclic_offset:
     # One coarse-stride phase is evaluated per optimizer step. The union of
     # all phases is the grid defined by this effective stride.

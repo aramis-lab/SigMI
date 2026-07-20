@@ -5,4 +5,4 @@ eval:
     metric:
       loss_mode: sliding_window
       sliding_window:
-        sampling_mode: random_offset
+        sampling_mode: jitter
