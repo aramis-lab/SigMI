@@ -12,7 +12,7 @@ class MeanIntensityMetric(RegistrationMetric):
         self.scale = 1.0
 
     def loss(self, fixed, warped_moving):
-        return -self.scale * warped_moving.mean()
+        return -self.scale * warped_moving.mean(), 1
 
 
 def test_torch_affine_clamps_delta_updates():
@@ -42,3 +42,4 @@ def test_torch_affine_clamps_delta_updates():
 
     delta = solution["affine"][:3] - torch.eye(4, dtype=torch.float32)[:3]
     assert torch.all(delta.abs() <= 0.010001)
+    assert solution["mean_original_resolution_patch_count"] == 1.0

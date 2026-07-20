@@ -451,6 +451,10 @@ def _summary_metrics(summary):
         "initial_tre_median_mm",
         "tre_mean_improvement_mm",
         "tre_median_improvement_mm",
+        "registration_runtime_mean_seconds",
+        "registration_runtime_median_seconds",
+        "registration_runtime_total_seconds",
+        "macro_mean_original_resolution_patch_count",
     ]:
         if column in summary:
             metrics[column] = summary[column]
@@ -470,6 +474,14 @@ def _sample_stats(sample_metrics):
     if "final_loss" in sample_metrics.columns:
         stats["final_loss_mean"] = float(sample_metrics["final_loss"].mean())
         stats["final_loss_std"] = float(sample_metrics["final_loss"].std(ddof=0))
+    if "registration_runtime_seconds" in sample_metrics.columns:
+        stats["registration_runtime_seconds_std"] = float(
+            sample_metrics["registration_runtime_seconds"].std(ddof=0)
+        )
+    if "mean_original_resolution_patch_count" in sample_metrics.columns:
+        stats["mean_original_resolution_patch_count_std"] = float(
+            sample_metrics["mean_original_resolution_patch_count"].std(ddof=0)
+        )
     return stats
 
 
@@ -573,6 +585,24 @@ def _comparison_table(analyses):
                     "mean_n_landmarks": sample_stats.get("mean_n_landmarks", ""),
                     "final_loss_mean": sample_stats.get("final_loss_mean", ""),
                     "final_loss_std": sample_stats.get("final_loss_std", ""),
+                    "registration_runtime_mean_seconds": metrics.get(
+                        "registration_runtime_mean_seconds", ""
+                    ),
+                    "registration_runtime_seconds_std": sample_stats.get(
+                        "registration_runtime_seconds_std", ""
+                    ),
+                    "registration_runtime_median_seconds": metrics.get(
+                        "registration_runtime_median_seconds", ""
+                    ),
+                    "registration_runtime_total_seconds": metrics.get(
+                        "registration_runtime_total_seconds", ""
+                    ),
+                    "macro_mean_original_resolution_patch_count": metrics.get(
+                        "macro_mean_original_resolution_patch_count", ""
+                    ),
+                    "mean_original_resolution_patch_count_std": sample_stats.get(
+                        "mean_original_resolution_patch_count_std", ""
+                    ),
                 }
             )
         row["source_multirun"] = _short_multirun_name(analysis.source_multirun_name)
@@ -622,6 +652,26 @@ def _comparison_table(analyses):
             value=row.get("final_loss_mean", ""),
             std_value=row.get("final_loss_std", ""),
             bold=False,
+        )
+        display_row["runtime_mean_seconds"] = _format_metric_with_std(
+            value=row.get("registration_runtime_mean_seconds", ""),
+            std_value=row.get("registration_runtime_seconds_std", ""),
+            bold=False,
+        )
+        display_row["runtime_median_seconds"] = _format_markdown_value(
+            row.get("registration_runtime_median_seconds", "")
+        )
+        display_row["runtime_total_seconds"] = _format_markdown_value(
+            row.get("registration_runtime_total_seconds", "")
+        )
+        display_row["macro_mean_original_resolution_patch_count"] = (
+            _format_metric_with_std(
+                value=row.get("macro_mean_original_resolution_patch_count", ""),
+                std_value=row.get(
+                    "mean_original_resolution_patch_count_std", ""
+                ),
+                bold=False,
+            )
         )
         for column in ["source_multirun", "source_run", "registration_setting", "status"]:
             display_row[column] = _format_markdown_value(row.get(column, ""))

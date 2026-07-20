@@ -11,8 +11,9 @@ class SSDMetric(RegistrationMetric):
         self.channel_mode = metric_channel_mode(metric_cfg)
 
     def loss(self, fixed, warped_moving):
-        return F.mse_loss(warped_moving, fixed)
+        return F.mse_loss(warped_moving, fixed), 1
 
     def _masked_loss(self, fixed, warped_moving, valid_mask):
         square_error = (warped_moving - fixed).square() * valid_mask
-        return square_error.sum() / valid_mask.expand_as(square_error).sum()
+        loss = square_error.sum() / valid_mask.expand_as(square_error).sum()
+        return loss, 1

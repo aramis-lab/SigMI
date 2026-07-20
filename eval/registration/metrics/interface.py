@@ -27,7 +27,7 @@ class RegistrationMetric:
         """score a fully materialized fixed/warped pair.
 
         simple solvers call this directly when they optimize tensors outside a
-        solver-specific image sampling pipeline.
+        solver-specific image sampling pipeline. returns loss and patch count.
         """
         raise NotImplementedError
 
@@ -44,9 +44,9 @@ class RegistrationMetric:
         patch metrics override this to release each chunk's graph immediately.
         """
         _ = cache_key
-        loss = self.loss(fixed=fixed, warped_moving=warped_moving)
+        loss, patch_count = self.loss(fixed=fixed, warped_moving=warped_moving)
         (weight * loss).backward(retain_graph=retain_graph)
-        return loss.detach()
+        return loss.detach(), patch_count
 
     def initialize_registration_state(self, reference, moving, parameters, rank, device):
         """initialize metric-owned state for a registration run.
@@ -83,7 +83,8 @@ class RegistrationMetric:
         """sample mappings, mask their shared valid region, and compute loss.
 
         metrics own any further spatial sampling or patching. LoCoR overrides
-        this to evaluate Gaussian windows directly from its mappings.
+        this to evaluate Gaussian windows directly from its mappings. returns
+        loss and patch count.
         """
         _ = direction_index, reference_image_parameters, similarity_coordinates
         fixed, warped_moving, valid_mask = self._sample_image_pair_and_valid_mask(
@@ -107,7 +108,7 @@ class RegistrationMetric:
         retain_graph,
     ):
         """backpropagate one weighted loss computed from sampled mappings."""
-        loss = self.sampled_masked_loss(
+        loss, patch_count = self.sampled_masked_loss(
             direction_index=direction_index,
             reference_initialized=reference_initialized,
             registered_moving=registered_moving,
@@ -115,7 +116,7 @@ class RegistrationMetric:
             similarity_coordinates=similarity_coordinates,
         )
         (weight * loss).backward(retain_graph=retain_graph)
-        return loss.detach()
+        return loss.detach(), patch_count
 
     def _masked_loss(self, fixed, warped_moving, valid_mask):
         return self.loss(fixed * valid_mask, warped_moving * valid_mask)

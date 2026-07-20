@@ -154,7 +154,7 @@ class RecordingMetric(RegistrationMetric):
 
     def loss(self, fixed, warped_moving):
         self.input_shape = fixed.shape
-        return (warped_moving - fixed).square().mean()
+        return (warped_moving - fixed).square().mean(), 1
 
 
 def test_registration_metric_factory_builds_gmi():
@@ -207,17 +207,22 @@ def test_locor_direction_selection_respects_symmetry_override():
 def test_gmi_loss_prefers_identical_images():
     metric = GlobalMutualInformationMetric(_gmi_cfg())
     fixed = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
-    identical_loss = metric.loss(fixed=fixed, warped_moving=fixed)
-    shifted_loss = metric.loss(fixed=fixed, warped_moving=torch.roll(fixed, shifts=1, dims=2))
+    identical_loss, patch_count = metric.loss(fixed=fixed, warped_moving=fixed)
+    shifted_loss, _ = metric.loss(
+        fixed=fixed,
+        warped_moving=torch.roll(fixed, shifts=1, dims=2),
+    )
     assert identical_loss < shifted_loss
+    assert patch_count == 1
 
 
 def test_gmi_loss_backpropagates_to_warped_image():
     metric = GlobalMutualInformationMetric(_gmi_cfg())
     fixed = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
     warped = torch.roll(fixed, shifts=1, dims=2).clone().requires_grad_(True)
-    loss = metric.loss(fixed=fixed, warped_moving=warped)
+    loss, patch_count = metric.loss(fixed=fixed, warped_moving=warped)
     loss.backward()
+    assert patch_count == 1
     assert warped.grad is not None
     assert torch.isfinite(warped.grad).all()
 
@@ -228,16 +233,17 @@ def test_gmi_masked_loss_uses_valid_voxels_only():
     warped = torch.roll(fixed, shifts=1, dims=2)
     valid_mask = torch.zeros_like(fixed, dtype=torch.bool)
     valid_mask[:, :, :2] = True
-    masked_loss = metric._masked_loss(
+    masked_loss, patch_count = metric._masked_loss(
         fixed=fixed,
         warped_moving=warped,
         valid_mask=valid_mask,
     )
-    expected_loss = metric.loss(
+    expected_loss, _ = metric.loss(
         fixed=fixed[valid_mask].reshape(1, 1, -1),
         warped_moving=warped[valid_mask].reshape(1, 1, -1),
     )
     assert torch.allclose(masked_loss, expected_loss)
+    assert patch_count == 1
 
 
 def test_gmi_clamps_small_unit_range_overshoot():
@@ -281,7 +287,7 @@ def test_ssd_multichannel_mode_averages_channels():
     )
     mask = torch.ones((1, 1, 2, 2, 2), dtype=torch.bool)
 
-    loss = metric.sampled_masked_loss(
+    loss, patch_count = metric.sampled_masked_loss(
         direction_index=0,
         reference_initialized=SampledMapping(fixed, mask),
         registered_moving=SampledMapping(warped, mask),
@@ -290,6 +296,7 @@ def test_ssd_multichannel_mode_averages_channels():
     )
 
     assert torch.allclose(loss, torch.tensor(5.0))
+    assert patch_count == 1
 
 
 def test_gmi_multichannel_mode_averages_channels():
@@ -300,7 +307,7 @@ def test_gmi_multichannel_mode_averages_channels():
     warped = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
     mask = torch.ones((1, 1, 3, 3, 3), dtype=torch.bool)
 
-    loss = metric.sampled_masked_loss(
+    loss, patch_count = metric.sampled_masked_loss(
         direction_index=0,
         reference_initialized=SampledMapping(fixed, mask),
         registered_moving=SampledMapping(warped, mask),
@@ -310,6 +317,7 @@ def test_gmi_multichannel_mode_averages_channels():
     loss.backward()
 
     assert torch.isfinite(loss)
+    assert patch_count == 1
     assert torch.isfinite(warped.grad).all()
 
 
@@ -320,10 +328,11 @@ def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad()
     moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
 
     metric.init_fixed(fixed)
-    loss = metric.loss_and_backward(fixed=fixed, warped_moving=moving)
+    loss, patch_count = metric.loss_and_backward(fixed=fixed, warped_moving=moving)
 
     assert len(metric._patch_grid_slices((3, 3, 3), (2, 2, 2))) == 8
     assert model.encode_batch_sizes == [4, 4, 4, 4]
+    assert patch_count == 8
     assert moving.grad is not None
     assert torch.isfinite(moving.grad).all()
 
@@ -339,6 +348,24 @@ def test_deepmi_sliding_window_reuses_fixed_embeddings_for_repeated_loss_calls()
     metric.loss(fixed=fixed, warped_moving=moving)
 
     assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4]
+
+
+def test_deepmi_loss_reports_patch_count():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(),
+        model=CountingEmbeddingModel(),
+    )
+    fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(
+        1, 1, 3, 3, 3
+    )
+    moving = torch.flip(fixed, dims=(2,))
+    metric.init_fixed(fixed)
+
+    _, first_patch_count = metric.loss(fixed=fixed, warped_moving=moving)
+    _, second_patch_count = metric.loss(fixed=fixed, warped_moving=moving)
+
+    assert first_patch_count == 8
+    assert second_patch_count == 8
 
 
 def test_deepmi_cyclic_offsets_partition_dense_effective_stride_grid():
@@ -395,10 +422,10 @@ def test_deepmi_cyclic_offset_cycle_averages_to_dense_objective():
     full_metric.init_fixed(fixed)
     cyclic_metric.init_fixed(fixed)
 
-    full_loss = full_metric.loss(fixed=fixed, warped_moving=moving)
+    full_loss, _ = full_metric.loss(fixed=fixed, warped_moving=moving)
     encode_calls_after_fixed_cache = len(cyclic_model.encode_batch_sizes)
     cyclic_losses = [
-        cyclic_metric.loss(fixed=fixed, warped_moving=moving)
+        cyclic_metric.loss(fixed=fixed, warped_moving=moving)[0]
         for _ in range(8)
     ]
 
@@ -704,9 +731,10 @@ def test_deepmi_random_sampling_encodes_fixed_before_differentiable_moving_batch
     )
 
     metric.init_fixed(fixed)
-    loss = metric.loss(fixed=fixed, warped_moving=moving)
+    loss, patch_count = metric.loss(fixed=fixed, warped_moving=moving)
     loss.backward()
 
+    assert patch_count == 27
     assert model.encode_grad_modes == [False, True] * 7
     assert model.fixed_batch_alive_during_moving_encode == [False] * 7
     assert moving.grad is not None
@@ -764,14 +792,18 @@ def test_deepmi_streamed_backward_matches_full_loss_backward():
     full_metric.init_fixed(fixed)
     streamed_metric.init_fixed(fixed)
 
-    full_loss = full_metric.loss(fixed=fixed, warped_moving=full_moving)
+    full_loss, full_patch_count = full_metric.loss(
+        fixed=fixed,
+        warped_moving=full_moving,
+    )
     full_loss.backward()
-    streamed_loss = streamed_metric.loss_and_backward(
+    streamed_loss, streamed_patch_count = streamed_metric.loss_and_backward(
         fixed=fixed,
         warped_moving=streamed_moving,
     )
 
     assert torch.allclose(streamed_loss, full_loss.detach())
+    assert streamed_patch_count == full_patch_count
     assert torch.allclose(streamed_scale.grad, full_scale.grad)
 
 

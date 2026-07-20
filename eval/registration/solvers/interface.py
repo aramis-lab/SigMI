@@ -12,5 +12,7 @@ class RegistrationSolver:
         `step` and `loss`, so visualization and logging stay solver-agnostic.
         return values must also include `debug_warped`, a list of rows with
         `step` and `warped_moving`, for configured optimization-step snapshots.
+        `mean_original_resolution_patch_count` reports the mean patch count
+        returned by metric calls in the solver's full-resolution stage.
         """
         raise NotImplementedError

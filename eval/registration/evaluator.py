@@ -55,7 +55,7 @@ def evaluate_solution(sample, affine):
 def _aggregate(rows):
     assert len(rows) > 0, "registration eval needs at least one sample"
     registration_runtimes = [row["registration_runtime_seconds"] for row in rows]
-    return {
+    results = {
         "num_samples": len(rows),
         "initial_tre_mean_mm": sum(row["initial_tre_mean_mm"] for row in rows)
         / len(rows),
@@ -73,6 +73,11 @@ def _aggregate(rows):
         "registration_runtime_median_seconds": median(registration_runtimes),
         "registration_runtime_total_seconds": sum(registration_runtimes),
     }
+    patch_counts = [row["mean_original_resolution_patch_count"] for row in rows]
+    results["macro_mean_original_resolution_patch_count"] = sum(
+        patch_counts
+    ) / len(patch_counts)
+    return results
 
 
 def _synchronize_registration_device(device):
@@ -140,7 +145,9 @@ def _run_registration_eval(
             f"progress={sample_index + 1}/{len(dataset)} "
             f"metric={metric.name} solver={solver.name} "
             f"unregistered={history[0]['loss']:.6f} final={history[-1]['loss']:.6f} "
-            f"runtime_seconds={registration_runtime_seconds:.3f}"
+            f"runtime_seconds={registration_runtime_seconds:.3f} "
+            f"mean_original_resolution_patch_count="
+            f"{solution['mean_original_resolution_patch_count']:.3f}"
         )
         metric_sample = dict(sample)
         if "estimated_landmarks" in solution:
@@ -166,6 +173,9 @@ def _run_registration_eval(
             "tre_median_improvement_mm": initial_metrics["tre_median_mm"]
             - metrics["tre_median_mm"],
             "final_loss": solution["history"][-1]["loss"],
+            "mean_original_resolution_patch_count": solution[
+                "mean_original_resolution_patch_count"
+            ],
         }
         rows.append(row)
         if local_dir is not None:
@@ -186,6 +196,13 @@ def _run_registration_eval(
             write_json(sample_dir / "history.json", solution["history"])
 
     results = _aggregate(rows)
+    logger.info(
+        f"Registration summary samples={results['num_samples']} "
+        f"tre_mean_mm={results['tre_mean_mm']:.6f} "
+        f"runtime_mean_seconds={results['registration_runtime_mean_seconds']:.3f} "
+        f"macro_mean_original_resolution_patch_count="
+        f"{results['macro_mean_original_resolution_patch_count']:.3f}"
+    )
     if local_dir is not None:
         write_json(local_dir / "results.json", results)
         write_json(

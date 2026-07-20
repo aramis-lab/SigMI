@@ -9,12 +9,14 @@ class IdentitySolver(RegistrationSolver):
         affine = sample["initial_affine"].clone()
         warped = warp_image(sample["moving"], affine)
         metric.init_fixed(sample["fixed"])
-        loss = metric.loss(sample["fixed"], warped)
-        return {
+        loss, patch_count = metric.loss(sample["fixed"], warped)
+        solution = {
             "affine": affine.detach().cpu(),
             "warped_moving": warped.detach().cpu(),
             "history": [{"step": 0, "loss": float(loss.detach().cpu())}],
             "debug_warped": [
                 {"step": 0, "warped_moving": warped.detach().cpu()},
             ],
+            "mean_original_resolution_patch_count": patch_count,
         }
+        return solution

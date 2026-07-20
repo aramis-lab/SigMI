@@ -18,7 +18,8 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 
-METRIC_NAME = "val/auroc"
+AUROC_METRIC_NAME = "val/auroc"
+REGISTRATION_METRIC_NAME = "val/registration_tre_mean_mm"
 OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
 RESULTS_DIR_NAME = "mr_results"
 TIMESTAMP_RE = re.compile(r"^\[(?P<timestamp>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}),\d+\]")
@@ -49,6 +50,10 @@ class RunAnalysis:
     max_step: int | None
     last_value: float | None
     last_step: int | None
+    min_registration_tre: float | None
+    min_registration_tre_step: int | None
+    last_registration_tre: float | None
+    last_registration_tre_step: int | None
 
 
 @dataclass
@@ -164,18 +169,33 @@ def _load_config(run_dir):
 
 def _read_metric_points(run_dir):
     metrics_path = run_dir / "csv" / "metrics.csv"
+    empty_columns = [
+        "step",
+        AUROC_METRIC_NAME,
+        REGISTRATION_METRIC_NAME,
+        "wall_time_hours",
+    ]
     if not metrics_path.exists():
-        return "missing csv", pd.DataFrame(columns=["step", METRIC_NAME, "wall_time_hours"])
+        return "missing csv", pd.DataFrame(columns=empty_columns)
 
     df = pd.read_csv(metrics_path)
-    if METRIC_NAME not in df.columns:
-        return f"missing {METRIC_NAME}", pd.DataFrame(columns=["step", METRIC_NAME, "wall_time_hours"])
+    if AUROC_METRIC_NAME not in df.columns:
+        return f"missing {AUROC_METRIC_NAME}", pd.DataFrame(columns=empty_columns)
 
-    points = df[["step", METRIC_NAME]].dropna()
+    metric_columns = ["step", AUROC_METRIC_NAME]
+    if REGISTRATION_METRIC_NAME in df.columns:
+        metric_columns.append(REGISTRATION_METRIC_NAME)
+    points = df[metric_columns].dropna(subset=["step", AUROC_METRIC_NAME])
     if len(points) == 0:
-        return f"no {METRIC_NAME} rows yet", pd.DataFrame(columns=["step", METRIC_NAME, "wall_time_hours"])
+        return f"no {AUROC_METRIC_NAME} rows yet", pd.DataFrame(columns=empty_columns)
 
-    points = points.astype({"step": int, METRIC_NAME: float})
+    points = points.astype({"step": int, AUROC_METRIC_NAME: float})
+    if REGISTRATION_METRIC_NAME not in points.columns:
+        points[REGISTRATION_METRIC_NAME] = float("nan")
+    else:
+        points[REGISTRATION_METRIC_NAME] = points[
+            REGISTRATION_METRIC_NAME
+        ].astype(float)
     wall_times = _wall_times_by_step(run_dir)
     points["wall_time_hours"] = points["step"].map(wall_times)
     return "ok", points
@@ -318,13 +338,36 @@ def _analyze_runs(run_dirs):
             max_step = None
             last_value = None
             last_step = None
+            min_registration_tre = None
+            min_registration_tre_step = None
+            last_registration_tre = None
+            last_registration_tre_step = None
         else:
-            max_row = points.loc[points[METRIC_NAME].idxmax()]
+            max_row = points.loc[points[AUROC_METRIC_NAME].idxmax()]
             last_row = points.iloc[-1]
-            max_value = float(max_row[METRIC_NAME])
+            max_value = float(max_row[AUROC_METRIC_NAME])
             max_step = int(max_row["step"])
-            last_value = float(last_row[METRIC_NAME])
+            last_value = float(last_row[AUROC_METRIC_NAME])
             last_step = int(last_row["step"])
+            registration_points = points.dropna(subset=[REGISTRATION_METRIC_NAME])
+            if len(registration_points) == 0:
+                min_registration_tre = None
+                min_registration_tre_step = None
+                last_registration_tre = None
+                last_registration_tre_step = None
+            else:
+                min_registration_row = registration_points.loc[
+                    registration_points[REGISTRATION_METRIC_NAME].idxmin()
+                ]
+                last_registration_row = registration_points.iloc[-1]
+                min_registration_tre = float(
+                    min_registration_row[REGISTRATION_METRIC_NAME]
+                )
+                min_registration_tre_step = int(min_registration_row["step"])
+                last_registration_tre = float(
+                    last_registration_row[REGISTRATION_METRIC_NAME]
+                )
+                last_registration_tre_step = int(last_registration_row["step"])
 
         analyses.append(
             RunAnalysis(
@@ -340,22 +383,26 @@ def _analyze_runs(run_dirs):
                 max_step=max_step,
                 last_value=last_value,
                 last_step=last_step,
+                min_registration_tre=min_registration_tre,
+                min_registration_tre_step=min_registration_tre_step,
+                last_registration_tre=last_registration_tre,
+                last_registration_tre_step=last_registration_tre_step,
             )
         )
 
     return analyses
 
 
-def _plot_auroc(analyses, path, x_column, title, x_label):
+def _plot_metric(analyses, path, x_column, metric_name, title, x_label):
     fig, ax = plt.subplots(figsize=(12, 7))
     plotted = False
     for analysis in analyses:
-        points = analysis.points.dropna(subset=[x_column, METRIC_NAME])
+        points = analysis.points.dropna(subset=[x_column, metric_name])
         if len(points) == 0:
             continue
         ax.plot(
             points[x_column],
-            points[METRIC_NAME],
+            points[metric_name],
             marker="o",
             linewidth=1.5,
             markersize=3,
@@ -365,7 +412,7 @@ def _plot_auroc(analyses, path, x_column, title, x_label):
 
     ax.set_title(title)
     ax.set_xlabel(x_label)
-    ax.set_ylabel(METRIC_NAME)
+    ax.set_ylabel(metric_name)
     ax.grid(True, alpha=0.3)
     if plotted:
         ax.legend(fontsize=8)
@@ -387,6 +434,13 @@ def _summary_rows(analyses):
             "max_val_auroc_step": analysis.max_step,
             "last_val_auroc": analysis.last_value,
             "last_val_auroc_step": analysis.last_step,
+            "n_registration_tre_points": analysis.points[
+                REGISTRATION_METRIC_NAME
+            ].notna().sum(),
+            "min_registration_tre_mean_mm": analysis.min_registration_tre,
+            "min_registration_tre_mean_mm_step": analysis.min_registration_tre_step,
+            "last_registration_tre_mean_mm": analysis.last_registration_tre,
+            "last_registration_tre_mean_mm_step": analysis.last_registration_tre_step,
         }
         for analysis in analyses
     ]
@@ -397,12 +451,24 @@ def _best_rows(summary_df):
         return pd.DataFrame()
 
     metrics = [
-        ("best max val/auroc", "max_val_auroc", False),
-        ("best latest val/auroc", "last_val_auroc", False),
-        ("most validation points", "n_val_auroc_points", False),
+        ("best max val/auroc", "max_val_auroc", False, "max_val_auroc_step"),
+        ("best latest val/auroc", "last_val_auroc", False, "last_val_auroc_step"),
+        (
+            "best min registration TRE",
+            "min_registration_tre_mean_mm",
+            True,
+            "min_registration_tre_mean_mm_step",
+        ),
+        (
+            "best latest registration TRE",
+            "last_registration_tre_mean_mm",
+            True,
+            "last_registration_tre_mean_mm_step",
+        ),
+        ("most validation points", "n_val_auroc_points", False, "last_val_auroc_step"),
     ]
     rows = []
-    for name, column, ascending in metrics:
+    for name, column, ascending, step_column in metrics:
         candidates = summary_df.dropna(subset=[column]).sort_values(
             column, ascending=ascending
         )
@@ -414,9 +480,7 @@ def _best_rows(summary_df):
                 "criterion": name,
                 "label": row["label"],
                 "value": row[column],
-                "step": row["max_val_auroc_step"]
-                if column == "max_val_auroc"
-                else row["last_val_auroc_step"],
+                "step": row[step_column],
             }
         )
     return pd.DataFrame(rows)
@@ -490,6 +554,12 @@ def _write_report(output_dir, selections, analyses, summary_df, config_diff_df):
         "",
         "![validation auroc by wall time](auroc_curves_wall_time.png)",
         "",
+        "## Registration Performance",
+        "",
+        "![registration TRE by step](registration_tre_curves.png)",
+        "",
+        "![registration TRE by wall time](registration_tre_curves_wall_time.png)",
+        "",
         "## Best So Far",
         "",
         _markdown_table(best_df) if len(best_df) > 0 else "No AUROC values yet.",
@@ -508,6 +578,8 @@ def _write_report(output_dir, selections, analyses, summary_df, config_diff_df):
         "",
         "- [AUROC by step](auroc_curves.png)",
         "- [AUROC by wall time](auroc_curves_wall_time.png)",
+        "- [registration TRE by step](registration_tre_curves.png)",
+        "- [registration TRE by wall time](registration_tre_curves_wall_time.png)",
         "",
         "## CSV Exports",
         "",
@@ -530,18 +602,36 @@ def main():
     analyses = _analyze_runs(run_dirs)
     assert len(analyses) > 0, f"no run directories found in {args.run_ids}"
 
-    _plot_auroc(
+    _plot_metric(
         analyses,
         results_dir / "auroc_curves.png",
         x_column="step",
+        metric_name=AUROC_METRIC_NAME,
         title="validation auroc by step",
         x_label="global step",
     )
-    _plot_auroc(
+    _plot_metric(
         analyses,
         results_dir / "auroc_curves_wall_time.png",
         x_column="wall_time_hours",
+        metric_name=AUROC_METRIC_NAME,
         title="validation auroc by wall time",
+        x_label="elapsed wall time from run log start (hours)",
+    )
+    _plot_metric(
+        analyses,
+        results_dir / "registration_tre_curves.png",
+        x_column="step",
+        metric_name=REGISTRATION_METRIC_NAME,
+        title="registration TRE by step",
+        x_label="global step",
+    )
+    _plot_metric(
+        analyses,
+        results_dir / "registration_tre_curves_wall_time.png",
+        x_column="wall_time_hours",
+        metric_name=REGISTRATION_METRIC_NAME,
+        title="registration TRE by wall time",
         x_label="elapsed wall time from run log start (hours)",
     )
 

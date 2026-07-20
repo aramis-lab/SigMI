@@ -1,3 +1,4 @@
+from math import prod
 from typing import Sequence
 
 from composable_mapping import (
@@ -119,7 +120,7 @@ class LocorMetric(RegistrationMetric):
             reference_image_parameters,
         )
         with no_sampling_cache():
-            return local_least_squares_error(
+            loss = local_least_squares_error(
                 samplable_volume(
                     features_moving,
                     mask=registered_moving_mask,
@@ -135,3 +136,4 @@ class LocorMetric(RegistrationMetric):
                 regularization=reference_image_parameters.matrix_solve_epsilon,
                 eps=reference_image_parameters.similarity_logarithm_epsilon,
             ).mean()
+        return loss, prod(similarity_coordinates.spatial_shape)

@@ -34,6 +34,7 @@ class TorchAffineSolver(RegistrationSolver):
             )
         optimizer = torch.optim.Adam(optimizer_params)
         history = []
+        patch_counts = []
         debug_warped = []
         debug_steps = {
             int(v) for v in self.registration_cfg.visualization.step_indices
@@ -48,7 +49,8 @@ class TorchAffineSolver(RegistrationSolver):
             affine = identity.clone()
             affine[:3] = affine[:3] + delta
             warped = warp_image(moving, affine)
-            loss = metric.loss_and_backward(fixed, warped)
+            loss, patch_count = metric.loss_and_backward(fixed, warped)
+            patch_counts.append(patch_count)
             reg_loss = solver_cfg.affine_regularization * delta.square().mean()
             total_loss = loss + reg_loss
             reg_loss.backward()
@@ -74,11 +76,12 @@ class TorchAffineSolver(RegistrationSolver):
                 )
             progress.set_postfix(loss=f"{row['loss']:.4f}")
 
+        mean_patch_count = sum(patch_counts) / len(patch_counts)
         affine = identity.clone()
         affine[:3] = affine[:3] + delta.detach()
         warped = warp_image(moving, affine)
         with torch.no_grad():
-            final_loss = metric.loss(fixed, warped)
+            final_loss, _ = metric.loss(fixed, warped)
             final_reg_loss = (
                 solver_cfg.affine_regularization * delta.detach().square().mean()
             )
@@ -90,9 +93,11 @@ class TorchAffineSolver(RegistrationSolver):
                 "total_loss": float(final_total_loss.detach().cpu()),
             }
         )
-        return {
+        solution = {
             "affine": affine.detach().cpu(),
             "warped_moving": warped.detach().cpu(),
             "history": history,
             "debug_warped": debug_warped,
+            "mean_original_resolution_patch_count": mean_patch_count,
         }
+        return solution

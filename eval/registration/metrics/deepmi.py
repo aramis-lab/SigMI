@@ -151,13 +151,13 @@ class DeepMIMetric(RegistrationMetric):
                 cache_key=cache_key,
                 retain_graph=retain_graph,
             )
-        loss = self._resize_loss(
+        loss, patch_count = self._resize_loss(
             fixed=fixed,
             warped_moving=warped_moving,
             cache_key=cache_key,
         )
         (weight * loss).backward(retain_graph=retain_graph)
-        return loss.detach()
+        return loss.detach(), patch_count
 
     def sampled_masked_loss_and_backward(
         self,
@@ -177,6 +177,7 @@ class DeepMIMetric(RegistrationMetric):
         reference_values = self._selected_mapping_channels(reference_values)
         registered_values = self._selected_mapping_channels(registered_values)
         channel_losses = []
+        channel_patch_counts = []
         n_channels = reference_values.shape[1]
         for channel_index in range(n_channels):
             fixed = None
@@ -185,16 +186,19 @@ class DeepMIMetric(RegistrationMetric):
                 fixed = fixed * valid_mask.to(reference_values.dtype)
             warped_moving = registered_values[:, channel_index : channel_index + 1]
             warped_moving = warped_moving * valid_mask.to(registered_values.dtype)
-            channel_losses.append(
-                self.loss_and_backward(
-                    fixed=fixed,
-                    warped_moving=warped_moving,
-                    weight=weight / n_channels,
-                    cache_key=(direction_index, channel_index),
-                    retain_graph=retain_graph or channel_index + 1 < n_channels,
-                )
+            channel_loss, patch_count = self.loss_and_backward(
+                fixed=fixed,
+                warped_moving=warped_moving,
+                weight=weight / n_channels,
+                cache_key=(direction_index, channel_index),
+                retain_graph=retain_graph or channel_index + 1 < n_channels,
             )
-        return torch.stack(channel_losses).mean()
+            channel_losses.append(channel_loss)
+            channel_patch_counts.append(patch_count)
+        return (
+            torch.stack(channel_losses).mean(),
+            sum(channel_patch_counts) / len(channel_patch_counts),
+        )
 
     def _resize_loss(self, fixed, warped_moving, cache_key):
         moving_patch = self._model_patch(warped_moving)
@@ -204,22 +208,27 @@ class DeepMIMetric(RegistrationMetric):
                 cache_key=cache_key,
             )
             moving_emb = self._embedding(moving_patch)
-            return self._embedding_loss(
+            loss = self._embedding_loss(
                 fixed_emb=self.fixed_cache[cache_key]["embeddings"],
                 moving_emb=moving_emb,
             )
+            return loss, 1
         fixed_patch = self._model_patch(fixed)
-        return self._patch_loss(fixed_patch=fixed_patch, moving_patch=moving_patch)
+        loss = self._patch_loss(fixed_patch=fixed_patch, moving_patch=moving_patch)
+        return loss, 1
 
     def _patch_aggregate_loss(self, fixed, warped_moving, cache_key):
         loss = warped_moving.new_tensor(0.0)
-        for batch_loss, batch_weight, _ in self._patch_aggregate_batch_losses(
+        patch_count = 0
+        batch_losses = self._patch_aggregate_batch_losses(
             fixed=fixed,
             warped_moving=warped_moving,
             cache_key=cache_key,
-        ):
+        )
+        for batch_loss, batch_weight, _, batch_patch_count in batch_losses:
             loss = loss + batch_loss * batch_weight
-        return loss
+            patch_count += batch_patch_count
+        return loss, patch_count
 
     def _patch_aggregate_loss_and_backward(
         self,
@@ -230,7 +239,13 @@ class DeepMIMetric(RegistrationMetric):
         retain_graph,
     ):
         detached_loss = warped_moving.new_tensor(0.0)
-        for batch_loss, batch_weight, is_last_batch in self._patch_aggregate_batch_losses(
+        patch_count = 0
+        for (
+            batch_loss,
+            batch_weight,
+            is_last_batch,
+            batch_patch_count,
+        ) in self._patch_aggregate_batch_losses(
             fixed=fixed,
             warped_moving=warped_moving,
             cache_key=cache_key,
@@ -239,7 +254,8 @@ class DeepMIMetric(RegistrationMetric):
                 retain_graph=retain_graph or not is_last_batch
             )
             detached_loss = detached_loss + batch_loss.detach() * batch_weight
-        return detached_loss
+            patch_count += batch_patch_count
+        return detached_loss, patch_count
 
     def _patch_aggregate_batch_losses(self, fixed, warped_moving, cache_key):
         if fixed is not None:
@@ -342,7 +358,12 @@ class DeepMIMetric(RegistrationMetric):
                     fixed_patch=fixed_batch,
                     moving_patch=moving_batch,
                 )
-            yield batch_loss, batch_weight * phase["objective_scale"], is_last_batch
+            yield (
+                batch_loss,
+                batch_weight * phase["objective_scale"],
+                is_last_batch,
+                len(batch_slices),
+            )
 
     def _patch_loss(self, fixed_patch, moving_patch):
         architecture = self.model.architecture

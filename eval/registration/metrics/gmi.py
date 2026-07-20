@@ -41,7 +41,7 @@ class GlobalMutualInformationMetric(RegistrationMetric):
     def loss(self, fixed, warped_moving):
         fixed = _clamp_unit_range(fixed)
         warped_moving = _clamp_unit_range(warped_moving)
-        return self.loss_fn(warped_moving, fixed)
+        return self.loss_fn(warped_moving, fixed), 1
 
     def _masked_loss(self, fixed, warped_moving, valid_mask):
         assert fixed.shape == warped_moving.shape, "GMI fixed and moving shapes must match"
@@ -64,5 +64,9 @@ class GlobalMutualInformationMetric(RegistrationMetric):
                 warped_valid = (warped_valid - warped_valid.amin()) / (
                     warped_valid.amax() - warped_valid.amin()
                 )
-            channel_losses.append(self.loss(fixed=fixed_valid, warped_moving=warped_valid))
-        return torch.stack(channel_losses).mean()
+            channel_loss, _ = self.loss(
+                fixed=fixed_valid,
+                warped_moving=warped_valid,
+            )
+            channel_losses.append(channel_loss)
+        return torch.stack(channel_losses).mean(), 1

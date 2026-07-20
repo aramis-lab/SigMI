@@ -32,6 +32,7 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
             "tre_mean_improvement_mm": 4.0,
             "tre_median_improvement_mm": 3.0,
             "registration_runtime_seconds": 2.0,
+            "mean_original_resolution_patch_count": 10.0,
         },
         {
             "initial_tre_mean_mm": 14.0,
@@ -41,6 +42,7 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
             "tre_mean_improvement_mm": 7.0,
             "tre_median_improvement_mm": 4.0,
             "registration_runtime_seconds": 5.0,
+            "mean_original_resolution_patch_count": 14.0,
         },
     ]
 
@@ -56,6 +58,7 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_median_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
+    assert results["macro_mean_original_resolution_patch_count"] == 12.0
 
 
 class _Dataset:
@@ -95,6 +98,7 @@ class _Solver:
             "warped_moving": None,
             "history": [{"step": 0, "loss": 1.0}],
             "debug_warped": [],
+            "mean_original_resolution_patch_count": 12.0,
         }
 
 
@@ -145,7 +149,9 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         with metrics_path.open() as f:
             metrics = json.load(f)
         assert metrics["registration_runtime_seconds"] == runtime
+        assert metrics["mean_original_resolution_patch_count"] == 12.0
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
+    assert results["macro_mean_original_resolution_patch_count"] == 12.0
     assert model.training
     assert all(parameter.requires_grad for parameter in model.parameters())
