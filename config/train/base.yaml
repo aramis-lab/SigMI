@@ -50,6 +50,14 @@ optimizer:
     lr: 1e-4
     weight_decay: 1e-5
 
+lr_scheduler:
+  type: none
+  interval: step
+  frequency: 1
+  kwargs:
+    T_max: ${train.trainer_kwargs.max_steps}
+    eta_min: 1e-6
+
 loss:
   discriminator_ce:
     weight: 1.0
@@ -115,7 +123,7 @@ registration:
     registration_synthetic:
       split: val
       transform_types: ["deformable"]
-      n_samples: 3
+      n_samples: 10
 
   metric:
     loss_mode: sliding_window

@@ -1,0 +1,5 @@
+# @package _global_
+
+discriminator:
+  encoder:
+    type: resnet10

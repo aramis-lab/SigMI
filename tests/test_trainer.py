@@ -5,6 +5,8 @@ from omegaconf import OmegaConf
 from train.trainer import (
     DiscriminatorTrainer,
     _bce_with_logits_loss,
+    _build_lr_scheduler,
+    _build_optimizer,
     _build_pairs,
     _scale_variable_microbatch_loss,
     _symmetric_group_infonce_loss,
@@ -102,6 +104,15 @@ def _trainer_cfg(
                         "lr": 1e-4,
                     },
                 },
+                "lr_scheduler": {
+                    "type": "none",
+                    "interval": "step",
+                    "frequency": 1,
+                    "kwargs": {
+                        "T_max": 10,
+                        "eta_min": 1e-6,
+                    },
+                },
                 "loss": {
                     "discriminator_ce": {
                         "weight": discriminator_ce_weight,
@@ -120,6 +131,49 @@ def _trainer_cfg(
             }
         }
     )
+
+
+def test_build_optimizer_supports_adamw_with_high_weight_decay():
+    parameter = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer_cfg = OmegaConf.create(
+        {
+            "type": "adamw",
+            "kwargs": {
+                "lr": 1e-4,
+                "weight_decay": 0.1,
+            },
+        }
+    )
+
+    optimizer = _build_optimizer(optimizer_cfg, [parameter])
+
+    assert isinstance(optimizer, torch.optim.AdamW)
+    assert optimizer.param_groups[0]["lr"] == pytest.approx(1e-4)
+    assert optimizer.param_groups[0]["weight_decay"] == pytest.approx(0.1)
+
+
+def test_build_lr_scheduler_supports_stepwise_cosine_annealing():
+    parameter = torch.nn.Parameter(torch.tensor(1.0))
+    optimizer = torch.optim.Adam([parameter], lr=1e-4)
+    scheduler_cfg = OmegaConf.create(
+        {
+            "type": "cosine_annealing",
+            "interval": "step",
+            "frequency": 1,
+            "kwargs": {
+                "T_max": 10,
+                "eta_min": 1e-6,
+            },
+        }
+    )
+
+    scheduler = _build_lr_scheduler(scheduler_cfg, optimizer)
+    for _ in range(10):
+        optimizer.step()
+        scheduler.step()
+
+    assert isinstance(scheduler, torch.optim.lr_scheduler.CosineAnnealingLR)
+    assert scheduler.get_last_lr()[0] == pytest.approx(1e-6)
 
 
 def test_build_pairs_supports_multiple_negative_indices():

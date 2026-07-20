@@ -28,6 +28,27 @@ from utils.spacing import spacing_to_name
 logger = logging.getLogger(__name__)
 
 
+def _build_optimizer(optimizer_cfg, parameters):
+    """build the configured optimizer for discriminator parameters."""
+    if optimizer_cfg.type == "adam":
+        return torch.optim.Adam(parameters, **optimizer_cfg.kwargs)
+    if optimizer_cfg.type == "adamw":
+        return torch.optim.AdamW(parameters, **optimizer_cfg.kwargs)
+    raise ValueError(f"Unsupported optimizer type: {optimizer_cfg.type}")
+
+
+def _build_lr_scheduler(lr_scheduler_cfg, optimizer):
+    """build the optional learning-rate schedule around an optimizer."""
+    if lr_scheduler_cfg.type == "none":
+        return None
+    if lr_scheduler_cfg.type == "cosine_annealing":
+        return torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer,
+            **lr_scheduler_cfg.kwargs,
+        )
+    raise ValueError(f"Unsupported lr scheduler type: {lr_scheduler_cfg.type}")
+
+
 def _build_pairs(left, right, neg_indices):
     """
     first B samples are positive, stay as they are.
@@ -706,9 +727,21 @@ class DiscriminatorTrainer(L.LightningModule):
             )
 
     def configure_optimizers(self):
-        if self.cfg.train.optimizer.type == "adam":
-            return torch.optim.Adam(
-                self.discriminator.parameters(),
-                **self.cfg.train.optimizer.kwargs,
-            )
-        raise ValueError(f"Unsupported optimizer type: {self.cfg.train.optimizer.type}")
+        optimizer = _build_optimizer(
+            optimizer_cfg=self.cfg.train.optimizer,
+            parameters=self.discriminator.parameters(),
+        )
+        lr_scheduler = _build_lr_scheduler(
+            lr_scheduler_cfg=self.cfg.train.lr_scheduler,
+            optimizer=optimizer,
+        )
+        if lr_scheduler is None:
+            return optimizer
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {
+                "scheduler": lr_scheduler,
+                "interval": self.cfg.train.lr_scheduler.interval,
+                "frequency": self.cfg.train.lr_scheduler.frequency,
+            },
+        }

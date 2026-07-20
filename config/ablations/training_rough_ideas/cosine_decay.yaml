@@ -1,0 +1,5 @@
+# @package _global_
+
+train:
+  lr_scheduler:
+    type: cosine_annealing
