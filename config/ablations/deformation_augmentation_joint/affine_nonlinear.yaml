@@ -1,0 +1,10 @@
+# @package _global_
+
+train:
+  data:
+    processing:
+      deformation_augmentation_joint:
+        affine:
+          enabled: true
+        non_linear:
+          enabled: true
