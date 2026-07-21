@@ -6,8 +6,7 @@ import torch
 import torch.nn.functional as F
 
 
-def load_native_nifti_tensor(path):
-    """load one 3d nifti at native voxel shape with training-style intensity scale."""
+def _load_native_nifti(path):
     image = nib.load(Path(path))
     array = image.get_fdata(dtype=np.float32)
     tensor = torch.from_numpy(array).permute(2, 1, 0)[None, None]
@@ -17,7 +16,23 @@ def load_native_nifti_tensor(path):
         dtype=torch.float32,
     )
     nifti_affine = torch.from_numpy(np.asarray(image.affine, dtype=np.float64))
+    return tensor, spacing_xyz, nifti_affine
+
+
+def load_native_nifti_tensor(path):
+    """load one 3d nifti at native voxel shape with training-style intensity scale."""
+    tensor, spacing_xyz, nifti_affine = _load_native_nifti(path)
     return _scale_to_unit_range(tensor).float(), spacing_xyz, nifti_affine
+
+
+def load_native_nifti_mask(path, mask_format):
+    """load one native nifti as the configured binary foreground mask."""
+    tensor, _, _ = _load_native_nifti(path)
+    if mask_format == "nonzero_labelmap":
+        return tensor != 0
+    if mask_format == "nonzero_intensity":
+        return tensor > 0
+    raise ValueError(f"Unsupported registration mask format: {mask_format}")
 
 
 def _scale_to_unit_range(tensor):

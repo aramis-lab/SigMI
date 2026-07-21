@@ -3,6 +3,7 @@ defaults:
   - _self_
 
 n_samples: null # use all samples from split
+patch_size: [32, 32, 32]
 
 include_edge_patches: true
 

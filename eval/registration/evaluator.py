@@ -5,10 +5,11 @@ from time import perf_counter
 import torch
 from tqdm import tqdm
 
+from data.registration import ensure_registration_dataset
 from eval.registration.datasets import RegistrationManifestDataset
 from eval.registration.metrics import build_metric
 from eval.registration.solvers import build_solver
-from eval.registration.transforms import transform_points, tre_mm
+from data.registration_transforms import transform_points, tre_mm
 from eval.registration.visualization import (
     save_loss_curve,
     save_registration_slice,
@@ -109,12 +110,18 @@ def _restore_registration_model(model, state):
 
 def _run_registration_eval(
     registration_cfg,
-    dataset_cfg,
+    data_cfg,
+    seed,
     device,
     model,
     output_dir,
 ):
-    dataset = RegistrationManifestDataset(dataset_cfg)
+    dataset_path = ensure_registration_dataset(
+        data_cfg,
+        seed=seed,
+        split=registration_cfg.dataset.split,
+    )
+    dataset = RegistrationManifestDataset(dataset_path, registration_cfg.dataset)
     model_state = _prepare_registration_model(model)
     metric = build_metric(registration_cfg.metric, model=model)
     solver = build_solver(registration_cfg=registration_cfg, device=device)
@@ -216,7 +223,8 @@ def _run_registration_eval(
 
 def run_registration_eval(
     registration_cfg,
-    dataset_cfg,
+    data_cfg,
+    seed,
     device,
     model,
     output_dir,
@@ -225,7 +233,8 @@ def run_registration_eval(
     with torch.inference_mode(False), torch.enable_grad():
         return _run_registration_eval(
             registration_cfg=registration_cfg,
-            dataset_cfg=dataset_cfg,
+            data_cfg=data_cfg,
+            seed=seed,
             device=device,
             model=model,
             output_dir=output_dir,

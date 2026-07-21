@@ -61,7 +61,8 @@ def main(cfg):
         )
         run_registration_eval(
             registration_cfg=cfg.eval.registration,
-            dataset_cfg=cfg.eval.registration.data.registration_synthetic,
+            data_cfg=cfg.eval.registration.data,
+            seed=cfg.seed,
             device=cfg.device,
             model=model,
             output_dir=registration_output_dir,

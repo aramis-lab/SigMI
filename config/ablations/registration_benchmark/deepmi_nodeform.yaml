@@ -6,9 +6,8 @@ defaults:
 
 eval:
   registration:
-    data:
-      registration_synthetic:
-        transform_types: ["deformable"]
+    dataset:
+      transform_types: ["deformable"]
     metric:
       loss_mode: sliding_window
       embedding_score: cosine

@@ -17,9 +17,38 @@ def test_registration_eval_defaults_to_upenn():
     OmegaConf.resolve(cfg)
 
     assert cfg.eval.registration.data.name == "upenn-gbm"
-    assert cfg.eval.registration.data.registration_synthetic.output_dir.endswith(
-        "/registration_synthetic/upenn-gbm/val"
+    assert cfg.eval.registration.data.registration.output_dir.endswith(
+        "/registration_data/upenn-gbm"
     )
+    assert cfg.eval.registration.data.preprocessing.foreground_mask.enabled is False
+
+
+def test_skullstripped_upenn_registration_config_only_enables_foreground_masking():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=upenn-gbm-skullstripped",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    data_cfg = cfg.eval.registration.data
+    gen_cfg = data_cfg.registration
+    assert data_cfg.name == "upenn-gbm-skullstripped"
+    assert data_cfg.materialization.output_dir.endswith(
+        "/materialized_data/upenn-gbm-skullstripped"
+    )
+    assert gen_cfg.output_dir.endswith(
+        "/registration_data/upenn-gbm-skullstripped"
+    )
+    assert data_cfg.preprocessing.foreground_mask.enabled is True
+    assert gen_cfg.transform_types == ["rigid", "affine", "deformable"]
+    assert gen_cfg.n_samples is None
+    assert gen_cfg.n_landmarks == 256
+    assert gen_cfg.seed == 7142
 
 
 def test_registration_aggregate_includes_initial_and_improvement_tre():
@@ -62,8 +91,8 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
 
 
 class _Dataset:
-    def __init__(self, cfg):
-        _ = cfg
+    def __init__(self, path, selection_cfg):
+        _ = path, selection_cfg
         self.samples = [
             {
                 "sample_id": "sample_0",
@@ -110,13 +139,23 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         metric=SimpleNamespace(name="test_metric"),
         solver=SimpleNamespace(name="test_solver"),
         visualization=SimpleNamespace(max_samples=0),
+        dataset=SimpleNamespace(
+            split="val",
+            transform_types=["deformable"],
+            n_samples=None,
+        ),
     )
-    dataset_cfg = SimpleNamespace()
+    data_cfg = SimpleNamespace()
     metric = SimpleNamespace(name="test_metric")
     model = torch.nn.Linear(1, 1)
     model.train()
     times = iter([10.0, 12.0, 20.0, 25.0])
     monkeypatch.setattr(evaluator, "RegistrationManifestDataset", _Dataset)
+    monkeypatch.setattr(
+        evaluator,
+        "ensure_registration_dataset",
+        lambda data_cfg, seed, split: tmp_path,
+    )
     monkeypatch.setattr(evaluator, "build_metric", lambda metric_cfg, model: metric)
     monkeypatch.setattr(
         evaluator,
@@ -136,7 +175,8 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
 
     results = evaluator.run_registration_eval(
         registration_cfg=registration_cfg,
-        dataset_cfg=dataset_cfg,
+        data_cfg=data_cfg,
+        seed=42,
         device="cpu",
         model=model,
         output_dir=tmp_path / "registration",

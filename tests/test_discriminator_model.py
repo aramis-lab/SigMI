@@ -86,7 +86,7 @@ def _cfg(
             }
         }
     )
-    cfg.train.data = cfg.data
+    cfg.train.data_pipeline = cfg.data.processing
     del cfg.data
     return cfg
 
@@ -195,8 +195,8 @@ def test_siglip_discriminator_uses_learned_scale_and_bias_logits():
 
 def test_siglip_auto_bias_uses_all_negative_group_size():
     cfg = _cfg("densenet121", 16, architecture="siglip")
-    cfg.train.data.processing.neg_construction.mode = "all"
-    cfg.train.data.processing.grouping.group_size = -1
+    cfg.train.data_pipeline.neg_construction.mode = "all"
+    cfg.train.data_pipeline.grouping.group_size = -1
     cfg.train.micro_batch_size = 8
 
     model = Discriminator(cfg)

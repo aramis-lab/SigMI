@@ -1,5 +1,5 @@
 defaults:
-  - processing: default_processing
+  - base
   - _self_
 
 name: remind
@@ -19,9 +19,14 @@ cache:
   dir: ${oc.env:SCRATCH}/cache/remind_us_space
   force_rebuild: false
 
-registration_synthetic:
-  split: ${eval.split}
-  output_dir: ${project_root}/registration_synthetic/${..name}/${.split}
+materialization:
+  output_dir: ${project_root}/materialized_data/${..name}
+  force_overwrite: false
+  extra_keys: [target]
+
+registration:
+  output_dir: ${project_root}/registration_data/${..name}
+  force_overwrite: false
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
   n_landmarks: 256
@@ -35,6 +40,8 @@ registration_synthetic:
   visualization_n_cases: 3
   visualization_landmarks: 16
   visualization_landmark_radius_vox: 2
+  landmark_mask_key: target
+  landmark_mask_format: nonzero_labelmap
 
 splits:
   train: 0.6

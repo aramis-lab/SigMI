@@ -673,7 +673,8 @@ class DiscriminatorTrainer(L.LightningModule):
             )
             results = run_registration_eval(
                 registration_cfg=registration_cfg,
-                dataset_cfg=registration_cfg.data.registration_synthetic,
+                data_cfg=registration_cfg.data,
+                seed=self.cfg.seed,
                 device=self.device,
                 model=self.discriminator,
                 output_dir=artifact_dir,

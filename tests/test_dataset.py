@@ -17,6 +17,7 @@ import os
 import pickle
 import warnings
 from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -35,16 +36,13 @@ from monai_npy.dataset import MemmappedPersistentDataset
 from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
 from data.dataset import (
-    _get_cache_dir,
-    _get_base_ds,
-    _monai_ds_data,
+    _dataset_rows,
     create_metadata,
-    get_train_ds,
-    get_val_ds,
-    get_cbr_ds,
-    get_km_ds,
+    get_persistent_dataset,
 )
-from data.transforms import (
+from eval.datasets import get_cbr_dataset, get_km_dataset
+from train.datasets import get_train_ds, get_val_ds
+from train.data_transforms import (
     AddAllNegativeIndicesB,
     AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
@@ -540,7 +538,7 @@ class TestCorruptCache:
 
 
 def _minimal_cfg(scipy_lazy: bool):
-    return OmegaConf.create(
+    cfg = OmegaConf.create(
         {
             "seed": 0,
             "data": {
@@ -631,7 +629,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "shape": "log_uniform",
                         },
                         "mode": "bilinear",
-                        "padding_mode": "${data.processing.padding.resampling_mode}",
+                        "padding_mode": "${train.data_pipeline.padding.resampling_mode}",
                         "overlap_check": {
                             "threshold": 0.7,
                             "grid_stride": 2,
@@ -656,7 +654,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "translate_range": [1.0, 1.0, 1.0],
                             "scale_range": [0.1, 0.1, 0.1],
                             "mode": "bilinear",
-                            "padding_mode": "${data.processing.padding.resampling_mode}",
+                            "padding_mode": "${train.data_pipeline.padding.resampling_mode}",
                         },
                         "bspline_ffd": {
                             "enabled": False,
@@ -714,6 +712,18 @@ def _minimal_cfg(scipy_lazy: bool):
             },
         }
     )
+    cfg.data.backend = cfg.data.processing.backend
+    cfg.data.preprocessing = {
+        "foreground_mask": {"enabled": False, "source_key": "segmentations"},
+        "crop_foreground": {
+            "enabled": False,
+            "source_key": "segmentations",
+            "margin": 0,
+        },
+    }
+    cfg.train.data_pipeline = cfg.data.processing
+    del cfg.data.processing
+    return cfg
 
 
 def _training_cfg(cfg):
@@ -723,6 +733,7 @@ def _training_cfg(cfg):
 
 def _cbr_cfg(cfg):
     cfg.eval.cbr.data = cfg.data
+    cfg.eval.cbr.patch_size = cfg.train.data_pipeline.patch_size
     return cfg.eval.cbr
 
 
@@ -759,6 +770,7 @@ def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
         {
             "data": {
                 "root_dir": str(tmp_path),
+                "limit_samples": {"train": None},
                 "processing": {
                     "precache": {
                         "crop_foreground": {
@@ -783,11 +795,11 @@ def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
         }
     )
 
-    samples = _monai_ds_data(
-        cfg,
+    samples = _dataset_rows(
+        cfg.data,
         metadata,
         split="train",
-        modalities=["c1", "c2", "segmentations"],
+        modality_keys=["c1", "c2", "segmentations"],
     )
 
     assert set(samples[0]) == {
@@ -800,26 +812,16 @@ def test_crop_foreground_loads_disabled_segmentation_source(tmp_path):
     }
 
 
-def test_base_cache_dir_uses_cropped_and_uncropped_subdirs(tmp_path):
+def test_dataset_cache_dir_is_owned_by_the_data_config(tmp_path):
     cfg = OmegaConf.create(
         {
             "data": {
                 "cache": {"dir": str(tmp_path / "cache")},
-                "processing": {
-                    "precache": {
-                        "crop_foreground": {
-                            "enabled": False,
-                        },
-                    }
-                },
             }
         }
     )
 
-    assert _get_cache_dir(cfg) == tmp_path / "cache" / "uncropped"
-
-    cfg.data.processing.precache.crop_foreground.enabled = True
-    assert _get_cache_dir(cfg) == tmp_path / "cache" / "cropped_foreground"
+    assert Path(cfg.data.cache.dir) == tmp_path / "cache"
 
 
 def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
@@ -861,14 +863,16 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
                 "limit_samples": {"train": None},
-                "processing": {
-                    "backend": {},
-                    "precache": {
-                        "crop_foreground": {
-                            "enabled": True,
-                            "source_key": "segmentations",
-                            "margin": 0,
-                        },
+                "metadata": {"file": str(tmp_path / "metadata.json"), "force_overwrite": False},
+                "preprocessing": {
+                    "foreground_mask": {
+                        "enabled": False,
+                        "source_key": "segmentations",
+                    },
+                    "crop_foreground": {
+                        "enabled": True,
+                        "source_key": "segmentations",
+                        "margin": 0,
                     },
                 },
                 "categories": [
@@ -887,7 +891,8 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
         }
     )
 
-    _get_base_ds(cfg, metadata, split="train")
+    monkeypatch.setattr("data.dataset.ensure_metadata", lambda data_cfg, seed: metadata)
+    get_persistent_dataset(cfg.data, seed=0, split="train")
 
     assert captured["transform_names"] == [
         "LoadImaged",
@@ -949,17 +954,20 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
                 "limit_samples": {"val": None},
-                "processing": {
-                    "backend": {
-                        "scipy_lazy": True,
-                        "resolve_io": "z_slab",
+                "backend": {
+                    "scipy_lazy": True,
+                    "resolve_io": "z_slab",
+                },
+                "metadata": {"file": str(metadata_path), "force_overwrite": False},
+                "preprocessing": {
+                    "foreground_mask": {
+                        "enabled": False,
+                        "source_key": "segmentations",
                     },
-                    "precache": {
-                        "crop_foreground": {
-                            "enabled": True,
-                            "source_key": "segmentations",
-                            "margin": 0,
-                        },
+                    "crop_foreground": {
+                        "enabled": True,
+                        "source_key": "segmentations",
+                        "margin": 0,
                     },
                 },
                 "categories": [
@@ -979,11 +987,8 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
     )
 
     cfg.eval.km.data = cfg.data
-    get_km_ds(
-        cfg.eval.km,
-        metadata_path=metadata_path,
-        split="val",
-    )
+    monkeypatch.setattr("data.dataset.ensure_metadata", lambda data_cfg, seed: metadata)
+    get_km_dataset(cfg.eval.km, seed=0, split="val")
 
     assert captured["data_keys"] == {
         "c1",
@@ -1003,7 +1008,11 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "CropForegroundd",
         "DeleteItemsd",
     ]
-    assert captured["cache_dir"] == tmp_path / "cache" / "cropped_foreground"
+    assert captured["cache_dir"] == (
+        tmp_path
+        / "cache"
+        / "load-c1__c2__segmentations_keep-c1__c2"
+    )
     assert captured["track_meta"] is True
 
 
@@ -1113,8 +1122,12 @@ def _stub_base_ds(monkeypatch):
         {"c1": make_metatensor((1, 16, 16, 16)), "c2": make_metatensor((1, 16, 16, 16))}
     ]
     monkeypatch.setattr(
-        "data.dataset._get_base_ds",
-        lambda cfg, metadata, split: (_ListBaseDataset(base), ["c1", "c2"]),
+        "train.datasets.get_persistent_dataset",
+        lambda data_cfg, seed, split: (_ListBaseDataset(base), ["c1", "c2"]),
+    )
+    monkeypatch.setattr(
+        "eval.datasets.get_persistent_dataset",
+        lambda data_cfg, seed, split: (_ListBaseDataset(base), ["c1", "c2"]),
     )
 
 
@@ -1128,9 +1141,9 @@ def test_train_ds_backend_and_compose_lazy_policy(
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
 
     assert isinstance(ds, BatchTransformDataset)
@@ -1147,9 +1160,9 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
 
     transforms = ds.post_transform.transforms
@@ -1184,15 +1197,15 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
 
 def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.deformation_augmentation_joint.affine.enabled = True
+    cfg.train.data_pipeline.deformation_augmentation_joint.affine.enabled = True
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
 
     transforms = ds.post_transform.transforms
@@ -1576,9 +1589,9 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
 
     independent_ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
     independent_noise_keys = [
         tuple(transform.keys)
@@ -1586,12 +1599,12 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
         if isinstance(transform, mT.RandGaussianNoised)
     ]
 
-    cfg.data.processing.train_aug.non_spatial_sampling = "shared"
+    cfg.train.data_pipeline.train_aug.non_spatial_sampling = "shared"
     shared_ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
     shared_noise_keys = [
         tuple(transform.keys)
@@ -1605,15 +1618,15 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
 
 def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.patching.strategy = "adjacent"
+    cfg.train.data_pipeline.patching.strategy = "adjacent"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
 
     assert any(
@@ -1632,7 +1645,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="val",
     )
 
@@ -1654,7 +1667,7 @@ def test_val_ds_samples_adjacent_patches_before_negative_construction(
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="val",
     )
 
@@ -1684,15 +1697,15 @@ def test_val_ds_samples_adjacent_patches_before_negative_construction(
 
 def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.spacing.train.mode = "cont"
+    cfg.train.data_pipeline.spacing.train.mode = "cont"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
 
     spacing = next(
@@ -1743,15 +1756,15 @@ def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
     cfg.train.effective_val_batch_size = 12
     cfg.train.val_loader_kwargs.batch_size = 6
-    cfg.data.processing.spacing.val.pixdim_min = [1.0, 1.0, 1.0]
-    cfg.data.processing.spacing.val.pixdim_max = [3.0, 3.0, 3.0]
-    cfg.data.processing.spacing.val.num_spacings = 3
+    cfg.train.data_pipeline.spacing.val.pixdim_min = [1.0, 1.0, 1.0]
+    cfg.train.data_pipeline.spacing.val.pixdim_max = [3.0, 3.0, 3.0]
+    cfg.train.data_pipeline.spacing.val.num_spacings = 3
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="val",
     )
 
@@ -1780,7 +1793,7 @@ def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
 
 def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.grouping.group_size = -1
+    cfg.train.data_pipeline.grouping.group_size = -1
     cfg.train.micro_batch_size = 64
     cfg.train.train_loader_kwargs.batch_size = 32
     cfg.train.effective_val_batch_size = 16
@@ -1790,13 +1803,13 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
 
     train_ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
         group_size=cfg.train.micro_batch_size,
     )
     val_ds = get_val_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="val",
     )
 
@@ -1816,34 +1829,34 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
 
 def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.grouping.group_size = cfg.data.processing.patching.count
+    cfg.train.data_pipeline.grouping.group_size = cfg.train.data_pipeline.patching.count
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
     with pytest.raises(AssertionError, match="at least twice patching.count"):
         get_train_ds(
             cfg=_training_cfg(cfg),
-            metadata_path=metadata_path,
+            seed=cfg.seed,
             split="train",
-            group_size=cfg.data.processing.grouping.group_size,
+            group_size=cfg.train.data_pipeline.grouping.group_size,
         )
 
 
 def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.data.processing.neg_construction.mode = "all"
+    cfg.train.data_pipeline.neg_construction.mode = "all"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
     train_ds = get_train_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="train",
-        group_size=cfg.data.processing.grouping.group_size,
+        group_size=cfg.train.data_pipeline.grouping.group_size,
     )
     val_ds = get_val_ds(
         cfg=_training_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="val",
     )
 
@@ -1869,9 +1882,9 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_cbr_ds(
+    ds = get_cbr_dataset(
         cfg=_cbr_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="test",
         spacing=[2.0, 2.0, 2.0],
     )
@@ -1890,9 +1903,9 @@ def test_cbr_ds_can_use_center_patch_location(tmp_path, monkeypatch):
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    ds = get_cbr_ds(
+    ds = get_cbr_dataset(
         cfg=_cbr_cfg(cfg),
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split="test",
         spacing=[2.0, 2.0, 2.0],
     )

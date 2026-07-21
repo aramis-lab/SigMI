@@ -47,16 +47,6 @@ neg_construction: # applied within groups
   random:
     n_negatives_per_positive: 1
 
-backend:
-  scipy_lazy: true
-  resolve_io: ${oc.eval:"'full' if ${..patching.count} > 2 else 'z_slab'"} # mmap | z_slab | full
-
-precache:
-  crop_foreground:
-    enabled: false
-    source_key: segmentations
-    margin: 0
-
 spacing:
   train:
     mode: cont # const | disc | cont

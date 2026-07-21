@@ -76,8 +76,9 @@ def _trainer_cfg(
 ):
     return OmegaConf.create(
         {
-            "data": {
-                "processing": {
+            "seed": 42,
+            "train": {
+                "data_pipeline": {
                     "grouping": {
                         "group_size": 2,
                     },
@@ -88,8 +89,6 @@ def _trainer_cfg(
                         },
                     },
                 },
-            },
-            "train": {
                 "effective_train_batch_size": 2,
                 "micro_batch_size": 2,
                 "train_loader_kwargs": {
@@ -441,12 +440,11 @@ def test_registration_validation_runs_every_fifth_validation_epoch(
         "enabled": True,
         "every_n_validation_epochs": 5,
         "artifact_dir": "registration_eval/training_validation",
-        "data": {
-            "registration_synthetic": {
-                "output_dir": "registration_synthetic/synthetic/val",
-                "transform_types": ["deformable"],
-                "n_samples": 3,
-            }
+        "data": {"name": "synthetic"},
+        "dataset": {
+            "split": "val",
+            "transform_types": ["deformable"],
+            "n_samples": 3,
         },
     }
     trainer = DiscriminatorTrainer(
@@ -482,8 +480,10 @@ def test_registration_validation_runs_every_fifth_validation_epoch(
     trainer._maybe_run_registration_validation()
 
     assert len(calls) == 1
-    assert calls[0]["dataset_cfg"].n_samples == 3
-    assert calls[0]["dataset_cfg"].transform_types == ["deformable"]
+    assert calls[0]["registration_cfg"].dataset.n_samples == 3
+    assert calls[0]["registration_cfg"].dataset.transform_types == ["deformable"]
+    assert calls[0]["data_cfg"].name == "synthetic"
+    assert calls[0]["seed"] == cfg.seed
     assert calls[0]["model"] is trainer.discriminator
     assert calls[0]["output_dir"] == (
         tmp_path

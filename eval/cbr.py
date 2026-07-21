@@ -4,7 +4,7 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from data.dataset import get_cbr_ds
+from eval.datasets import get_cbr_dataset
 from eval.cbr_logging import log_single_spacing, log_summary
 from utils.determinism import (
     make_torch_generator,
@@ -268,11 +268,11 @@ def _retrieval_metrics_for_probs_matrix(probs_matrix: torch.Tensor, top_ks):
     return metrics, per_query, ranked
 
 
-def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
+def _evaluate_single_spacing(cfg, model, spacing):
     spacing_name = spacing_to_name(spacing)
-    dataset = get_cbr_ds(
+    dataset = get_cbr_dataset(
         cfg=cfg.eval.cbr,
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split=cfg.eval.split,
         spacing=spacing,
     )
@@ -364,7 +364,7 @@ def _evaluate_single_spacing(cfg, model, metadata_path, spacing):
     }
 
 
-def run_cbr_eval(cfg, model, metadata_path, wandb_run, output_dir):
+def run_cbr_eval(cfg, model, wandb_run, output_dir):
     all_results = {}
     local_dir = (
         output_dir / cfg.local_logging.cbr.dir
@@ -383,7 +383,6 @@ def run_cbr_eval(cfg, model, metadata_path, wandb_run, output_dir):
         eval_outputs = _evaluate_single_spacing(
             cfg=cfg,
             model=model,
-            metadata_path=metadata_path,
             spacing=spacing,
         )
         logger.info(f"Logging metrics for spacing={spacing_name}")

@@ -1,0 +1,12 @@
+backend:
+  scipy_lazy: true
+  resolve_io: full # mmap | z_slab | full
+
+preprocessing:
+  foreground_mask:
+    enabled: false
+    source_key: segmentations
+  crop_foreground:
+    enabled: false
+    source_key: segmentations
+    margin: 0

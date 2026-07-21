@@ -8,4 +8,9 @@ visualization:
   max_samples: 5
   step_indices: [0, 19, 39, 59, 79]
 
+dataset:
+  split: ${eval.split}
+  transform_types: ["rigid", "affine", "deformable"]
+  n_samples: null
+
 wandb_tags: ["eval", "registration"]

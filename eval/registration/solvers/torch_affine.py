@@ -2,7 +2,7 @@ import torch
 from tqdm import tqdm
 
 from eval.registration.solvers.interface import RegistrationSolver
-from eval.registration.transforms import warp_image
+from data.registration_transforms import warp_image
 
 
 class TorchAffineSolver(RegistrationSolver):

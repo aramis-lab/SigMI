@@ -4,7 +4,7 @@ import nibabel as nib
 import numpy as np
 from omegaconf import OmegaConf
 
-from utils.scripts.generate_registration_synthetic import (
+from data.registration import (
     _landmark_colors,
     _landmark_label_volume,
     _ordered_rows_by_transform,
@@ -12,6 +12,7 @@ from utils.scripts.generate_registration_synthetic import (
     _save_case_preview_niftis,
     _save_nifti_volume,
     _voxel_xyz_from_normalized,
+    ensure_registration_dataset,
 )
 
 
@@ -116,39 +117,26 @@ def test_save_nifti_volume_uses_canonical_ras_orientation(tmp_path):
 
 
 def test_rows_reuse_one_reference_landmark_set_per_case(tmp_path):
-    cfg = OmegaConf.create(
+    gen_cfg = OmegaConf.create(
         {
-            "eval": {
-                "registration": {
-                    "data": {
-                        "root_dir": str(tmp_path),
-                        "modalities": [
-                            {
-                                "name": "segmentations",
-                                "mask_format": "nonzero_intensity",
-                            }
-                        ],
-                        "registration_synthetic": {
-                            "max_rotation_deg": 12.0,
-                            "max_translation_norm": 0.18,
-                            "max_scale_delta": 0.08,
-                            "max_shear": 0.05,
-                            "control_grid_shape": [2, 2, 2],
-                            "max_displacement_norm": 0.08,
-                        },
-                    }
-                }
-            }
+            "max_rotation_deg": 12.0,
+            "max_translation_norm": 0.18,
+            "max_scale_delta": 0.08,
+            "max_shear": 0.05,
+            "control_grid_shape": [2, 2, 2],
+            "max_displacement_norm": 0.08,
+            "landmark_mask_key": "segmentations",
+            "landmark_mask_format": "nonzero_intensity",
         }
     )
     sample = {
         "id": "0",
         "orig_id": "case-0",
         "category": "default",
-        "modality_relfiles": {
-            "c1": "fixed.nii.gz",
-            "c2": "moving.nii.gz",
-            "segmentations": "mask.nii.gz",
+        "modality_paths": {
+            "c1": str(tmp_path / "fixed.nii.gz"),
+            "c2": str(tmp_path / "moving.nii.gz"),
+            "segmentations": str(tmp_path / "mask.nii.gz"),
         },
     }
     reference_landmarks = np.asarray(
@@ -162,7 +150,7 @@ def test_rows_reuse_one_reference_landmark_set_per_case(tmp_path):
 
     rows = [
         _row_for_sample(
-            cfg,
+            gen_cfg,
             sample,
             sample_index=0,
             transform_type=transform_type,
@@ -209,24 +197,16 @@ def test_save_case_preview_niftis_writes_requested_files(tmp_path):
                 "target_landmarks": [[0.0, 0.0, 0.0], [0.5, 0.0, 0.0]],
             }
         )
-    cfg = OmegaConf.create(
+    gen_cfg = OmegaConf.create(
         {
-            "eval": {
-                "registration": {
-                    "data": {
-                        "registration_synthetic": {
-                            "transform_types": ["rigid", "affine", "deformable"],
-                            "visualization_landmarks": 2,
-                            "visualization_landmark_radius_vox": 1,
-                        }
-                    }
-                }
-            }
+            "transform_types": ["rigid", "affine", "deformable"],
+            "visualization_landmarks": 2,
+            "visualization_landmark_radius_vox": 1,
         }
     )
     preview_dir = tmp_path / "preview"
 
-    _save_case_preview_niftis(preview_dir, rows, cfg)
+    _save_case_preview_niftis(preview_dir, rows, gen_cfg)
 
     metadata = json.loads((preview_dir / "metadata.json").read_text())
     assert metadata["volume_orientation"] == "RAS"
@@ -253,3 +233,74 @@ def test_save_case_preview_niftis_writes_requested_files(tmp_path):
     assert not (preview_dir / "scene.mrml").exists()
     landmark_image = nib.load(preview_dir / "reference_landmarks.nii.gz")
     assert np.asarray(landmark_image.dataobj).max() == 2
+
+
+def test_ensure_registration_dataset_materializes_from_canonical_niftis(
+    tmp_path,
+    monkeypatch,
+):
+    affine = np.eye(4, dtype=np.float32)
+    image = np.arange(125, dtype=np.float32).reshape(5, 5, 5)
+    mask = np.ones((5, 5, 5), dtype=np.uint8)
+    fixed_path = tmp_path / "fixed.nii.gz"
+    moving_path = tmp_path / "moving.nii.gz"
+    mask_path = tmp_path / "mask.nii.gz"
+    nib.save(nib.Nifti1Image(image, affine), fixed_path)
+    nib.save(nib.Nifti1Image(image, affine), moving_path)
+    nib.save(nib.Nifti1Image(mask, affine), mask_path)
+    materialized_rows = [
+        {
+            "id": 0,
+            "orig_id": "case-0",
+            "category": "default",
+            "modality_paths": {
+                "c1": str(fixed_path),
+                "c2": str(moving_path),
+                "segmentations": str(mask_path),
+            },
+        }
+    ]
+    calls = []
+
+    def fake_materialize(data_cfg, seed, split):
+        calls.append((seed, split))
+        return materialized_rows
+
+    monkeypatch.setattr(
+        "data.registration.materialize_nifti_dataset",
+        fake_materialize,
+    )
+    monkeypatch.setattr("data.registration.reset_cache", lambda data_cfg: None)
+    data_cfg = OmegaConf.create(
+        {
+            "name": "test",
+            "registration": {
+                "output_dir": str(tmp_path / "registration"),
+                "force_overwrite": False,
+                "transform_types": ["rigid"],
+                "n_samples": None,
+                "n_landmarks": 2,
+                "seed": 7,
+                "max_rotation_deg": 12.0,
+                "max_translation_norm": 0.18,
+                "max_scale_delta": 0.08,
+                "max_shear": 0.05,
+                "control_grid_shape": [2, 2, 2],
+                "max_displacement_norm": 0.08,
+                "visualization_n_cases": 0,
+                "visualization_landmarks": 2,
+                "visualization_landmark_radius_vox": 1,
+                "landmark_mask_key": "segmentations",
+                "landmark_mask_format": "nonzero_labelmap",
+            },
+        }
+    )
+
+    output_dir = ensure_registration_dataset(data_cfg, seed=42, split="val")
+    ensure_registration_dataset(data_cfg, seed=42, split="val")
+
+    assert calls == [(42, "val")]
+    row = json.loads((output_dir / "0_rigid.json").read_text())
+    assert row["fixed_path"] == str(fixed_path)
+    assert row["moving_path"] == str(moving_path)
+    assert (output_dir / "metadata.yaml").exists()

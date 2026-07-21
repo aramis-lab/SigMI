@@ -12,7 +12,7 @@ import numpy as np
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from data.transforms import AdjacentPatchesB, RandomNonOverlappingPatchesB
+from train.data_transforms import AdjacentPatchesB, RandomNonOverlappingPatchesB
 
 
 VOLUME_SIZE = (178, 310, 97)

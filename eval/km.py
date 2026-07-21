@@ -6,7 +6,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from data.dataset import get_km_ds
+from eval.datasets import get_km_dataset
 from eval.cbr import _discriminate_blockwise, _discriminate_images_blockwise
 from utils.determinism import make_torch_generator, make_worker_init_fn
 from utils.offline_logging import write_csv, write_json
@@ -225,7 +225,7 @@ def _score_patch_pair(cfg, model, patches_c1, patches_c2, sample_name):
 
 
 def _pair_row(cfg, model, sample):
-    patch_size = tuple(int(v) for v in cfg.eval.km.data.processing.patch_size)
+    patch_size = tuple(int(v) for v in cfg.eval.km.patch_size)
     patches_c1, slices_c1 = extract_patch_grid(
         image=sample["c1"],
         patch_size=patch_size,
@@ -311,10 +311,10 @@ def _log_results(cfg, results, pair_rows, wandb_run, local_dir):
         write_csv(local_dir / "pairs.csv", pair_rows, columns=columns)
 
 
-def run_km_eval(cfg, model, metadata_path, wandb_run, output_dir):
-    dataset = get_km_ds(
+def run_km_eval(cfg, model, wandb_run, output_dir):
+    dataset = get_km_dataset(
         cfg=cfg.eval.km,
-        metadata_path=metadata_path,
+        seed=cfg.seed,
         split=cfg.eval.split,
     )
     loader = DataLoader(

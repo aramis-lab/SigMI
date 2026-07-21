@@ -1,0 +1,12 @@
+defaults:
+  - upenn-gbm
+  - _self_
+
+name: upenn-gbm-skullstripped
+
+cache:
+  dir: ${oc.env:SCRATCH}/cache/upenn_gbm_skullstripped_ras
+
+preprocessing:
+  foreground_mask:
+    enabled: true

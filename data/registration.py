@@ -1,16 +1,15 @@
-import json
 import logging
 from pathlib import Path
 
-import hydra
 import nibabel as nib
 import numpy as np
 import torch
 import torch.nn.functional as F
-from omegaconf import OmegaConf
+from filelock import FileLock
 
-from data.dataset import create_metadata
-from eval.registration.transforms import (
+from data.dataset import materialize_nifti_dataset, reset_cache
+from data.registration_transforms import (
+    load_native_nifti_mask,
     load_native_nifti_tensor,
     transform_points,
     upsample_displacement,
@@ -20,35 +19,6 @@ from utils.offline_logging import write_json
 
 
 logger = logging.getLogger(__name__)
-
-OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
-
-def _metadata_samples(cfg):
-    data_cfg = cfg.eval.registration.data
-    metadata_path = Path(data_cfg.metadata.file)
-    if data_cfg.metadata.force_overwrite or not metadata_path.exists():
-        create_metadata(data_cfg, seed=cfg.seed, metadata_path=metadata_path)
-    with metadata_path.open("r") as f:
-        metadata = json.load(f)
-
-    enabled_categories = [
-        category.name for category in data_cfg.categories if category.enabled
-    ]
-    rows = []
-    for category in enabled_categories:
-        split_rows = metadata["categories"][category]["splits"][
-            data_cfg.registration_synthetic.split
-        ]["samples"]
-        for row in split_rows:
-            if all(
-                key in row["modality_relfiles"]
-                for key in ("c1", "c2", "segmentations")
-            ):
-                rows.append(row)
-    n_samples = data_cfg.registration_synthetic.n_samples
-    if n_samples is not None:
-        rows = rows[: int(n_samples)]
-    return rows
 
 
 def _rotation_matrix(angles):
@@ -71,8 +41,7 @@ def _rotation_matrix(angles):
     return rot_z @ rot_y @ rot_x
 
 
-def _sample_affine(rng, cfg, transform_type):
-    gen_cfg = cfg.eval.registration.data.registration_synthetic
+def _sample_affine(rng, gen_cfg, transform_type):
     rotation_width = np.deg2rad(float(gen_cfg.max_rotation_deg))
     rotation = _rotation_matrix(rng.uniform(-rotation_width, rotation_width, 3))
     translation = rng.uniform(
@@ -109,10 +78,9 @@ def _sample_affine(rng, cfg, transform_type):
     return affine
 
 
-def _sample_displacement(rng, cfg, transform_type):
+def _sample_displacement(rng, gen_cfg, transform_type):
     if transform_type != "deformable":
         return None
-    gen_cfg = cfg.eval.registration.data.registration_synthetic
     control_grid_shape = tuple(int(v) for v in gen_cfg.control_grid_shape)
     displacement = rng.normal(0.0, 1.0, (*control_grid_shape, 3)).astype(np.float32)
     norm = np.linalg.norm(displacement, axis=-1, keepdims=True)
@@ -126,15 +94,7 @@ def _sample_displacement(rng, cfg, transform_type):
 
 
 def _load_native_mask(path, mask_format):
-    image = nib.load(Path(path))
-    array = image.get_fdata(dtype=np.float32)
-    if mask_format == "nonzero_labelmap":
-        mask = array != 0
-    elif mask_format == "nonzero_intensity":
-        mask = array > 0
-    else:
-        raise ValueError(f"Unsupported registration mask format: {mask_format}")
-    return np.asarray(mask).transpose(2, 1, 0)
+    return load_native_nifti_mask(path, mask_format)[0, 0].numpy()
 
 
 def _normalized_xyz_from_zyx(indices_zyx, spatial_size):
@@ -152,8 +112,8 @@ def _normalized_xyz_from_zyx(indices_zyx, spatial_size):
     ).astype(np.float32)
 
 
-def _sample_landmarks(rng, cfg, mask):
-    n_landmarks = int(cfg.eval.registration.data.registration_synthetic.n_landmarks)
+def _sample_landmarks(rng, gen_cfg, mask):
+    n_landmarks = int(gen_cfg.n_landmarks)
     foreground_zyx = np.argwhere(mask)
     assert len(foreground_zyx) >= n_landmarks, (
         f"registration mask has fewer foreground voxels than landmarks: "
@@ -285,8 +245,7 @@ def _save_nifti_volume(path, volume_zyx, reference_image, dtype):
     nib.save(image, path)
 
 
-def _save_case_preview_niftis(case_dir, rows, cfg):
-    gen_cfg = cfg.eval.registration.data.registration_synthetic
+def _save_case_preview_niftis(case_dir, rows, gen_cfg):
     ordered_rows = _ordered_rows_by_transform(rows, gen_cfg.transform_types)
     first_row = ordered_rows[0]
     fixed_path = first_row["fixed_path"]
@@ -386,7 +345,7 @@ def _save_case_preview_niftis(case_dir, rows, cfg):
         }
 
     metadata = {
-        "format": "registration_synthetic_preview_nifti_dir_v1",
+        "format": "artificial_registration_preview_nifti_dir_v1",
         "sample_id": first_row["base_sample_index"],
         "orig_id": first_row["orig_id"],
         "coordinate_space": first_row["coordinate_space"],
@@ -409,7 +368,7 @@ def _save_case_preview_niftis(case_dir, rows, cfg):
 
 
 def _row_for_sample(
-    cfg,
+    gen_cfg,
     sample,
     sample_index,
     transform_type,
@@ -417,15 +376,14 @@ def _row_for_sample(
     spatial_size,
     reference_landmarks,
 ):
-    ds_root = Path(cfg.eval.registration.data.root_dir)
-    fixed_path = ds_root / sample["modality_relfiles"]["c1"]
-    moving_path = ds_root / sample["modality_relfiles"]["c2"]
-    mask_path = ds_root / sample["modality_relfiles"]["segmentations"]
-    mask_format = _modality_mask_format(cfg, "segmentations")
+    fixed_path = Path(sample["modality_paths"]["c1"])
+    moving_path = Path(sample["modality_paths"]["c2"])
+    mask_path = Path(sample["modality_paths"][gen_cfg.landmark_mask_key])
+    mask_format = gen_cfg.landmark_mask_format
 
-    target_affine = _sample_affine(rng, cfg, transform_type)
+    target_affine = _sample_affine(rng, gen_cfg, transform_type)
     moving_warp_affine = np.linalg.inv(target_affine).astype(np.float32)
-    target_displacement = _sample_displacement(rng, cfg, transform_type)
+    target_displacement = _sample_displacement(rng, gen_cfg, transform_type)
     moving_displacement = None if target_displacement is None else -target_displacement
 
     target_landmarks = transform_points(
@@ -463,26 +421,19 @@ def _row_for_sample(
     }
 
 
-def _modality_mask_format(cfg, modality_name):
-    mask_formats = {
-        modality_cfg.name: modality_cfg.mask_format
-        for modality_cfg in cfg.eval.registration.data.modalities
-    }
-    return mask_formats[modality_name]
-
-
-@hydra.main(
-    version_base="1.3",
-    config_path=str(Path(__file__).parents[2] / "config"),
-    config_name="pipeline",
-)
-def main(cfg):
-    data_cfg = cfg.eval.registration.data
-    gen_cfg = data_cfg.registration_synthetic
+def materialize_registration_dataset(data_cfg, seed, split):
+    """materialize one artificial registration benchmark from canonical NIfTIs."""
+    gen_cfg = data_cfg.registration
     rng = np.random.default_rng(int(gen_cfg.seed))
-    output_dir = Path(gen_cfg.output_dir)
+    output_dir = Path(gen_cfg.output_dir) / split
     output_dir.mkdir(parents=True, exist_ok=True)
-    samples = _metadata_samples(cfg)
+    samples = materialize_nifti_dataset(
+        data_cfg,
+        seed=seed,
+        split=split,
+    )
+    if gen_cfg.n_samples is not None:
+        samples = samples[: int(gen_cfg.n_samples)]
 
     n_written = 0
     spatial_size_by_fixed_path = {}
@@ -492,9 +443,9 @@ def main(cfg):
         for sample_index in range(min(n_preview_cases, len(samples)))
     }
     for sample_index, sample in enumerate(samples):
-        fixed_path = Path(data_cfg.root_dir) / sample["modality_relfiles"]["c1"]
-        mask_path = Path(data_cfg.root_dir) / sample["modality_relfiles"]["segmentations"]
-        mask_format = _modality_mask_format(cfg, "segmentations")
+        fixed_path = Path(sample["modality_paths"]["c1"])
+        mask_path = Path(sample["modality_paths"][gen_cfg.landmark_mask_key])
+        mask_format = gen_cfg.landmark_mask_format
         spatial_size = spatial_size_by_fixed_path.setdefault(
             fixed_path,
             _native_tensor_spatial_size(fixed_path),
@@ -504,10 +455,10 @@ def main(cfg):
             f"registration mask shape must match image shape: mask={mask.shape}, "
             f"image={spatial_size}"
         )
-        reference_landmarks = _sample_landmarks(rng, cfg, mask)
+        reference_landmarks = _sample_landmarks(rng, gen_cfg, mask)
         for transform_type in gen_cfg.transform_types:
             row = _row_for_sample(
-                cfg,
+                gen_cfg,
                 sample,
                 sample_index,
                 transform_type,
@@ -525,11 +476,31 @@ def main(cfg):
         _save_case_preview_niftis(
             output_dir / "previews" / f"{first_row['base_sample_index']}",
             preview_rows,
-            cfg,
+            gen_cfg,
         )
 
+    write_json(
+        output_dir / "metadata.yaml",
+        {
+            "format": "artificial_registration_dataset_v1",
+            "data_name": data_cfg.name,
+            "split": split,
+            "num_source_samples": len(samples),
+            "num_registration_samples": n_written,
+        },
+    )
     logger.info(f"Wrote {n_written} registration samples to {output_dir}")
+    return output_dir
 
 
-if __name__ == "__main__":
-    main()
+def ensure_registration_dataset(data_cfg, seed, split):
+    """return a registration set, materializing it through the shared data API."""
+    output_dir = Path(data_cfg.registration.output_dir) / split
+    metadata_path = output_dir / "metadata.yaml"
+    lock_path = output_dir.parent / f"{output_dir.name}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(lock_path):
+        if data_cfg.registration.force_overwrite or not metadata_path.exists():
+            reset_cache(data_cfg)
+            return materialize_registration_dataset(data_cfg, seed=seed, split=split)
+        return output_dir

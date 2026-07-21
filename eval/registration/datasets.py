@@ -3,7 +3,7 @@ from pathlib import Path
 
 import torch
 
-from eval.registration.transforms import (
+from data.registration_transforms import (
     identity_affine,
     load_native_nifti_tensor,
     transform_points,
@@ -18,8 +18,8 @@ class RegistrationManifestDataset:
     each json owns transform parameters while this class materializes images.
     """
 
-    def __init__(self, dataset_cfg):
-        self.path = Path(dataset_cfg.output_dir)
+    def __init__(self, path, selection_cfg):
+        self.path = Path(path)
         assert (
             self.path.exists()
         ), f"registration sample dir does not exist: {self.path}"
@@ -31,7 +31,7 @@ class RegistrationManifestDataset:
         for sample_path in sample_paths:
             with sample_path.open("r") as f:
                 self.rows.append(json.load(f))
-        transform_types = set(dataset_cfg.transform_types)
+        transform_types = set(selection_cfg.transform_types)
         self.rows = [
             row for row in self.rows if row["transform_type"] in transform_types
         ]
@@ -39,7 +39,7 @@ class RegistrationManifestDataset:
             f"registration transform type filter matched no rows: "
             f"transform_types={transform_types}, path={self.path}"
         )
-        n_samples = dataset_cfg.n_samples
+        n_samples = selection_cfg.n_samples
         if n_samples is not None:
             self.rows = self.rows[: int(n_samples)]
 

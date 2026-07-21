@@ -6,6 +6,5 @@ defaults:
 
 eval:
   registration:
-    data:
-      registration_synthetic:
-        transform_types: ["deformable"]
+    dataset:
+      transform_types: ["deformable"]

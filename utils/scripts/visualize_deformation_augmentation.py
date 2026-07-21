@@ -1,5 +1,4 @@
 from pathlib import Path
-import json
 import sys
 import time
 
@@ -17,10 +16,8 @@ from omegaconf import OmegaConf
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT))
 
-from data.dataset import (
-    _get_base_ds,
-    _get_deformation_augmentation_transform,
-)
+from data.dataset import get_persistent_dataset
+from train.datasets import _get_deformation_augmentation_transform
 
 
 OUTPUT_DIR = Path("tmp_figures/deformation_augmentation")
@@ -42,21 +39,16 @@ def _load_cfg():
     ):
         cfg = compose(config_name="pipeline", overrides=HYDRA_OVERRIDES)
 
-    cfg.train.data.processing.patch_size = PATCH_SIZE
-    cfg.train.data.processing.spacing.train.mode = "const"
-    cfg.train.data.processing.spacing.train.const.pixdim = SPACING
+    cfg.train.data_pipeline.patch_size = PATCH_SIZE
+    cfg.train.data_pipeline.spacing.train.mode = "const"
+    cfg.train.data_pipeline.spacing.train.const.pixdim = SPACING
     deform_schedule = (
-        cfg.train.data.processing.deformation_augmentation_joint.deform_schedule
+        cfg.train.data_pipeline.deformation_augmentation_joint.deform_schedule
     )
     deform_schedule.alpha = 0.0
     deform_schedule.sigma_min = SIGMA
     deform_schedule.sigma_max = SIGMA
     return cfg
-
-
-def _load_metadata(cfg):
-    with Path(cfg.train.data.metadata.file).open("r") as f:
-        return json.load(f)
 
 
 def _mid_slices(tensor):
@@ -263,8 +255,11 @@ def _patch_transform(seed):
 
 def main():
     cfg = _load_cfg()
-    metadata = _load_metadata(cfg)
-    base_ds, image_keys = _get_base_ds(cfg.train, metadata, split=SPLIT)
+    base_ds, image_keys = get_persistent_dataset(
+        cfg.train.data,
+        seed=cfg.seed,
+        split=SPLIT,
+    )
     assert image_keys == ["c1", "c2"], f"expected synthetic c1/c2, got {image_keys}"
 
     deform_transform = _get_deformation_augmentation_transform(cfg.train, image_keys)
@@ -372,7 +367,7 @@ def main():
             "all_tried_overlap": str(tried_hist_path),
         },
         "resolved_deformation_config": OmegaConf.to_container(
-            cfg.train.data.processing.deformation_augmentation_joint,
+            cfg.train.data_pipeline.deformation_augmentation_joint,
             resolve=True,
         ),
     }
