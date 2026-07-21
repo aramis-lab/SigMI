@@ -37,7 +37,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert registration_selection.n_samples == 10
     assert registration_selection.transform_types == ["deformable"]
     assert cfg.train.registration.data.registration.output_dir.endswith(
-        "/registration_data/synthetic"
+        "/ds/registration/synthetic"
     )
     assert cfg.train.registration.metric.name == "deepmi"
     assert cfg.train.registration.metric.loss_mode == "sliding_window"
@@ -49,7 +49,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.eval.km.data.name == "synthetic"
     assert cfg.eval.registration.data.name == "upenn-gbm"
     assert cfg.eval.registration.data.registration.output_dir.endswith(
-        "/registration_data/upenn-gbm"
+        "/ds/registration/upenn-gbm"
     )
     assert "data" not in cfg
 

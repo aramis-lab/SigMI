@@ -23,7 +23,8 @@ class RegistrationManifestDataset:
         assert (
             self.path.exists()
         ), f"registration sample dir does not exist: {self.path}"
-        sample_paths = sorted(self.path.glob("*.json"))
+        metadata = json.loads((self.path / "metadata.yaml").read_text())
+        sample_paths = [self.path / name for name in metadata["sample_files"]]
         assert (
             len(sample_paths) > 0
         ), f"registration sample dir has no json files: {self.path}"

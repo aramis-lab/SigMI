@@ -18,9 +18,12 @@ def test_registration_eval_defaults_to_upenn():
 
     assert cfg.eval.registration.data.name == "upenn-gbm"
     assert cfg.eval.registration.data.registration.output_dir.endswith(
-        "/registration_data/upenn-gbm"
+        "/ds/registration/upenn-gbm"
     )
-    assert cfg.eval.registration.data.preprocessing.foreground_mask.enabled is False
+    assert (
+        cfg.eval.registration.data.preprocessing.foreground_mask.apply_to_images
+        is False
+    )
 
 
 def test_skullstripped_upenn_registration_config_only_enables_foreground_masking():
@@ -39,12 +42,12 @@ def test_skullstripped_upenn_registration_config_only_enables_foreground_masking
     gen_cfg = data_cfg.registration
     assert data_cfg.name == "upenn-gbm-skullstripped"
     assert data_cfg.materialization.output_dir.endswith(
-        "/materialized_data/upenn-gbm-skullstripped"
+        "/ds/materialized/upenn-gbm-skullstripped"
     )
     assert gen_cfg.output_dir.endswith(
-        "/registration_data/upenn-gbm-skullstripped"
+        "/ds/registration/upenn-gbm-skullstripped"
     )
-    assert data_cfg.preprocessing.foreground_mask.enabled is True
+    assert data_cfg.preprocessing.foreground_mask.apply_to_images is True
     assert gen_cfg.transform_types == ["rigid", "affine", "deformable"]
     assert gen_cfg.n_samples is None
     assert gen_cfg.n_landmarks == 256

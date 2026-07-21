@@ -4,9 +4,8 @@ backend:
 
 preprocessing:
   foreground_mask:
-    enabled: false
     source_key: segmentations
+    apply_to_images: false
   crop_foreground:
     enabled: false
-    source_key: segmentations
     margin: 0

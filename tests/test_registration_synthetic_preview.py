@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import nibabel as nib
 import numpy as np
@@ -125,8 +126,6 @@ def test_rows_reuse_one_reference_landmark_set_per_case(tmp_path):
             "max_shear": 0.05,
             "control_grid_shape": [2, 2, 2],
             "max_displacement_norm": 0.08,
-            "landmark_mask_key": "segmentations",
-            "landmark_mask_format": "nonzero_intensity",
         }
     )
     sample = {
@@ -136,7 +135,7 @@ def test_rows_reuse_one_reference_landmark_set_per_case(tmp_path):
         "modality_paths": {
             "c1": str(tmp_path / "fixed.nii.gz"),
             "c2": str(tmp_path / "moving.nii.gz"),
-            "segmentations": str(tmp_path / "mask.nii.gz"),
+            "foreground_mask": str(tmp_path / "mask.nii.gz"),
         },
     }
     reference_landmarks = np.asarray(
@@ -189,7 +188,6 @@ def test_save_case_preview_niftis_writes_requested_files(tmp_path):
                 "fixed_path": str(fixed_path),
                 "moving_path": str(moving_path),
                 "mask_path": str(mask_path),
-                "mask_format": "nonzero_intensity",
                 "coordinate_space": "native_normalized_xyz",
                 "moving_warp_affine": np.eye(4, dtype=np.float32).tolist(),
                 "moving_warp_displacement": None,
@@ -256,7 +254,7 @@ def test_ensure_registration_dataset_materializes_from_canonical_niftis(
             "modality_paths": {
                 "c1": str(fixed_path),
                 "c2": str(moving_path),
-                "segmentations": str(mask_path),
+                "foreground_mask": str(mask_path),
             },
         }
     ]
@@ -264,6 +262,11 @@ def test_ensure_registration_dataset_materializes_from_canonical_niftis(
 
     def fake_materialize(data_cfg, seed, split):
         calls.append((seed, split))
+        manifest_dir = Path(data_cfg.materialization.output_dir) / split
+        manifest_dir.mkdir(parents=True, exist_ok=True)
+        (manifest_dir / "manifest.json").write_text(
+            json.dumps({"fingerprint": "source-v1", "samples": materialized_rows})
+        )
         return materialized_rows
 
     monkeypatch.setattr(
@@ -274,6 +277,9 @@ def test_ensure_registration_dataset_materializes_from_canonical_niftis(
     data_cfg = OmegaConf.create(
         {
             "name": "test",
+            "materialization": {
+                "output_dir": str(tmp_path / "materialized"),
+            },
             "registration": {
                 "output_dir": str(tmp_path / "registration"),
                 "force_overwrite": False,
@@ -290,16 +296,19 @@ def test_ensure_registration_dataset_materializes_from_canonical_niftis(
                 "visualization_n_cases": 0,
                 "visualization_landmarks": 2,
                 "visualization_landmark_radius_vox": 1,
-                "landmark_mask_key": "segmentations",
-                "landmark_mask_format": "nonzero_labelmap",
             },
         }
     )
 
     output_dir = ensure_registration_dataset(data_cfg, seed=42, split="val")
     ensure_registration_dataset(data_cfg, seed=42, split="val")
+    first_metadata = json.loads((output_dir / "metadata.yaml").read_text())
+    data_cfg.registration.max_rotation_deg = 6.0
+    ensure_registration_dataset(data_cfg, seed=42, split="val")
+    second_metadata = json.loads((output_dir / "metadata.yaml").read_text())
 
-    assert calls == [(42, "val")]
+    assert calls == [(42, "val"), (42, "val"), (42, "val")]
+    assert first_metadata["fingerprint"] != second_metadata["fingerprint"]
     row = json.loads((output_dir / "0_rigid.json").read_text())
     assert row["fixed_path"] == str(fixed_path)
     assert row["moving_path"] == str(moving_path)

@@ -9,4 +9,4 @@ cache:
 
 preprocessing:
   foreground_mask:
-    enabled: true
+    apply_to_images: true

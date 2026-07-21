@@ -25,14 +25,10 @@ def load_native_nifti_tensor(path):
     return _scale_to_unit_range(tensor).float(), spacing_xyz, nifti_affine
 
 
-def load_native_nifti_mask(path, mask_format):
-    """load one native nifti as the configured binary foreground mask."""
+def load_foreground_mask(path):
+    """load one canonical foreground-mask nifti at native voxel shape."""
     tensor, _, _ = _load_native_nifti(path)
-    if mask_format == "nonzero_labelmap":
-        return tensor != 0
-    if mask_format == "nonzero_intensity":
-        return tensor > 0
-    raise ValueError(f"Unsupported registration mask format: {mask_format}")
+    return tensor.bool()
 
 
 def _scale_to_unit_range(tensor):

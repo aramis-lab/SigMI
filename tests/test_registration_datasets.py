@@ -24,7 +24,6 @@ def test_registration_manifest_loads_selected_materialized_niftis(tmp_path):
         "fixed_path": str(fixed_path),
         "moving_path": str(moving_path),
         "mask_path": str(fixed_path),
-        "mask_format": "nonzero_intensity",
         "moving_warp_affine": np.eye(4, dtype=np.float32).tolist(),
         "moving_warp_displacement": None,
         "target_affine": np.eye(4, dtype=np.float32).tolist(),
@@ -32,6 +31,9 @@ def test_registration_manifest_loads_selected_materialized_niftis(tmp_path):
         "target_landmarks": [[0.0, 0.0, 0.0]],
     }
     (tmp_path / "case_deformable.json").write_text(json.dumps(row))
+    (tmp_path / "metadata.yaml").write_text(
+        json.dumps({"sample_files": ["case_deformable.json"]})
+    )
     selection_cfg = SimpleNamespace(
         transform_types=["deformable"],
         n_samples=None,

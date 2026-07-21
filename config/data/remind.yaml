@@ -19,13 +19,17 @@ cache:
   dir: ${oc.env:SCRATCH}/cache/remind_us_space
   force_rebuild: false
 
+preprocessing:
+  foreground_mask:
+    source_key: target
+
 materialization:
-  output_dir: ${project_root}/materialized_data/${..name}
+  output_dir: ${project_root}/ds/materialized/${..name}
   force_overwrite: false
-  extra_keys: [target]
+  extra_keys: [foreground_mask]
 
 registration:
-  output_dir: ${project_root}/registration_data/${..name}
+  output_dir: ${project_root}/ds/registration/${..name}
   force_overwrite: false
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
@@ -40,9 +44,6 @@ registration:
   visualization_n_cases: 3
   visualization_landmarks: 16
   visualization_landmark_radius_vox: 2
-  landmark_mask_key: target
-  landmark_mask_format: nonzero_labelmap
-
 splits:
   train: 0.6
   val: 0.2
@@ -69,7 +70,7 @@ modalities:
   - name: target
     code: target
     enabled: false
-    mask_format: none
+    mask_format: nonzero_labelmap
   - name: c2
     code: us
     enabled: true

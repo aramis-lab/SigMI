@@ -21,12 +21,12 @@ cache:
   force_rebuild: false
 
 materialization:
-  output_dir: ${project_root}/materialized_data/${..name}
+  output_dir: ${project_root}/ds/materialized/${..name}
   force_overwrite: false
-  extra_keys: [segmentations]
+  extra_keys: [foreground_mask]
 
 registration:
-  output_dir: ${project_root}/registration_data/${..name}
+  output_dir: ${project_root}/ds/registration/${..name}
   force_overwrite: false
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
@@ -41,9 +41,6 @@ registration:
   visualization_n_cases: 3
   visualization_landmarks: 16
   visualization_landmark_radius_vox: 2
-  landmark_mask_key: segmentations
-  landmark_mask_format: nonzero_intensity
-
 splits:
   train: 0.6
   val: 0.2

@@ -54,19 +54,21 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
             "materialization": {
                 "output_dir": str(tmp_path / "materialized"),
                 "force_overwrite": False,
-                "extra_keys": ["segmentations"],
+                "extra_keys": ["foreground_mask"],
             },
             "preprocessing": {
                 "foreground_mask": {
-                    "enabled": True,
                     "source_key": "segmentations",
+                    "apply_to_images": True,
                 },
                 "crop_foreground": {
                     "enabled": False,
-                    "source_key": "segmentations",
                     "margin": 0,
                 },
             },
+            "backend": {"scipy_lazy": True, "resolve_io": "full"},
+            "name": "test",
+            "splits": {"train": 0.0, "val": 1.0, "test": 0.0},
             "limit_samples": {"val": None},
             "categories": [{"name": "default", "enabled": True}],
             "modalities": [
@@ -96,3 +98,21 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
     )
     assert np.count_nonzero(c1_materialized[mask == 0]) == 0
     assert c1_materialized.max() == 1.0
+    foreground_materialized = np.asarray(
+        nib.load(rows[0]["modality_paths"]["foreground_mask"]).dataobj
+    )
+    np.testing.assert_array_equal(foreground_materialized, mask)
+
+    first_manifest = json.loads(
+        (tmp_path / "materialized" / "val" / "manifest.json").read_text()
+    )
+    data_cfg.preprocessing.foreground_mask.apply_to_images = False
+    rematerialized_rows = materialize_nifti_dataset(data_cfg, seed=42, split="val")
+    second_manifest = json.loads(
+        (tmp_path / "materialized" / "val" / "manifest.json").read_text()
+    )
+    assert second_manifest["fingerprint"] != first_manifest["fingerprint"]
+    rematerialized_c1 = np.asarray(
+        nib.load(rematerialized_rows[0]["modality_paths"]["c1"]).dataobj
+    )
+    assert np.count_nonzero(rematerialized_c1[mask == 0]) > 0

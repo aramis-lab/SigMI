@@ -714,10 +714,12 @@ def _minimal_cfg(scipy_lazy: bool):
     )
     cfg.data.backend = cfg.data.processing.backend
     cfg.data.preprocessing = {
-        "foreground_mask": {"enabled": False, "source_key": "segmentations"},
+        "foreground_mask": {
+            "source_key": "segmentations",
+            "apply_to_images": False,
+        },
         "crop_foreground": {
             "enabled": False,
-            "source_key": "segmentations",
             "margin": 0,
         },
     }
@@ -862,16 +864,16 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
             "data": {
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
+                "backend": {"scipy_lazy": True, "resolve_io": "full"},
                 "limit_samples": {"train": None},
                 "metadata": {"file": str(tmp_path / "metadata.json"), "force_overwrite": False},
                 "preprocessing": {
                     "foreground_mask": {
-                        "enabled": False,
                         "source_key": "segmentations",
+                        "apply_to_images": False,
                     },
                     "crop_foreground": {
                         "enabled": True,
-                        "source_key": "segmentations",
                         "margin": 0,
                     },
                 },
@@ -900,6 +902,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
         "EnsureTyped",
         "Orientationd",
         "Lambdad",
+        "CreateForegroundMaskd",
         "ScaleIntensityd",
         "CropForegroundd",
         "DeleteItemsd",
@@ -961,12 +964,11 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                 "metadata": {"file": str(metadata_path), "force_overwrite": False},
                 "preprocessing": {
                     "foreground_mask": {
-                        "enabled": False,
                         "source_key": "segmentations",
+                        "apply_to_images": False,
                     },
                     "crop_foreground": {
                         "enabled": True,
-                        "source_key": "segmentations",
                         "margin": 0,
                     },
                 },
@@ -1004,14 +1006,14 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "EnsureTyped",
         "Orientationd",
         "Lambdad",
+        "CreateForegroundMaskd",
         "ScaleIntensityd",
         "CropForegroundd",
         "DeleteItemsd",
     ]
-    assert captured["cache_dir"] == (
-        tmp_path
-        / "cache"
-        / "load-c1__c2__segmentations_keep-c1__c2"
+    assert captured["cache_dir"].parent == tmp_path / "cache"
+    assert captured["cache_dir"].name.endswith(
+        "_load-c1__c2__segmentations_keep-c1__c2"
     )
     assert captured["track_meta"] is True
 

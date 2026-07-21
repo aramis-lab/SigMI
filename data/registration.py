@@ -1,4 +1,7 @@
+import hashlib
+import json
 import logging
+import shutil
 from pathlib import Path
 
 import nibabel as nib
@@ -6,10 +9,11 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from filelock import FileLock
+from omegaconf import OmegaConf
 
 from data.dataset import materialize_nifti_dataset, reset_cache
 from data.registration_transforms import (
-    load_native_nifti_mask,
+    load_foreground_mask,
     load_native_nifti_tensor,
     transform_points,
     upsample_displacement,
@@ -93,8 +97,8 @@ def _sample_displacement(rng, gen_cfg, transform_type):
     return (displacement * scales).astype(np.float32)
 
 
-def _load_native_mask(path, mask_format):
-    return load_native_nifti_mask(path, mask_format)[0, 0].numpy()
+def _load_native_mask(path):
+    return load_foreground_mask(path)[0, 0].numpy()
 
 
 def _normalized_xyz_from_zyx(indices_zyx, spatial_size):
@@ -251,13 +255,12 @@ def _save_case_preview_niftis(case_dir, rows, gen_cfg):
     fixed_path = first_row["fixed_path"]
     moving_path = first_row["moving_path"]
     mask_path = first_row["mask_path"]
-    mask_format = first_row["mask_format"]
 
     fixed, _, _ = load_native_nifti_tensor(fixed_path)
     moving_undeformed, _, _ = load_native_nifti_tensor(moving_path)
     assert fixed.shape == moving_undeformed.shape, "preview expects paired native shapes"
     spatial_size = fixed.shape[2:]
-    mask = _load_native_mask(mask_path, mask_format)
+    mask = _load_native_mask(mask_path)
     assert mask.shape == tuple(spatial_size), (
         f"preview mask shape must match image shape: mask={mask.shape}, "
         f"image={spatial_size}"
@@ -378,8 +381,7 @@ def _row_for_sample(
 ):
     fixed_path = Path(sample["modality_paths"]["c1"])
     moving_path = Path(sample["modality_paths"]["c2"])
-    mask_path = Path(sample["modality_paths"][gen_cfg.landmark_mask_key])
-    mask_format = gen_cfg.landmark_mask_format
+    mask_path = Path(sample["modality_paths"]["foreground_mask"])
 
     target_affine = _sample_affine(rng, gen_cfg, transform_type)
     moving_warp_affine = np.linalg.inv(target_affine).astype(np.float32)
@@ -406,7 +408,6 @@ def _row_for_sample(
         "fixed_path": str(fixed_path),
         "moving_path": str(moving_path),
         "mask_path": str(mask_path),
-        "mask_format": mask_format,
         "coordinate_space": "native_normalized_xyz",
         "target_affine": target_affine.tolist(),
         "moving_warp_affine": moving_warp_affine.tolist(),
@@ -421,21 +422,19 @@ def _row_for_sample(
     }
 
 
-def materialize_registration_dataset(data_cfg, seed, split):
+def materialize_registration_dataset(data_cfg, split, samples, fingerprint):
     """materialize one artificial registration benchmark from canonical NIfTIs."""
     gen_cfg = data_cfg.registration
     rng = np.random.default_rng(int(gen_cfg.seed))
     output_dir = Path(gen_cfg.output_dir) / split
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    samples = materialize_nifti_dataset(
-        data_cfg,
-        seed=seed,
-        split=split,
-    )
     if gen_cfg.n_samples is not None:
         samples = samples[: int(gen_cfg.n_samples)]
 
     n_written = 0
+    sample_files = []
     spatial_size_by_fixed_path = {}
     n_preview_cases = int(gen_cfg.visualization_n_cases)
     preview_rows_by_sample_index = {
@@ -444,13 +443,12 @@ def materialize_registration_dataset(data_cfg, seed, split):
     }
     for sample_index, sample in enumerate(samples):
         fixed_path = Path(sample["modality_paths"]["c1"])
-        mask_path = Path(sample["modality_paths"][gen_cfg.landmark_mask_key])
-        mask_format = gen_cfg.landmark_mask_format
+        mask_path = Path(sample["modality_paths"]["foreground_mask"])
         spatial_size = spatial_size_by_fixed_path.setdefault(
             fixed_path,
             _native_tensor_spatial_size(fixed_path),
         )
-        mask = _load_native_mask(mask_path, mask_format)
+        mask = _load_native_mask(mask_path)
         assert mask.shape == tuple(spatial_size), (
             f"registration mask shape must match image shape: mask={mask.shape}, "
             f"image={spatial_size}"
@@ -466,7 +464,9 @@ def materialize_registration_dataset(data_cfg, seed, split):
                 spatial_size,
                 reference_landmarks,
             )
-            write_json(output_dir / f"{row['sample_id']}.json", row)
+            sample_file = f"{row['sample_id']}.json"
+            write_json(output_dir / sample_file, row)
+            sample_files.append(sample_file)
             n_written += 1
             if sample_index in preview_rows_by_sample_index:
                 preview_rows_by_sample_index[sample_index].append(row)
@@ -483,14 +483,29 @@ def materialize_registration_dataset(data_cfg, seed, split):
         output_dir / "metadata.yaml",
         {
             "format": "artificial_registration_dataset_v1",
+            "fingerprint": fingerprint,
             "data_name": data_cfg.name,
             "split": split,
             "num_source_samples": len(samples),
             "num_registration_samples": n_written,
+            "sample_files": sample_files,
         },
     )
     logger.info(f"Wrote {n_written} registration samples to {output_dir}")
     return output_dir
+
+
+def _registration_fingerprint(data_cfg, split, source_fingerprint):
+    registration = OmegaConf.to_container(data_cfg.registration, resolve=True)
+    del registration["output_dir"]
+    del registration["force_overwrite"]
+    payload = {
+        "source_fingerprint": source_fingerprint,
+        "registration": registration,
+        "split": split,
+    }
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode()).hexdigest()
 
 
 def ensure_registration_dataset(data_cfg, seed, split):
@@ -500,7 +515,28 @@ def ensure_registration_dataset(data_cfg, seed, split):
     lock_path = output_dir.parent / f"{output_dir.name}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(lock_path):
-        if data_cfg.registration.force_overwrite or not metadata_path.exists():
-            reset_cache(data_cfg)
-            return materialize_registration_dataset(data_cfg, seed=seed, split=split)
-        return output_dir
+        reset_cache(data_cfg)
+        samples = materialize_nifti_dataset(data_cfg, seed=seed, split=split)
+        source_manifest_path = (
+            Path(data_cfg.materialization.output_dir) / split / "manifest.json"
+        )
+        source_manifest = json.loads(source_manifest_path.read_text())
+        fingerprint = _registration_fingerprint(
+            data_cfg,
+            split,
+            source_manifest["fingerprint"],
+        )
+        if metadata_path.exists() and not data_cfg.registration.force_overwrite:
+            metadata = json.loads(metadata_path.read_text())
+            sample_files_exist = all(
+                (output_dir / sample_file).exists()
+                for sample_file in metadata["sample_files"]
+            )
+            if metadata["fingerprint"] == fingerprint and sample_files_exist:
+                return output_dir
+        return materialize_registration_dataset(
+            data_cfg,
+            split=split,
+            samples=samples,
+            fingerprint=fingerprint,
+        )

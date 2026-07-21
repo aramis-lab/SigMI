@@ -1,3 +1,4 @@
+import hashlib
 import json
 import random
 import re
@@ -9,6 +10,7 @@ import monai.transforms as mT
 import nibabel as nib
 import numpy as np
 from monai.transforms import MapTransform
+from omegaconf import OmegaConf
 
 from monai_npy.dataset import MemmappedPersistentDataset
 
@@ -231,7 +233,20 @@ def _mask_format_transforms(data_cfg, keys):
     return transforms
 
 
-class ForegroundMaskd(MapTransform):
+class CreateForegroundMaskd(MapTransform):
+    """derive the canonical binary foreground mask from one loaded modality."""
+
+    def __init__(self, source_key):
+        super().__init__([source_key])
+        self.source_key = source_key
+
+    def __call__(self, data):
+        result = dict(data)
+        result["foreground_mask"] = result[self.source_key].bool()
+        return result
+
+
+class ApplyForegroundMaskd(MapTransform):
     """zero configured images outside one already-loaded foreground mask."""
 
     def __init__(self, keys, source_key):
@@ -251,11 +266,15 @@ def get_persistent_dataset(data_cfg, seed, split: Split, extra_keys=()):
     metadata = ensure_metadata(data_cfg, seed)
     image_keys = [m.name for m in data_cfg.modalities if m.enabled]
     preprocessing = data_cfg.preprocessing
-    auxiliary_keys = list(extra_keys)
-    if preprocessing.foreground_mask.enabled:
+    requested_keys = list(extra_keys)
+    auxiliary_keys = [key for key in requested_keys if key != "foreground_mask"]
+    needs_foreground_mask = (
+        preprocessing.foreground_mask.apply_to_images
+        or preprocessing.crop_foreground.enabled
+        or "foreground_mask" in requested_keys
+    )
+    if needs_foreground_mask:
         auxiliary_keys.append(preprocessing.foreground_mask.source_key)
-    if preprocessing.crop_foreground.enabled:
-        auxiliary_keys.append(preprocessing.crop_foreground.source_key)
     loaded_keys = list(dict.fromkeys([*image_keys, *auxiliary_keys]))
     rows = _dataset_rows(data_cfg, metadata, split, loaded_keys)
 
@@ -266,33 +285,53 @@ def get_persistent_dataset(data_cfg, seed, split: Split, extra_keys=()):
         mT.Orientationd(loaded_keys, axcodes="RAS"),
         *_mask_format_transforms(data_cfg, loaded_keys),
     ]
-    if preprocessing.foreground_mask.enabled:
+    if needs_foreground_mask:
         transforms.append(
-            ForegroundMaskd(
-                keys=image_keys,
+            CreateForegroundMaskd(
                 source_key=preprocessing.foreground_mask.source_key,
+            )
+        )
+    if preprocessing.foreground_mask.apply_to_images:
+        transforms.append(
+            ApplyForegroundMaskd(
+                keys=image_keys,
+                source_key="foreground_mask",
             )
         )
     transforms.append(mT.ScaleIntensityd(image_keys))
     if preprocessing.crop_foreground.enabled:
+        crop_keys = list(dict.fromkeys([*loaded_keys, "foreground_mask"]))
         transforms.append(
             mT.CropForegroundd(
-                keys=loaded_keys,
-                source_key=preprocessing.crop_foreground.source_key,
+                keys=crop_keys,
+                source_key="foreground_mask",
                 margin=preprocessing.crop_foreground.margin,
             )
         )
-    kept_keys = set([*image_keys, *extra_keys])
-    deleted_keys = [key for key in loaded_keys if key not in kept_keys]
+    kept_keys = set([*image_keys, *requested_keys])
+    available_keys = list(loaded_keys)
+    if needs_foreground_mask:
+        available_keys.append("foreground_mask")
+    available_keys = list(dict.fromkeys(available_keys))
+    deleted_keys = [key for key in available_keys if key not in kept_keys]
     if deleted_keys:
         transforms.append(mT.DeleteItemsd(keys=deleted_keys))
 
+    transform_fingerprint = _fingerprint(
+        {
+            "backend": OmegaConf.to_container(data_cfg.backend, resolve=True),
+            "preprocessing": OmegaConf.to_container(
+                data_cfg.preprocessing,
+                resolve=True,
+            ),
+        }
+    )[:12]
     dataset = MemmappedPersistentDataset(
         data=rows,
         transform=mT.Compose(transforms),
         cache_dir=(
             Path(data_cfg.cache.dir)
-            / f"load-{'__'.join(loaded_keys)}_keep-{'__'.join(sorted(kept_keys))}"
+            / f"{transform_fingerprint}_load-{'__'.join(loaded_keys)}_keep-{'__'.join(sorted(kept_keys))}"
         ),
         track_meta=True,
         weights_only=False,
@@ -304,12 +343,59 @@ def _plain_value(value):
     return value.item() if hasattr(value, "item") else value
 
 
+def _fingerprint(payload):
+    serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(serialized.encode()).hexdigest()
+
+
+def _materialization_fingerprint(data_cfg, seed, split):
+    metadata = ensure_metadata(data_cfg, seed)
+    payload = {
+        "name": data_cfg.name,
+        "root_dir": str(data_cfg.root_dir),
+        "modalities": OmegaConf.to_container(data_cfg.modalities, resolve=True),
+        "categories": OmegaConf.to_container(data_cfg.categories, resolve=True),
+        "splits": OmegaConf.to_container(data_cfg.splits, resolve=True),
+        "limit_samples": OmegaConf.to_container(
+            data_cfg.limit_samples,
+            resolve=True,
+        ),
+        "backend": OmegaConf.to_container(data_cfg.backend, resolve=True),
+        "preprocessing": OmegaConf.to_container(
+            data_cfg.preprocessing,
+            resolve=True,
+        ),
+        "extra_keys": list(data_cfg.materialization.extra_keys),
+        "seed": int(seed),
+        "split": split,
+        "metadata": metadata,
+    }
+    return _fingerprint(payload)
+
+
+def _materialized_files_exist(samples):
+    return all(
+        Path(path).exists()
+        for sample in samples
+        for path in sample["modality_paths"].values()
+    )
+
+
 def materialize_nifti_dataset(data_cfg, seed, split: Split):
     """dump the canonical split to NIfTI and return its modality paths."""
     output_dir = Path(data_cfg.materialization.output_dir) / split
     manifest_path = output_dir / "manifest.json"
+    fingerprint = _materialization_fingerprint(data_cfg, seed, split)
     if manifest_path.exists() and not data_cfg.materialization.force_overwrite:
-        return json.loads(manifest_path.read_text())["samples"]
+        manifest = json.loads(manifest_path.read_text())
+        if (
+            manifest["fingerprint"] == fingerprint
+            and _materialized_files_exist(manifest["samples"])
+        ):
+            return manifest["samples"]
+
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
 
     dataset, image_keys = get_persistent_dataset(
         data_cfg,
@@ -346,5 +432,7 @@ def materialize_nifti_dataset(data_cfg, seed, split: Split):
                 "modality_paths": modality_paths,
             }
         )
-    manifest_path.write_text(json.dumps({"samples": rows}, indent=2))
+    manifest_path.write_text(
+        json.dumps({"fingerprint": fingerprint, "samples": rows}, indent=2)
+    )
     return rows
