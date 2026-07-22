@@ -779,7 +779,7 @@ def _sample_visualization_rows(analyses, report_dir):
             image_path = (
                 analysis.eval_run_dir
                 / "registration_eval"
-                / "samples"
+                / "visualizations"
                 / sample_id
                 / "registration_slices.png"
             )

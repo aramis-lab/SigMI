@@ -150,7 +150,7 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     registration_cfg = SimpleNamespace(
         metric=SimpleNamespace(name="test_metric"),
         solver=SimpleNamespace(name="test_solver"),
-        visualization=SimpleNamespace(max_samples=0),
+        visualization=SimpleNamespace(max_samples=1),
         dataset=SimpleNamespace(
             split="val",
             transform_types=["deformable"],
@@ -185,6 +185,19 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         },
     )
 
+    def save_marker(path, *args, **kwargs):
+        _ = args, kwargs
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("visualization")
+
+    def save_step_marker(sample_dir, **kwargs):
+        _ = kwargs
+        save_marker(sample_dir / "optimization_steps" / "step_0000.png")
+
+    monkeypatch.setattr(evaluator, "save_registration_slice", save_marker)
+    monkeypatch.setattr(evaluator, "save_loss_curve", save_marker)
+    monkeypatch.setattr(evaluator, "save_step_slices", save_step_marker)
+
     results = evaluator.run_registration_eval(
         registration_cfg=registration_cfg,
         data_cfg=data_cfg,
@@ -196,12 +209,21 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
 
     registration_dir = Path(tmp_path) / "registration"
     for sample_id, runtime in (("sample_0", 2.0), ("sample_1", 5.0)):
-        metrics_path = registration_dir / "samples" / sample_id / "metrics.json"
+        metrics_path = registration_dir / "metrics" / f"{sample_id}.json"
         assert metrics_path.exists()
         with metrics_path.open() as f:
             metrics = json.load(f)
         assert metrics["registration_runtime_seconds"] == runtime
         assert metrics["mean_original_resolution_patch_count"] == 12.0
+    visualization_dir = registration_dir / "visualizations" / "sample_0"
+    assert json.loads((visualization_dir / "metrics.json").read_text()) == json.loads(
+        (registration_dir / "metrics" / "sample_0.json").read_text()
+    )
+    assert (visualization_dir / "registration_slices.png").exists()
+    assert (visualization_dir / "loss_curve.png").exists()
+    assert (visualization_dir / "optimization_steps" / "step_0000.png").exists()
+    assert not (registration_dir / "visualizations" / "sample_1").exists()
+    assert not (registration_dir / "samples").exists()
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
     assert results["macro_mean_original_resolution_patch_count"] == 12.0

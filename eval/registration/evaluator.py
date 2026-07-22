@@ -130,7 +130,14 @@ def _run_registration_eval(
     rows = []
     for sample_index in tqdm(range(len(dataset)), desc="registration samples", leave=True):
         sample = dataset[sample_index]
-        sample_dir = local_dir / "samples" / str(sample["sample_id"]) if local_dir else None
+        sample_id = str(sample["sample_id"])
+        visualize_sample = local_dir is not None and should_log_sample(
+            registration_cfg,
+            sample_index,
+        )
+        visualization_dir = (
+            local_dir / "visualizations" / sample_id if visualize_sample else None
+        )
         logger.info(
             f"Registering sample={sample['sample_id']} metric={metric.name} solver={solver.name}"
         )
@@ -139,7 +146,7 @@ def _run_registration_eval(
         solution = solver.register(
             metric=metric,
             sample=sample,
-            sample_dir=sample_dir,
+            sample_dir=visualization_dir,
         )
         _synchronize_registration_device(device)
         registration_runtime_seconds = perf_counter() - registration_start
@@ -186,21 +193,25 @@ def _run_registration_eval(
         }
         rows.append(row)
         if local_dir is not None:
-            write_json(sample_dir / "metrics.json", row)
+            write_json(local_dir / "metrics" / f"{sample_id}.json", row)
 
-        if local_dir is not None and should_log_sample(registration_cfg, sample_index):
+        if visualization_dir is not None:
+            write_json(visualization_dir / "metrics.json", row)
             save_registration_slice(
-                sample_dir / "registration_slices.png",
+                visualization_dir / "registration_slices.png",
                 sample=sample,
                 warped_moving=solution["warped_moving"],
             )
-            save_loss_curve(sample_dir / "loss_curve.png", solution["history"])
+            save_loss_curve(
+                visualization_dir / "loss_curve.png",
+                solution["history"],
+            )
             save_step_slices(
-                sample_dir=sample_dir,
+                sample_dir=visualization_dir,
                 sample=sample,
                 debug_warped=debug_warped,
             )
-            write_json(sample_dir / "history.json", solution["history"])
+            write_json(visualization_dir / "history.json", solution["history"])
 
     results = _aggregate(rows)
     logger.info(
