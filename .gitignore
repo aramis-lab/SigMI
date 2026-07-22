@@ -4,6 +4,7 @@ run.sh
 job.sh
 shell.sh
 dev.ipynb
+*.txt
 
 .claude/
 .codex/
