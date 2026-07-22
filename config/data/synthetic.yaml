@@ -4,6 +4,10 @@ defaults:
 
 name: synthetic
 
+modality_sampling:
+  c1: [c1]
+  c2: [c2]
+
 # in
 root_dir: ds/synthetic
 sample_glob_patterns:
@@ -65,16 +69,13 @@ categories:
 modalities:
   - name: c1
     code: C1
-    enabled: true
     mask_format: none
   - name: c2
     code: C2
-    enabled: true
     mask_format: none
   # available as a preprocessing mask source even when it is not an output modality.
   - name: segmentations
     code: seg
-    enabled: false
     mask_format: nonzero_labelmap
 
 limit_samples:

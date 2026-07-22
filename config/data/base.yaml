@@ -2,6 +2,11 @@ backend:
   scipy_lazy: true
   resolve_io: full # mmap | z_slab | full
 
+sample_variants:
+  enabled: false
+
+modality_sampling: {}
+
 preprocessing:
   foreground_mask:
     source_key: segmentations

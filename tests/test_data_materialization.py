@@ -67,6 +67,8 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
                 },
             },
             "backend": {"scipy_lazy": True, "resolve_io": "full"},
+            "sample_variants": {"enabled": False},
+            "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
             "name": "test",
             "splits": {"train": 0.0, "val": 1.0, "test": 0.0},
             "limit_samples": {"val": None},

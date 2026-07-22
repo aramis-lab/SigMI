@@ -4,6 +4,10 @@ defaults:
 
 name: remind
 
+modality_sampling:
+  c1: [mri-cet1]
+  c2: [us]
+
 # in
 root_dir: ds/remind_preprocessed_us_space
 sample_glob_patterns:
@@ -13,7 +17,7 @@ sample_regex_pattern: "(?P<orig_index>Case\\d+)-(?P<modality_code>[^.]+)\\.nii\\
 
 # out
 metadata:
-  file: ds/remind_us_space.json
+  file: ds/remind_us_space_modalities.json
   force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/remind_us_space
@@ -55,25 +59,20 @@ categories:
     enabled: true
 
 modalities:
-  - name: c1
+  - name: mri-cet1
     code: cet1
-    enabled: true
     mask_format: none
   - name: mri-t2
     code: t2
-    enabled: false
     mask_format: none
   - name: mri-flair
     code: flair
-    enabled: false
     mask_format: none
   - name: target
     code: target
-    enabled: false
     mask_format: nonzero_labelmap
-  - name: c2
+  - name: us
     code: us
-    enabled: true
     mask_format: none
 
 limit_samples:

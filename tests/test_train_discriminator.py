@@ -54,6 +54,59 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert "data" not in cfg
 
 
+def test_cate_us_us_config_exposes_variant_modality_subsets():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=["run.name=test", "data@train.data=cate-us-us"],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.train.data.name == "cate-us-us"
+    assert cfg.train.data.sample_variants.enabled is True
+    assert cfg.train.data.modality_sampling.c1 == ["flair", "t1", "t2"]
+    assert cfg.train.data.modality_sampling.c2 == [
+        "us_0p3",
+        "us_0p5",
+        "us_0p7",
+        "us_1p0",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("data_name", "source_modalities", "c1_modalities", "c2_modalities"),
+    [
+        ("synthetic", ["c1", "c2", "segmentations"], ["c1"], ["c2"]),
+        ("upenn-gbm", ["t1", "t2", "brain_mask"], ["t1"], ["t2"]),
+        (
+            "remind",
+            ["mri-cet1", "mri-t2", "mri-flair", "target", "us"],
+            ["mri-cet1"],
+            ["us"],
+        ),
+    ],
+)
+def test_dataset_configs_map_named_modalities_to_c1_and_c2(
+    data_name,
+    source_modalities,
+    c1_modalities,
+    c2_modalities,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=["run.name=test", f"data@train.data={data_name}"],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert [modality.name for modality in cfg.train.data.modalities] == source_modalities
+    assert all("enabled" not in modality for modality in cfg.train.data.modalities)
+    assert cfg.train.data.modality_sampling.c1 == c1_modalities
+    assert cfg.train.data.modality_sampling.c2 == c2_modalities
+
+
 @pytest.mark.parametrize(
     (
         "ablation",

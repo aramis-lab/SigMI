@@ -13,6 +13,7 @@ from filelock import FileLock
 from monai.transforms import MapTransform
 from omegaconf import OmegaConf
 
+from data.wrappers import VariantDataset
 from monai_npy.dataset import MemmappedPersistentDataset
 
 
@@ -52,6 +53,11 @@ def _orig_index(captures):
     return orig_indices[0]
 
 
+def _variant_code(captures):
+    assert captures["variant_code"] is not None, f"Missing variant code: {captures}"
+    return captures["variant_code"]
+
+
 def _update_size_stats(size_stats, spatial_size):
     if size_stats["min_size"] is None:
         size_stats["min_size"] = spatial_size.copy()
@@ -63,6 +69,16 @@ def _update_size_stats(size_stats, spatial_size):
     size_stats["max_size"] = [
         max(a, b) for a, b in zip(size_stats["max_size"], spatial_size)
     ]
+
+
+def _split_metadata(samples, sample_variants_enabled):
+    split_metadata = {
+        "n_samples": len({sample["id"] for sample in samples}),
+        "samples": samples,
+    }
+    if sample_variants_enabled:
+        split_metadata["n_variants"] = len(samples)
+    return split_metadata
 
 
 def create_metadata(data_cfg, seed, metadata_path=None):
@@ -82,6 +98,7 @@ def create_metadata(data_cfg, seed, metadata_path=None):
     }
 
     samples_by_key = {}
+    sample_id_by_key = {}
     for sample_file in sample_files:
         text = _regex_text(sample_file, root, data_cfg.sample_regex_target)
         match = sample_regex.fullmatch(text)
@@ -104,15 +121,25 @@ def create_metadata(data_cfg, seed, metadata_path=None):
             )
             category_name = data_cfg.categories[0].name
         orig_index = _orig_index(captures)
-        sample_key = f"{orig_index}_{category_name}"
+        logical_sample_key = f"{orig_index}_{category_name}"
+        if logical_sample_key not in sample_id_by_key:
+            sample_id_by_key[logical_sample_key] = len(sample_id_by_key)
+        if data_cfg.sample_variants.enabled:
+            variant = _variant_code(captures)
+            sample_key = f"{logical_sample_key}_{variant}"
+        else:
+            variant = None
+            sample_key = logical_sample_key
         relpath = str(sample_file.relative_to(root))
         if sample_key not in samples_by_key:
             samples_by_key[sample_key] = {
-                "id": len(samples_by_key),
+                "id": sample_id_by_key[logical_sample_key],
                 "orig_id": orig_index,
                 "category": category_name,
                 "modality_relfiles": {modality_name: relpath},
             }
+            if data_cfg.sample_variants.enabled:
+                samples_by_key[sample_key]["variant"] = variant
         else:
             samples_by_key[sample_key]["modality_relfiles"][modality_name] = relpath
 
@@ -134,32 +161,48 @@ def create_metadata(data_cfg, seed, metadata_path=None):
 
     samples_by_category = {}
     for sample in all_samples:
-        samples_by_category.setdefault(sample["category"], []).append(sample)
+        samples_by_category.setdefault(sample["category"], {}).setdefault(
+            sample["id"], []
+        ).append(sample)
     split_sum = data_cfg.splits.train + data_cfg.splits.val + data_cfg.splits.test
     assert abs(split_sum - 1.0) < 1e-8, "Split ratios must sum to 1"
     splits_per_category = {}
-    for category, samples in samples_by_category.items():
+    for category, samples_by_id in samples_by_category.items():
+        sample_groups = list(samples_by_id.values())
         rng = random.Random(seed)
-        rng.shuffle(samples)
-        n_train = int(len(samples) * data_cfg.splits.train)
-        n_val = int(len(samples) * data_cfg.splits.val)
+        rng.shuffle(sample_groups)
+        n_train = int(len(sample_groups) * data_cfg.splits.train)
+        n_val = int(len(sample_groups) * data_cfg.splits.val)
         splits_per_category[category] = {
-            "train": samples[:n_train],
-            "val": samples[n_train : n_train + n_val],
-            "test": samples[n_train + n_val :],
+            "train": [
+                sample for group in sample_groups[:n_train] for sample in group
+            ],
+            "val": [
+                sample
+                for group in sample_groups[n_train : n_train + n_val]
+                for sample in group
+            ],
+            "test": [
+                sample for group in sample_groups[n_train + n_val :] for sample in group
+            ],
         }
 
     metadata = {
-        "total_n_samples": len(all_samples),
+        "total_n_samples": len(sample_id_by_key),
         "size_stats": dataset_size_stats,
         "categories": {},
     }
+    if data_cfg.sample_variants.enabled:
+        metadata["total_n_variants"] = len(all_samples)
     for category, splits in splits_per_category.items():
         metadata["categories"][category] = {
             "category_n_samples": len(samples_by_category[category]),
             "size_stats": category_size_stats[category],
             "splits": {
-                split: {"n_samples": len(samples), "samples": samples}
+                split: _split_metadata(
+                    samples,
+                    sample_variants_enabled=data_cfg.sample_variants.enabled,
+                )
                 for split, samples in splits.items()
             },
         }
@@ -213,28 +256,52 @@ def _dataset_rows(data_cfg, metadata, split: Split, modality_keys):
     return rows
 
 
+def _modality_dataset_rows(data_cfg, metadata, split: Split, modality_subsets):
+    root = Path(data_cfg.root_dir)
+    enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
+    modality_keys = [modality.name for modality in data_cfg.modalities]
+    rows_by_sample = []
+    for category in enabled_categories:
+        samples = metadata["categories"][category]["splits"][split]["samples"]
+        category_rows = {}
+        for sample in samples:
+            available_modalities = sample["modality_relfiles"]
+            variant = (
+                sample["variant"] if data_cfg.sample_variants.enabled else "default"
+            )
+            for target_modality, modalities in modality_subsets.items():
+                assert any(
+                    modality in available_modalities for modality in modalities
+                ), (
+                    f"Variant '{variant}' for sample "
+                    f"'{sample['orig_id']}' has no candidate modality for "
+                    f"'{target_modality}'"
+                )
+            row = {
+                key: root / available_modalities[key]
+                for key in modality_keys
+                if key in available_modalities
+            }
+            row.update(
+                id=sample["id"],
+                orig_id=sample["orig_id"],
+                category=sample["category"],
+                variant=variant,
+            )
+            category_rows.setdefault(sample["id"], []).append(row)
+        rows_by_sample.extend(category_rows.values())
+    limit = data_cfg.limit_samples[split]
+    if limit is not None:
+        rows_by_sample = rows_by_sample[: int(limit)]
+    return rows_by_sample
+
+
 def _nonzero_labelmap_mask(value):
     return value != 0
 
 
 def _nonzero_intensity_mask(value):
     return value > 0
-
-
-def _mask_format_transforms(data_cfg, keys):
-    mask_formats = {m.name: m.mask_format for m in data_cfg.modalities}
-    transforms = []
-    for key in keys:
-        mask_format = mask_formats[key]
-        if mask_format == "none":
-            continue
-        if mask_format == "nonzero_labelmap":
-            transforms.append(mT.Lambdad(keys=[key], func=_nonzero_labelmap_mask))
-        elif mask_format == "nonzero_intensity":
-            transforms.append(mT.Lambdad(keys=[key], func=_nonzero_intensity_mask))
-        else:
-            raise ValueError(f"Unsupported mask format: {mask_format}")
-    return transforms
 
 
 class CreateForegroundMaskd(MapTransform):
@@ -253,71 +320,137 @@ class CreateForegroundMaskd(MapTransform):
 class ApplyForegroundMaskd(MapTransform):
     """zero configured images outside one already-loaded foreground mask."""
 
-    def __init__(self, keys, source_key):
-        super().__init__(keys)
+    def __init__(self, keys, source_key, allow_missing_keys=False):
+        super().__init__(keys, allow_missing_keys=allow_missing_keys)
         self.source_key = source_key
 
     def __call__(self, data):
         result = dict(data)
         mask = result[self.source_key].bool()
-        for key in self.keys:
+        for key in self.key_iterator(result):
             result[key] = result[key] * mask
         return result
 
 
-def get_persistent_dataset(data_cfg, seed, split: Split, extra_keys=()):
-    """return the canonical persistent MONAI dataset for one configured split."""
-    metadata = ensure_metadata(data_cfg, seed)
-    image_keys = [m.name for m in data_cfg.modalities if m.enabled]
+def _get_modality_sampling_dataset(data_cfg, metadata, split, requested_keys):
+    modality_subsets = OmegaConf.to_container(
+        data_cfg.modality_sampling,
+        resolve=True,
+    )
+    assert list(modality_subsets) == ["c1", "c2"], (
+        "modality_sampling must define c1 and c2 in that order"
+    )
+    for target_modality, modalities in modality_subsets.items():
+        assert modalities, f"modality_sampling.{target_modality} must not be empty"
+    image_keys = list(modality_subsets)
     preprocessing = data_cfg.preprocessing
-    requested_keys = list(extra_keys)
-    auxiliary_keys = [key for key in requested_keys if key != "foreground_mask"]
+    assert set(requested_keys).issubset({"foreground_mask"}), (
+        f"Unsupported auxiliary output keys: {requested_keys}"
+    )
+    modality_configs = {modality.name: modality for modality in data_cfg.modalities}
+    source_modalities = list(
+        dict.fromkeys(
+            modality
+            for modalities in modality_subsets.values()
+            for modality in modalities
+        )
+    )
+    for modality in source_modalities:
+        assert modality_configs[modality].mask_format == "none", (
+            f"Sampled modality '{modality}' must be an intensity image"
+        )
     needs_foreground_mask = (
         preprocessing.foreground_mask.apply_to_images
         or preprocessing.crop_foreground.enabled
         or "foreground_mask" in requested_keys
     )
-    if needs_foreground_mask:
-        auxiliary_keys.append(preprocessing.foreground_mask.source_key)
-    loaded_keys = list(dict.fromkeys([*image_keys, *auxiliary_keys]))
-    rows = _dataset_rows(data_cfg, metadata, split, loaded_keys)
+    foreground_source = preprocessing.foreground_mask.source_key
+    rows_by_sample = _modality_dataset_rows(
+        data_cfg,
+        metadata,
+        split,
+        modality_subsets,
+    )
+    variant_rows = []
+    sample_variants = []
+    for sample_rows in rows_by_sample:
+        variants = []
+        for row in sample_rows:
+            available_modalities = list(
+                dict.fromkeys(
+                    modality
+                    for modalities in modality_subsets.values()
+                    for modality in modalities
+                    if modality in row
+                )
+            )
+            variant_index = len(variant_rows)
+            variant_row = {
+                modality: row[modality] for modality in available_modalities
+            }
+            if needs_foreground_mask:
+                variant_row[foreground_source] = row[foreground_source]
+            variant_row.update(
+                {
+                    key: row[key]
+                    for key in ("id", "orig_id", "category", "variant")
+                }
+            )
+            variant_rows.append(variant_row)
+            variants.append(
+                {
+                    "index": variant_index,
+                    "variant": row["variant"],
+                    "modalities": available_modalities,
+                }
+            )
+        sample_variants.append(variants)
 
+    loaded_keys = list(source_modalities)
+    if needs_foreground_mask:
+        loaded_keys = list(dict.fromkeys([*loaded_keys, foreground_source]))
     transforms = [
-        mT.LoadImaged(loaded_keys),
-        mT.EnsureChannelFirstd(loaded_keys),
-        mT.EnsureTyped(loaded_keys, track_meta=True),
-        mT.Orientationd(loaded_keys, axcodes="RAS"),
-        *_mask_format_transforms(data_cfg, loaded_keys),
+        mT.LoadImaged(loaded_keys, allow_missing_keys=True),
+        mT.EnsureChannelFirstd(loaded_keys, allow_missing_keys=True),
+        mT.EnsureTyped(loaded_keys, track_meta=True, allow_missing_keys=True),
+        mT.Orientationd(loaded_keys, axcodes="RAS", allow_missing_keys=True),
     ]
     if needs_foreground_mask:
-        transforms.append(
-            CreateForegroundMaskd(
-                source_key=preprocessing.foreground_mask.source_key,
+        mask_format = modality_configs[foreground_source].mask_format
+        if mask_format == "nonzero_labelmap":
+            transforms.append(
+                mT.Lambdad(keys=[foreground_source], func=_nonzero_labelmap_mask)
             )
-        )
+        elif mask_format == "nonzero_intensity":
+            transforms.append(
+                mT.Lambdad(keys=[foreground_source], func=_nonzero_intensity_mask)
+            )
+        elif mask_format != "none":
+            raise ValueError(f"Unsupported mask format: {mask_format}")
+        transforms.append(CreateForegroundMaskd(source_key=foreground_source))
     if preprocessing.foreground_mask.apply_to_images:
         transforms.append(
             ApplyForegroundMaskd(
-                keys=image_keys,
+                keys=source_modalities,
                 source_key="foreground_mask",
+                allow_missing_keys=True,
             )
         )
-    transforms.append(mT.ScaleIntensityd(image_keys))
+    transforms.append(mT.ScaleIntensityd(source_modalities, allow_missing_keys=True))
     if preprocessing.crop_foreground.enabled:
-        crop_keys = list(dict.fromkeys([*loaded_keys, "foreground_mask"]))
         transforms.append(
             mT.CropForegroundd(
-                keys=crop_keys,
+                keys=[*source_modalities, "foreground_mask"],
                 source_key="foreground_mask",
                 margin=preprocessing.crop_foreground.margin,
+                allow_missing_keys=True,
             )
         )
-    kept_keys = set([*image_keys, *requested_keys])
-    available_keys = list(loaded_keys)
-    if needs_foreground_mask:
-        available_keys.append("foreground_mask")
-    available_keys = list(dict.fromkeys(available_keys))
-    deleted_keys = [key for key in available_keys if key not in kept_keys]
+    deleted_keys = []
+    if needs_foreground_mask and foreground_source not in source_modalities:
+        deleted_keys.append(foreground_source)
+    if needs_foreground_mask and "foreground_mask" not in requested_keys:
+        deleted_keys.append("foreground_mask")
     if deleted_keys:
         transforms.append(mT.DeleteItemsd(keys=deleted_keys))
 
@@ -331,16 +464,36 @@ def get_persistent_dataset(data_cfg, seed, split: Split, extra_keys=()):
         }
     )[:12]
     dataset = MemmappedPersistentDataset(
-        data=rows,
+        data=variant_rows,
         transform=mT.Compose(transforms),
         cache_dir=(
             Path(data_cfg.cache.dir)
-            / f"{transform_fingerprint}_load-{'__'.join(loaded_keys)}_keep-{'__'.join(sorted(kept_keys))}"
+            / f"{transform_fingerprint}_variants_keep-{'__'.join(requested_keys)}"
         ),
         track_meta=True,
         weights_only=False,
     )
-    return dataset, image_keys
+    return (
+        VariantDataset(
+            base_dataset=dataset,
+            sample_variants=sample_variants,
+            modality_subsets=modality_subsets,
+            extra_tensor_keys=requested_keys,
+        ),
+        image_keys,
+    )
+
+
+def get_persistent_dataset(data_cfg, seed, split: Split, extra_keys=()):
+    """return the canonical persistent MONAI dataset for one configured split."""
+    metadata = ensure_metadata(data_cfg, seed)
+    requested_keys = list(extra_keys)
+    return _get_modality_sampling_dataset(
+        data_cfg,
+        metadata,
+        split,
+        requested_keys,
+    )
 
 
 def _plain_value(value):
@@ -358,6 +511,14 @@ def _materialization_fingerprint(data_cfg, seed, split):
         "name": data_cfg.name,
         "root_dir": str(data_cfg.root_dir),
         "modalities": OmegaConf.to_container(data_cfg.modalities, resolve=True),
+        "sample_variants": OmegaConf.to_container(
+            data_cfg.sample_variants,
+            resolve=True,
+        ),
+        "modality_sampling": OmegaConf.to_container(
+            data_cfg.modality_sampling,
+            resolve=True,
+        ),
         "categories": OmegaConf.to_container(data_cfg.categories, resolve=True),
         "splits": OmegaConf.to_container(data_cfg.splits, resolve=True),
         "limit_samples": OmegaConf.to_container(

@@ -37,6 +37,7 @@ from tests.conftest import make_metatensor
 from data.batch_transform import BatchTransformDataset
 from data.dataset import (
     _dataset_rows,
+    _modality_dataset_rows,
     create_metadata,
     ensure_metadata,
     get_persistent_dataset,
@@ -58,7 +59,7 @@ from train.data_transforms import (
     SpacingB,
     _sampled_grid,
 )
-from data.wrappers import RepeatedDataset
+from data.wrappers import RepeatedDataset, VariantDataset
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -188,6 +189,52 @@ class TestNpyCacheLayout:
             _ = ds[i]
         sentinels = list(tmp_path.glob("*.meta.pt"))
         assert len(sentinels) == n
+
+    def test_selective_cache_miss_writes_all_tensors_and_returns_requested_key(
+        self, tmp_path, rng
+    ):
+        ds = MemmappedPersistentDataset(
+            _make_data(n=1, rng=rng),
+            transform=_identity_transform(),
+            cache_dir=tmp_path,
+        )
+
+        item = ds.get_item(0, tensor_keys=["c1"])
+
+        assert "c1" in item
+        assert "c2" not in item
+        assert item["id"] == 0
+        assert len(list(tmp_path.glob("*__c1.npy"))) == 1
+        assert len(list(tmp_path.glob("*__c2.npy"))) == 1
+
+    def test_selective_cache_hit_opens_only_requested_tensor(
+        self, tmp_path, rng, monkeypatch
+    ):
+        import monai_npy.dataset as npy_dataset_module
+
+        ds = MemmappedPersistentDataset(
+            _make_data(n=1, rng=rng),
+            transform=_identity_transform(),
+            cache_dir=tmp_path,
+        )
+        _ = ds[0]
+        opened_npy_paths = []
+        original_load = npy_dataset_module.np.load
+
+        def tracking_load(path, *args, **kwargs):
+            if str(path).endswith(".npy"):
+                opened_npy_paths.append(Path(path))
+            return original_load(path, *args, **kwargs)
+
+        monkeypatch.setattr(npy_dataset_module.np, "load", tracking_load)
+
+        item = ds.get_item(0, tensor_keys=["c2"])
+
+        assert "c1" not in item
+        assert "c2" in item
+        assert [path.name.rsplit("__", 1)[1] for path in opened_npy_paths] == [
+            "c2.npy"
+        ]
 
 
 class TestNpyCacheValues:
@@ -832,6 +879,8 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
 
     class CapturingDataset:
         def __init__(self, data, transform, cache_dir, track_meta, weights_only):
+            captured["data_keys"] = set(data[0])
+            captured["n_cache_rows"] = len(data)
             captured["transform_names"] = [
                 transform.__class__.__name__ for transform in transform.transforms
             ]
@@ -866,6 +915,8 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
                 "backend": {"scipy_lazy": True, "resolve_io": "full"},
+                "sample_variants": {"enabled": False},
+                "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
                 "limit_samples": {"train": None},
                 "metadata": {"file": str(tmp_path / "metadata.json"), "force_overwrite": False},
                 "preprocessing": {
@@ -895,8 +946,29 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
     )
 
     monkeypatch.setattr("data.dataset.ensure_metadata", lambda data_cfg, seed: metadata)
-    get_persistent_dataset(cfg.data, seed=0, split="train")
+    dataset, image_keys = get_persistent_dataset(cfg.data, seed=0, split="train")
 
+    assert isinstance(dataset, VariantDataset)
+    assert image_keys == ["c1", "c2"]
+    assert dataset.sample_variants == [
+        [
+            {
+                "index": 0,
+                "variant": "default",
+                "modalities": ["c1", "c2"],
+            }
+        ]
+    ]
+    assert captured["data_keys"] == {
+        "c1",
+        "c2",
+        "segmentations",
+        "id",
+        "orig_id",
+        "category",
+        "variant",
+    }
+    assert captured["n_cache_rows"] == 1
     assert captured["transform_names"] == [
         "LoadImaged",
         "EnsureChannelFirstd",
@@ -958,6 +1030,8 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
                 "limit_samples": {"val": None},
+                "sample_variants": {"enabled": False},
+                "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
                 "backend": {
                     "scipy_lazy": True,
                     "resolve_io": "z_slab",
@@ -1000,6 +1074,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "id",
         "orig_id",
         "category",
+        "variant",
     }
     assert captured["transform_names"] == [
         "LoadImaged",
@@ -1013,9 +1088,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "DeleteItemsd",
     ]
     assert captured["cache_dir"].parent == tmp_path / "cache"
-    assert captured["cache_dir"].name.endswith(
-        "_load-c1__c2__segmentations_keep-c1__c2"
-    )
+    assert captured["cache_dir"].name.endswith("_variants_keep-")
     assert captured["track_meta"] is True
 
 
@@ -1094,25 +1167,27 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
                     "(?P<modality_code_brain>T1)\\.nii\\.gz"
                 ),
                 "metadata": {"file": str(metadata_path)},
+                "sample_variants": {"enabled": False},
+                "modality_sampling": {"c1": ["t1"], "c2": ["t2"]},
                 "splits": {"train": 1.0, "val": 0.0, "test": 0.0},
                 "categories": [
                     {"name": "default", "code": None, "enabled": True},
                 ],
                 "modalities": [
                     {
-                        "name": "c1",
+                        "name": "t1",
                         "code": "unstripped_T1",
                         "enabled": True,
                         "mask_format": "none",
                     },
                     {
-                        "name": "c2",
+                        "name": "t2",
                         "code": "unstripped_T2",
                         "enabled": True,
                         "mask_format": "none",
                     },
                     {
-                        "name": "segmentations",
+                        "name": "brain_mask",
                         "code": "brain_T1",
                         "enabled": False,
                         "mask_format": "nonzero_intensity",
@@ -1129,19 +1204,279 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
     assert metadata["total_n_samples"] == 1
     assert samples[0]["orig_id"] == "UPENN-GBM-00001"
     assert samples[0]["modality_relfiles"] == {
-        "c1": (
+        "t1": (
             "images_structural_unstripped/UPENN-GBM-00001_11/"
             "UPENN-GBM-00001_11_T1_unstripped.nii.gz"
         ),
-        "c2": (
+        "t2": (
             "images_structural_unstripped/UPENN-GBM-00001_11/"
             "UPENN-GBM-00001_11_T2_unstripped.nii.gz"
         ),
-        "segmentations": (
+        "brain_mask": (
             "images_structural/UPENN-GBM-00001_11/"
             "UPENN-GBM-00001_11_T1.nii.gz"
         ),
     }
+
+
+def test_variant_metadata_keeps_variants_in_the_same_subject_split(
+    tmp_path, monkeypatch
+):
+    for subject in ("00001", "00002"):
+        subject_dir = tmp_path / f"SUBJECT-{subject}" / "data"
+        subject_dir.mkdir(parents=True)
+        for variant, modality in (("FLAIR", "FLAIR"), ("T2", "T2")):
+            (subject_dir / f"{subject}-{variant}_{modality}.nii.gz").write_text("")
+            (subject_dir / f"{subject}-{variant}_0.3.nii.gz").write_text("")
+
+    class DummyImage:
+        shape = (8, 9, 10)
+
+    monkeypatch.setattr("data.dataset.nib.load", lambda path: DummyImage())
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "sample_glob_patterns": ["*/data/*.nii.gz"],
+            "sample_regex_target": "relative_path",
+            "sample_regex_pattern": (
+                "SUBJECT-(?P<orig_index>\\d+)/data/"
+                "(?P=orig_index)-(?P<variant_code>[A-Z0-9-]+)_"
+                "(?P<modality_code>FLAIR|T2|0\\.3)\\.nii\\.gz"
+            ),
+            "sample_variants": {"enabled": True},
+            "metadata": {"file": str(tmp_path / "metadata.json")},
+            "splits": {"train": 0.5, "val": 0.0, "test": 0.5},
+            "categories": [
+                {"name": "default", "code": None, "enabled": True},
+            ],
+            "modalities": [
+                {
+                    "name": "flair",
+                    "code": "FLAIR",
+                    "enabled": False,
+                    "mask_format": "none",
+                },
+                {
+                    "name": "t2",
+                    "code": "T2",
+                    "enabled": False,
+                    "mask_format": "none",
+                },
+                {
+                    "name": "temperature_0p3",
+                    "code": "0.3",
+                    "enabled": False,
+                    "mask_format": "none",
+                },
+            ],
+        }
+    )
+
+    metadata = create_metadata(cfg, seed=7)
+
+    train_samples = metadata["categories"]["default"]["splits"]["train"][
+        "samples"
+    ]
+    test_samples = metadata["categories"]["default"]["splits"]["test"][
+        "samples"
+    ]
+    assert metadata["total_n_samples"] == 2
+    assert metadata["total_n_variants"] == 4
+    assert metadata["categories"]["default"]["splits"]["train"]["n_samples"] == 1
+    assert metadata["categories"]["default"]["splits"]["train"]["n_variants"] == 2
+    assert len(train_samples) == 2
+    assert len(test_samples) == 2
+    assert {sample["orig_id"] for sample in train_samples}.isdisjoint(
+        {sample["orig_id"] for sample in test_samples}
+    )
+    assert {sample["variant"] for sample in train_samples} == {"FLAIR", "T2"}
+    assert len({sample["id"] for sample in train_samples}) == 1
+
+
+def test_modality_rows_group_variants_by_logical_sample(tmp_path):
+    metadata = {
+        "categories": {
+            "default": {
+                "splits": {
+                    "train": {
+                        "samples": [
+                            {
+                                "id": 3,
+                                "orig_id": "case",
+                                "category": "default",
+                                "variant": "FLAIR",
+                                "modality_relfiles": {
+                                    "flair": "flair.nii.gz",
+                                    "temperature_0p3": "flair_us.nii.gz",
+                                },
+                            },
+                            {
+                                "id": 3,
+                                "orig_id": "case",
+                                "category": "default",
+                                "variant": "T2",
+                                "modality_relfiles": {
+                                    "t2": "t2.nii.gz",
+                                    "temperature_0p3": "t2_us.nii.gz",
+                                },
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "categories": [{"name": "default", "enabled": True}],
+            "sample_variants": {"enabled": True},
+            "modalities": [
+                {"name": "flair"},
+                {"name": "t2"},
+                {"name": "temperature_0p3"},
+            ],
+            "limit_samples": {"train": None},
+        }
+    )
+
+    rows_by_sample = _modality_dataset_rows(
+        cfg,
+        metadata,
+        split="train",
+        modality_subsets={
+            "c1": ["flair", "t2"],
+            "c2": ["temperature_0p3"],
+        },
+    )
+
+    assert len(rows_by_sample) == 1
+    assert [row["variant"] for row in rows_by_sample[0]] == ["FLAIR", "T2"]
+    assert set(rows_by_sample[0][0]) == {
+        "flair",
+        "temperature_0p3",
+        "id",
+        "orig_id",
+        "category",
+        "variant",
+    }
+
+
+def test_variant_modality_dataset_fetches_only_the_two_sampled_modalities():
+    class TrackingDataset:
+        def __init__(self):
+            self.calls = []
+            self.samples = [
+                {
+                    modality: torch.tensor([float(index)])
+                    for index, modality in enumerate(modalities)
+                }
+                | {
+                    "id": 4,
+                    "orig_id": "case",
+                    "category": "default",
+                    "variant": variant,
+                }
+                for variant, modalities in [
+                    ("a", ["flair", "t2", "us_0p3", "us_1p0"]),
+                    ("b", ["t1", "us_0p3"]),
+                ]
+            ]
+
+        def get_item(self, index, tensor_keys):
+            self.calls.append((index, tensor_keys))
+            return {
+                key: value
+                for key, value in self.samples[index].items()
+                if not isinstance(value, torch.Tensor) or key in tensor_keys
+            }
+
+    base_dataset = TrackingDataset()
+    dataset = VariantDataset(
+        base_dataset=base_dataset,
+        sample_variants=[
+            [
+                {
+                    "index": 0,
+                    "variant": "a",
+                    "modalities": ["flair", "t2", "us_0p3", "us_1p0"],
+                },
+                {
+                    "index": 1,
+                    "variant": "b",
+                    "modalities": ["t1", "us_0p3"],
+                },
+            ]
+        ],
+        modality_subsets={
+            "c1": ["flair", "t1", "t2"],
+            "c2": ["us_0p3", "us_1p0"],
+        },
+        extra_tensor_keys=[],
+    )
+    dataset.transform.set_random_state(seed=5)
+
+    selected_variants = set()
+    for _ in range(20):
+        calls_before = len(base_dataset.calls)
+        sample = dataset[0]
+        selected_variants.add(sample["variant"])
+        assert len(base_dataset.calls) - calls_before == 1
+        assert sample["c1_modality"] in {"flair", "t1", "t2"}
+        assert sample["c2_modality"] in {"us_0p3", "us_1p0"}
+        variant_index, loaded_modalities = base_dataset.calls[-1]
+        assert base_dataset.samples[variant_index]["variant"] == sample["variant"]
+        assert loaded_modalities == [
+            sample["c1_modality"],
+            sample["c2_modality"],
+        ]
+
+    assert len(dataset) == 1
+    assert selected_variants == {"a", "b"}
+
+
+def test_singleton_modality_sampling_does_not_call_random_choice():
+    class FailingRandomChoice:
+        def __call__(self, items):
+            raise AssertionError("singleton selection must not use the random sampler")
+
+    class TrackingDataset:
+        def __init__(self):
+            self.calls = []
+
+        def get_item(self, index, tensor_keys):
+            self.calls.append((index, tensor_keys))
+            return {
+                "t1": torch.tensor([1.0]),
+                "t2": torch.tensor([2.0]),
+                "id": 0,
+                "orig_id": "case",
+                "category": "default",
+                "variant": "default",
+            }
+
+    base_dataset = TrackingDataset()
+    dataset = VariantDataset(
+        base_dataset=base_dataset,
+        sample_variants=[
+            [
+                {
+                    "index": 0,
+                    "variant": "default",
+                    "modalities": ["t1", "t2"],
+                }
+            ]
+        ],
+        modality_subsets={"c1": ["t1"], "c2": ["t2"]},
+        extra_tensor_keys=[],
+    )
+    dataset.transform = FailingRandomChoice()
+
+    sample = dataset[0]
+
+    assert sample["c1_modality"] == "t1"
+    assert sample["c2_modality"] == "t2"
+    assert base_dataset.calls == [(0, ["t1", "t2"])]
 
 
 class _ListBaseDataset:

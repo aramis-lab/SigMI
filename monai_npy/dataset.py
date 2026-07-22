@@ -108,7 +108,7 @@ def _save_sample(base: Path, item: dict) -> None:
                 pass
 
 
-def _load_sample(base: Path) -> dict:
+def _load_sample(base: Path, tensor_keys: list[str] | None = None) -> dict:
     """
     Load a cached sample.
 
@@ -127,14 +127,22 @@ def _load_sample(base: Path) -> dict:
         item[key] = val
 
     tensor_key_suffix = f"{_KEY_SEP}is_metatensor"
-    tensor_keys = sorted(
+    available_tensor_keys = sorted(
         key[: -len(tensor_key_suffix)]
         for key in meta
         if key.endswith(tensor_key_suffix)
     )
-    assert tensor_keys, f"No tensor entries found in npy cache metadata: {base}"
+    assert available_tensor_keys, f"No tensor entries found in npy cache metadata: {base}"
+    if tensor_keys is None:
+        selected_tensor_keys = available_tensor_keys
+    else:
+        missing_keys = set(tensor_keys) - set(available_tensor_keys)
+        assert not missing_keys, (
+            f"Requested tensor keys are not cached: {sorted(missing_keys)}"
+        )
+        selected_tensor_keys = tensor_keys
 
-    for key in tensor_keys:
+    for key in selected_tensor_keys:
         npy_path = base.parent / f"{base.name}{_KEY_SEP}{key}.npy"
 
         with warnings.catch_warnings():
@@ -167,6 +175,16 @@ def _load_sample(base: Path) -> dict:
     return item
 
 
+def _select_tensor_keys(item: dict, tensor_keys: list[str]) -> dict:
+    missing_keys = set(tensor_keys) - set(item)
+    assert not missing_keys, f"Requested tensor keys are missing: {sorted(missing_keys)}"
+    return {
+        key: value
+        for key, value in item.items()
+        if not isinstance(value, torch.Tensor) or key in tensor_keys
+    }
+
+
 class MemmappedPersistentDataset(PersistentDataset):
     """
     Drop-in replacement for ``monai.data.PersistentDataset`` that caches array
@@ -182,7 +200,11 @@ class MemmappedPersistentDataset(PersistentDataset):
     directory or delete the old one.
     """
 
-    def _cachecheck(self, item_transformed: dict) -> dict:
+    def _cachecheck(
+        self,
+        item_transformed: dict,
+        tensor_keys: list[str] | None = None,
+    ) -> dict:
         hashfile_base = None
         if self.cache_dir is not None:
             data_item_md5 = self.hash_func(item_transformed).decode("utf-8")
@@ -192,7 +214,7 @@ class MemmappedPersistentDataset(PersistentDataset):
 
             if sentinel.is_file():
                 try:
-                    return _load_sample(hashfile_base)
+                    return _load_sample(hashfile_base, tensor_keys=tensor_keys)
                 except Exception as e:
                     warnings.warn(
                         f"Failed to load npy cache entry {hashfile_base}: {e}. Recomputing."
@@ -204,11 +226,23 @@ class MemmappedPersistentDataset(PersistentDataset):
         _item = self._pre_transform(deepcopy(item_transformed))
 
         if hashfile_base is None:
-            return _item
+            return (
+                _item
+                if tensor_keys is None
+                else _select_tensor_keys(_item, tensor_keys)
+            )
 
         try:
             _save_sample(hashfile_base, _item)
         except PermissionError:
             pass
 
-        return _item
+        return _item if tensor_keys is None else _select_tensor_keys(_item, tensor_keys)
+
+    def get_item(self, index: int, tensor_keys: list[str]) -> dict:
+        """load only selected tensor keys while preserving shared sample metadata."""
+        pre_random_item = self._cachecheck(
+            self.data[index],
+            tensor_keys=tensor_keys,
+        )
+        return self._post_transform(pre_random_item)
