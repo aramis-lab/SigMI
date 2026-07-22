@@ -27,8 +27,10 @@ from eval.registration.locor_adapter import (
 )
 from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.solvers.interface import RegistrationSolver
-from third_party.locor.locor.affine_transformation import AffineTransformationTypeDefinition
-from third_party.locor.locor.config_parameters import (
+from eval.registration.locor_upstream.affine_transformation import (
+    AffineTransformationTypeDefinition,
+)
+from eval.registration.locor_upstream.config_parameters import (
     AffineStageParameters,
     DenseStageParameters,
     FeatureExtractionParameters,
@@ -36,14 +38,16 @@ from third_party.locor.locor.config_parameters import (
     RegistrationParameters,
     RegularizationParameters,
 )
-from third_party.locor.locor.registration import (
+from eval.registration.locor_upstream.registration import (
     _initialize_registration_stage,
     _normalizing_affine,
     _normalize,
 )
-from third_party.locor.locor.regularization import BendingEnergy
-from third_party.locor.locor.symmetric_deformation_model import SymmetricDeformationModel
-from third_party.locor.locor.transformation_modules import (
+from eval.registration.locor_upstream.regularization import BendingEnergy
+from eval.registration.locor_upstream.symmetric_deformation_model import (
+    SymmetricDeformationModel,
+)
+from eval.registration.locor_upstream.transformation_modules import (
     AffineTransformationParameters,
     SplineParameters,
 )

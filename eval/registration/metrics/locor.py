@@ -11,15 +11,17 @@ from torch import device as torch_device
 from torch.optim import Adam
 
 from eval.registration.metrics.interface import RegistrationMetric, metric_channel_mode
-from third_party.locor.locor.config_parameters import (
+from eval.registration.locor_upstream.config_parameters import (
     AffineStageParameters,
     DenseStageParameters,
     ImageParameters,
     RegistrationParameters,
 )
-from third_party.locor.locor.feature_extractor import FeatureExtractor
-from third_party.locor.locor.local_least_squares_error import local_least_squares_error
-from third_party.locor.locor.registration import _similarity_sampler
+from eval.registration.locor_upstream.feature_extractor import FeatureExtractor
+from eval.registration.locor_upstream.local_least_squares_error import (
+    local_least_squares_error,
+)
+from eval.registration.locor_upstream.registration import _similarity_sampler
 
 
 class LocorMetric(RegistrationMetric):

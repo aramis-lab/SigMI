@@ -9,8 +9,10 @@ from composable_mapping import DataFormat, from_file
 
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.solvers.locor import register_locor as split_register
-from third_party.locor.locor.affine_transformation import AffineTransformationTypeDefinition
-from third_party.locor.locor.config_parameters import (
+from eval.registration.locor_upstream.affine_transformation import (
+    AffineTransformationTypeDefinition,
+)
+from eval.registration.locor_upstream.config_parameters import (
     AffineStageParameters,
     DenseStageParameters,
     FeatureExtractionParameters,
@@ -18,8 +20,10 @@ from third_party.locor.locor.config_parameters import (
     RegistrationParameters,
     RegularizationParameters,
 )
-from third_party.locor.locor.registration import register as upstream_register
-from third_party.locor.locor.regularization import BendingEnergy
+from eval.registration.locor_upstream.registration import (
+    register as upstream_register,
+)
+from eval.registration.locor_upstream.regularization import BendingEnergy
 
 
 def _write_image(path, shift, spatial_size):
