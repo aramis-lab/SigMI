@@ -1,7 +1,12 @@
 import pandas as pd
 
 from utils.scripts.analyze_multi import _analyze_runs, _best_rows, _summary_rows
-from utils.scripts.analyze_registration import _sample_stats, _summary_metrics
+from utils.scripts.analyze_registration import (
+    _normalize_registration_config,
+    _normalize_registration_overrides,
+    _sample_stats,
+    _summary_metrics,
+)
 
 
 def test_amr_summarizes_and_compares_registration_tre(tmp_path):
@@ -51,3 +56,27 @@ def test_areg_reports_runtime_and_optional_patch_counts():
     assert metrics["registration_runtime_mean_seconds"] == 4.0
     assert stats["registration_runtime_seconds_std"] == 1.0
     assert stats["mean_original_resolution_patch_count_std"] == 2.0
+
+
+def test_areg_normalizes_pre_data_refactor_registration_schema():
+    legacy_prefix = "eval.registration.data.registration_synthetic"
+    config = {
+        f"{legacy_prefix}.output_dir": "/project/registration_synthetic/upenn/val",
+        f"{legacy_prefix}.transform_types": "['deformable']",
+        f"{legacy_prefix}.n_samples": None,
+    }
+    overrides = {f"{legacy_prefix}.n_samples": "10"}
+
+    normalized_config = _normalize_registration_config(config)
+    normalized_overrides = _normalize_registration_overrides(overrides)
+
+    assert normalized_config["eval.registration.data.registration.output_dir"] == (
+        "/project/registration_synthetic/upenn/val"
+    )
+    assert normalized_config["eval.registration.dataset.transform_types"] == (
+        "['deformable']"
+    )
+    assert normalized_config["eval.registration.dataset.n_samples"] is None
+    assert normalized_overrides == {
+        "eval.registration.dataset.n_samples": "10"
+    }

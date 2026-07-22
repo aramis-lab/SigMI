@@ -48,6 +48,17 @@ REGISTRATION_HIGHER_IS_BETTER_COLUMNS = {
     "tre_mean_improvement_mm",
     "tre_median_improvement_mm",
 }
+LEGACY_REGISTRATION_CONFIG_KEYS = {
+    "eval.registration.data.registration.output_dir": (
+        "eval.registration.data.registration_synthetic.output_dir"
+    ),
+    "eval.registration.dataset.transform_types": (
+        "eval.registration.data.registration_synthetic.transform_types"
+    ),
+    "eval.registration.dataset.n_samples": (
+        "eval.registration.data.registration_synthetic.n_samples"
+    ),
+}
 
 
 @dataclass
@@ -174,6 +185,32 @@ def _load_config(run_dir):
     assert config_path.exists(), f"missing hydra config: {config_path}"
     config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=False)
     return _flatten_config(config)
+
+
+def _normalize_registration_config(config):
+    """map the pre-data-refactor registration fields to the current analysis schema."""
+    normalized = dict(config)
+    for current_key, legacy_key in LEGACY_REGISTRATION_CONFIG_KEYS.items():
+        if current_key not in normalized:
+            assert legacy_key in normalized, (
+                f"registration config has neither current nor legacy key: "
+                f"current={current_key}, legacy={legacy_key}"
+            )
+            normalized[current_key] = normalized[legacy_key]
+    return normalized
+
+
+def _normalize_registration_overrides(overrides):
+    """map historical registration overrides to their current analysis keys."""
+    normalized = dict(overrides)
+    for current_key, legacy_key in LEGACY_REGISTRATION_CONFIG_KEYS.items():
+        if legacy_key in normalized:
+            assert current_key not in normalized, (
+                f"registration overrides contain both schema versions: "
+                f"current={current_key}, legacy={legacy_key}"
+            )
+            normalized[current_key] = normalized.pop(legacy_key)
+    return normalized
 
 
 def _resolve_config_text(value, config):
@@ -346,8 +383,14 @@ def _setting_name(eval_overrides, eval_config):
 
 
 def _analyze_runs(eval_run_dirs):
-    eval_overrides = [_load_overrides(eval_run_dir) for eval_run_dir in eval_run_dirs]
-    eval_configs = [_load_config(eval_run_dir) for eval_run_dir in eval_run_dirs]
+    eval_overrides = [
+        _normalize_registration_overrides(_load_overrides(eval_run_dir))
+        for eval_run_dir in eval_run_dirs
+    ]
+    eval_configs = [
+        _normalize_registration_config(_load_config(eval_run_dir))
+        for eval_run_dir in eval_run_dirs
+    ]
     source_run_dirs = [
         _source_run_dir(eval_run_dir, overrides, config)
         for eval_run_dir, overrides, config in zip(
