@@ -38,6 +38,7 @@ from data.batch_transform import BatchTransformDataset
 from data.dataset import (
     _dataset_rows,
     create_metadata,
+    ensure_metadata,
     get_persistent_dataset,
 )
 from eval.datasets import get_cbr_dataset, get_km_dataset
@@ -1016,6 +1017,41 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
         "_load-c1__c2__segmentations_keep-c1__c2"
     )
     assert captured["track_meta"] is True
+
+
+def test_ensure_metadata_rechecks_cache_after_acquiring_lock(tmp_path, monkeypatch):
+    metadata_path = tmp_path / "metadata.json"
+    expected = {"producer": "other_job"}
+    captured = {}
+
+    class CompletingFileLock:
+        def __init__(self, path):
+            captured["lock_path"] = Path(path)
+
+        def __enter__(self):
+            metadata_path.write_text(json.dumps(expected))
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+    def fail_create_metadata(data_cfg, seed, metadata_path=None):
+        raise AssertionError("metadata cache must be rechecked after locking")
+
+    monkeypatch.setattr("data.dataset.FileLock", CompletingFileLock)
+    monkeypatch.setattr("data.dataset.create_metadata", fail_create_metadata)
+    cfg = OmegaConf.create(
+        {
+            "metadata": {
+                "file": str(metadata_path),
+                "force_overwrite": False,
+            }
+        }
+    )
+
+    metadata = ensure_metadata(cfg, seed=42)
+
+    assert metadata == expected
+    assert captured["lock_path"] == tmp_path / "metadata.json.lock"
 
 
 def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypatch):

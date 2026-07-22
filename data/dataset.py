@@ -9,6 +9,7 @@ from typing import Literal
 import monai.transforms as mT
 import nibabel as nib
 import numpy as np
+from filelock import FileLock
 from monai.transforms import MapTransform
 from omegaconf import OmegaConf
 
@@ -171,9 +172,12 @@ def create_metadata(data_cfg, seed, metadata_path=None):
 def ensure_metadata(data_cfg, seed):
     """load dataset metadata, creating the configured split index when needed."""
     path = Path(data_cfg.metadata.file)
-    if data_cfg.metadata.force_overwrite or not path.exists():
-        return create_metadata(data_cfg, seed=seed, metadata_path=path)
-    return json.loads(path.read_text())
+    lock_path = path.parent / f"{path.name}.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(lock_path):
+        if data_cfg.metadata.force_overwrite or not path.exists():
+            return create_metadata(data_cfg, seed=seed, metadata_path=path)
+        return json.loads(path.read_text())
 
 
 def reset_cache(data_cfg):
