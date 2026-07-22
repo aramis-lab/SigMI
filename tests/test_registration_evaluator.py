@@ -10,6 +10,15 @@ from eval.registration import evaluator
 from eval.registration.evaluator import _aggregate
 
 
+def test_standalone_deepmi_defaults_to_jitter_but_training_validation_uses_full():
+    config_dir = Path(__file__).parents[1] / "config"
+    eval_metric_cfg = OmegaConf.load(config_dir / "eval/registration/metric/deepmi.yaml")
+    train_cfg = OmegaConf.load(config_dir / "train/base.yaml")
+
+    assert eval_metric_cfg.sliding_window.sampling_mode == "jitter"
+    assert train_cfg.registration.metric.sliding_window.sampling_mode == "full"
+
+
 def test_registration_eval_defaults_to_upenn():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
