@@ -260,8 +260,8 @@ def test_ensure_registration_dataset_materializes_from_canonical_niftis(
     ]
     calls = []
 
-    def fake_materialize(data_cfg, seed, split):
-        calls.append((seed, split))
+    def fake_materialize(data_cfg, seed, split, resample_each_access):
+        calls.append((seed, split, resample_each_access))
         manifest_dir = Path(data_cfg.materialization.output_dir) / split
         manifest_dir.mkdir(parents=True, exist_ok=True)
         (manifest_dir / "manifest.json").write_text(
@@ -307,7 +307,11 @@ def test_ensure_registration_dataset_materializes_from_canonical_niftis(
     ensure_registration_dataset(data_cfg, seed=42, split="val")
     second_metadata = json.loads((output_dir / "metadata.yaml").read_text())
 
-    assert calls == [(42, "val"), (42, "val"), (42, "val")]
+    assert calls == [
+        (42, "val", False),
+        (42, "val", False),
+        (42, "val", False),
+    ]
     assert first_metadata["fingerprint"] != second_metadata["fingerprint"]
     row = json.loads((output_dir / "0_rigid.json").read_text())
     assert row["fixed_path"] == str(fixed_path)

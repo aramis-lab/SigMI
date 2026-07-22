@@ -1,0 +1,5 @@
+# @package _global_
+
+defaults:
+  - override /data@train.data: cate-mri-us
+  - override /data@train.registration.data: cate-mri-us

@@ -946,7 +946,12 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
     )
 
     monkeypatch.setattr("data.dataset.ensure_metadata", lambda data_cfg, seed: metadata)
-    dataset, image_keys = get_persistent_dataset(cfg.data, seed=0, split="train")
+    dataset, image_keys = get_persistent_dataset(
+        cfg.data,
+        seed=0,
+        split="train",
+        resample_each_access=True,
+    )
 
     assert isinstance(dataset, VariantDataset)
     assert image_keys == ["c1", "c2"]
@@ -1065,8 +1070,9 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
 
     cfg.eval.km.data = cfg.data
     monkeypatch.setattr("data.dataset.ensure_metadata", lambda data_cfg, seed: metadata)
-    get_km_dataset(cfg.eval.km, seed=0, split="val")
+    dataset = get_km_dataset(cfg.eval.km, seed=0, split="val")
 
+    assert dataset.base_dataset.resample_each_access is False
     assert captured["data_keys"] == {
         "c1",
         "c2",
@@ -1413,8 +1419,9 @@ def test_variant_modality_dataset_fetches_only_the_two_sampled_modalities():
             "c2": ["us_0p3", "us_1p0"],
         },
         extra_tensor_keys=[],
+        resample_each_access=True,
+        seed=5,
     )
-    dataset.transform.set_random_state(seed=5)
 
     selected_variants = set()
     for _ in range(20):
@@ -1433,6 +1440,105 @@ def test_variant_modality_dataset_fetches_only_the_two_sampled_modalities():
 
     assert len(dataset) == 1
     assert selected_variants == {"a", "b"}
+
+
+def test_static_variant_modality_sampling_is_frozen_at_dataset_creation():
+    class FailingRandomChoice:
+        def __call__(self, items):
+            raise AssertionError("static selections must not sample during access")
+
+    class TrackingDataset:
+        def __init__(self):
+            self.calls = []
+            self.samples = [
+                {
+                    "flair": torch.tensor([1.0]),
+                    "us_0p3": torch.tensor([2.0]),
+                    "us_1p0": torch.tensor([3.0]),
+                    "variant": "a",
+                },
+                {
+                    "t1": torch.tensor([4.0]),
+                    "us_0p3": torch.tensor([5.0]),
+                    "us_1p0": torch.tensor([6.0]),
+                    "variant": "b",
+                },
+            ]
+
+        def get_item(self, index, tensor_keys):
+            self.calls.append((index, tensor_keys))
+            return {
+                key: value
+                for key, value in self.samples[index].items()
+                if not isinstance(value, torch.Tensor) or key in tensor_keys
+            }
+
+    base_dataset = TrackingDataset()
+    dataset = VariantDataset(
+        base_dataset=base_dataset,
+        sample_variants=[
+            [
+                {
+                    "index": 0,
+                    "variant": "a",
+                    "modalities": ["flair", "us_0p3", "us_1p0"],
+                },
+                {
+                    "index": 1,
+                    "variant": "b",
+                    "modalities": ["t1", "us_0p3", "us_1p0"],
+                },
+            ]
+        ],
+        modality_subsets={
+            "c1": ["flair", "t1"],
+            "c2": ["us_0p3", "us_1p0"],
+        },
+        extra_tensor_keys=[],
+        resample_each_access=False,
+        seed=5,
+    )
+    dataset.transform = FailingRandomChoice()
+
+    selections = []
+    for _ in range(10):
+        sample = dataset[0]
+        selections.append(
+            (sample["variant"], sample["c1_modality"], sample["c2_modality"])
+        )
+
+    assert len(set(selections)) == 1
+
+
+def test_modality_sampling_never_selects_the_same_source_for_c1_and_c2():
+    class TrackingDataset:
+        def get_item(self, index, tensor_keys):
+            return {
+                modality: torch.tensor([float(modality_index)])
+                for modality_index, modality in enumerate(tensor_keys)
+            } | {"variant": "default"}
+
+    modalities = ["us_0p3", "us_0p5", "us_0p7", "us_1p0"]
+    dataset = VariantDataset(
+        base_dataset=TrackingDataset(),
+        sample_variants=[
+            [
+                {
+                    "index": 0,
+                    "variant": "default",
+                    "modalities": modalities,
+                }
+            ]
+        ],
+        modality_subsets={"c1": modalities, "c2": modalities},
+        extra_tensor_keys=[],
+        resample_each_access=True,
+        seed=5,
+    )
+
+    for _ in range(50):
+        sample = dataset[0]
+        assert sample["c1_modality"] != sample["c2_modality"]
 
 
 def test_singleton_modality_sampling_does_not_call_random_choice():
@@ -1469,6 +1575,8 @@ def test_singleton_modality_sampling_does_not_call_random_choice():
         ],
         modality_subsets={"c1": ["t1"], "c2": ["t2"]},
         extra_tensor_keys=[],
+        resample_each_access=True,
+        seed=5,
     )
     dataset.transform = FailingRandomChoice()
 
@@ -1494,14 +1602,25 @@ def _stub_base_ds(monkeypatch):
     base = [
         {"c1": make_metatensor((1, 16, 16, 16)), "c2": make_metatensor((1, 16, 16, 16))}
     ]
+    calls = {"train": [], "eval": []}
+
+    def get_train_base(data_cfg, seed, split, resample_each_access):
+        calls["train"].append(resample_each_access)
+        return _ListBaseDataset(base), ["c1", "c2"]
+
+    def get_eval_base(data_cfg, seed, split, resample_each_access):
+        calls["eval"].append(resample_each_access)
+        return _ListBaseDataset(base), ["c1", "c2"]
+
     monkeypatch.setattr(
         "train.datasets.get_persistent_dataset",
-        lambda data_cfg, seed, split: (_ListBaseDataset(base), ["c1", "c2"]),
+        get_train_base,
     )
     monkeypatch.setattr(
         "eval.datasets.get_persistent_dataset",
-        lambda data_cfg, seed, split: (_ListBaseDataset(base), ["c1", "c2"]),
+        get_eval_base,
     )
+    return calls
 
 
 @pytest.mark.parametrize("scipy_lazy", [False, True])
@@ -1510,7 +1629,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
 ):
     cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
     metadata_path = _write_dummy_metadata(tmp_path)
-    _stub_base_ds(monkeypatch)
+    calls = _stub_base_ds(monkeypatch)
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
@@ -1524,6 +1643,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
     assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+    assert calls["train"] == [True]
 
 
 def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypatch):
@@ -2014,7 +2134,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
 ):
     cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
     metadata_path = _write_dummy_metadata(tmp_path)
-    _stub_base_ds(monkeypatch)
+    calls = _stub_base_ds(monkeypatch)
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
@@ -2027,6 +2147,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
     assert ds.resolve_io == "z_slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+    assert calls["train"] == [False]
 
 
 def test_val_ds_samples_adjacent_patches_before_negative_construction(
@@ -2253,7 +2374,7 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
 ):
     cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
     metadata_path = _write_dummy_metadata(tmp_path)
-    _stub_base_ds(monkeypatch)
+    calls = _stub_base_ds(monkeypatch)
 
     ds = get_cbr_dataset(
         cfg=_cbr_cfg(cfg),
@@ -2268,6 +2389,7 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     assert ds.base_dataset.resolve_io == "z_slab"
     assert ds.base_dataset.pre_transform.lazy is None
     assert isinstance(ds.base_dataset.pre_transform.transforms[1], mT.RandSpatialCropd)
+    assert calls["eval"] == [False]
 
 
 def test_cbr_ds_can_use_center_patch_location(tmp_path, monkeypatch):

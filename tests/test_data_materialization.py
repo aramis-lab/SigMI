@@ -85,7 +85,12 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
         }
     )
 
-    dataset, _ = get_persistent_dataset(data_cfg, seed=42, split="val")
+    dataset, _ = get_persistent_dataset(
+        data_cfg,
+        seed=42,
+        split="val",
+        resample_each_access=False,
+    )
     sample = dataset[0]
     assert np.count_nonzero(sample["c1"].numpy()[:, mask == 0]) == 0
     assert np.count_nonzero(sample["c2"].numpy()[:, mask == 0]) == 0
@@ -94,6 +99,7 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
         data_cfg,
         seed=42,
         split="val",
+        resample_each_access=False,
     )
     c1_materialized = np.asarray(
         nib.load(rows[0]["modality_paths"]["c1"]).dataobj
@@ -109,7 +115,12 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
         (tmp_path / "materialized" / "val" / "manifest.json").read_text()
     )
     data_cfg.preprocessing.foreground_mask.apply_to_images = False
-    rematerialized_rows = materialize_nifti_dataset(data_cfg, seed=42, split="val")
+    rematerialized_rows = materialize_nifti_dataset(
+        data_cfg,
+        seed=42,
+        split="val",
+        resample_each_access=False,
+    )
     second_manifest = json.loads(
         (tmp_path / "materialized" / "val" / "manifest.json").read_text()
     )

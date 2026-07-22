@@ -259,6 +259,7 @@ def main():
         cfg.train.data,
         seed=cfg.seed,
         split=SPLIT,
+        resample_each_access=True,
     )
     assert image_keys == ["c1", "c2"], f"expected synthetic c1/c2, got {image_keys}"
 

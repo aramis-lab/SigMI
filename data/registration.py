@@ -516,7 +516,12 @@ def ensure_registration_dataset(data_cfg, seed, split):
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(lock_path):
         reset_cache(data_cfg)
-        samples = materialize_nifti_dataset(data_cfg, seed=seed, split=split)
+        samples = materialize_nifti_dataset(
+            data_cfg,
+            seed=seed,
+            split=split,
+            resample_each_access=False,
+        )
         source_manifest_path = (
             Path(data_cfg.materialization.output_dir) / split / "manifest.json"
         )

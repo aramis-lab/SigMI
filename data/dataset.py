@@ -277,6 +277,16 @@ def _modality_dataset_rows(data_cfg, metadata, split: Split, modality_subsets):
                     f"'{sample['orig_id']}' has no candidate modality for "
                     f"'{target_modality}'"
                 )
+            assert any(
+                c1_modality != c2_modality
+                for c1_modality in modality_subsets["c1"]
+                for c2_modality in modality_subsets["c2"]
+                if c1_modality in available_modalities
+                and c2_modality in available_modalities
+            ), (
+                f"Variant '{variant}' for sample '{sample['orig_id']}' has no "
+                "distinct c1/c2 modality pair"
+            )
             row = {
                 key: root / available_modalities[key]
                 for key in modality_keys
@@ -332,7 +342,14 @@ class ApplyForegroundMaskd(MapTransform):
         return result
 
 
-def _get_modality_sampling_dataset(data_cfg, metadata, split, requested_keys):
+def _get_modality_sampling_dataset(
+    data_cfg,
+    metadata,
+    split,
+    requested_keys,
+    seed,
+    resample_each_access,
+):
     modality_subsets = OmegaConf.to_container(
         data_cfg.modality_sampling,
         resolve=True,
@@ -479,21 +496,33 @@ def _get_modality_sampling_dataset(data_cfg, metadata, split, requested_keys):
             sample_variants=sample_variants,
             modality_subsets=modality_subsets,
             extra_tensor_keys=requested_keys,
+            resample_each_access=resample_each_access,
+            seed=seed,
         ),
         image_keys,
     )
 
 
-def get_persistent_dataset(data_cfg, seed, split: Split, extra_keys=()):
+def get_persistent_dataset(
+    data_cfg,
+    seed,
+    split: Split,
+    *,
+    resample_each_access,
+    extra_keys=(),
+):
     """return the canonical persistent MONAI dataset for one configured split."""
     metadata = ensure_metadata(data_cfg, seed)
     requested_keys = list(extra_keys)
-    return _get_modality_sampling_dataset(
+    dataset, image_keys = _get_modality_sampling_dataset(
         data_cfg,
         metadata,
         split,
         requested_keys,
+        seed,
+        resample_each_access,
     )
+    return dataset, image_keys
 
 
 def _plain_value(value):
@@ -505,7 +534,12 @@ def _fingerprint(payload):
     return hashlib.sha256(serialized.encode()).hexdigest()
 
 
-def _materialization_fingerprint(data_cfg, seed, split):
+def _materialization_fingerprint(
+    data_cfg,
+    seed,
+    split,
+    resample_each_access,
+):
     metadata = ensure_metadata(data_cfg, seed)
     payload = {
         "name": data_cfg.name,
@@ -533,6 +567,7 @@ def _materialization_fingerprint(data_cfg, seed, split):
         "extra_keys": list(data_cfg.materialization.extra_keys),
         "seed": int(seed),
         "split": split,
+        "resample_each_access": resample_each_access,
         "metadata": metadata,
     }
     return _fingerprint(payload)
@@ -546,11 +581,22 @@ def _materialized_files_exist(samples):
     )
 
 
-def materialize_nifti_dataset(data_cfg, seed, split: Split):
+def materialize_nifti_dataset(
+    data_cfg,
+    seed,
+    split: Split,
+    *,
+    resample_each_access,
+):
     """dump the canonical split to NIfTI and return its modality paths."""
     output_dir = Path(data_cfg.materialization.output_dir) / split
     manifest_path = output_dir / "manifest.json"
-    fingerprint = _materialization_fingerprint(data_cfg, seed, split)
+    fingerprint = _materialization_fingerprint(
+        data_cfg,
+        seed,
+        split,
+        resample_each_access,
+    )
     if manifest_path.exists() and not data_cfg.materialization.force_overwrite:
         manifest = json.loads(manifest_path.read_text())
         if (
@@ -566,6 +612,7 @@ def materialize_nifti_dataset(data_cfg, seed, split: Split):
         data_cfg,
         seed=seed,
         split=split,
+        resample_each_access=resample_each_access,
         extra_keys=data_cfg.materialization.extra_keys,
     )
     output_dir.mkdir(parents=True, exist_ok=True)

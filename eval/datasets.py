@@ -20,6 +20,7 @@ def get_cbr_dataset(
         cfg.data,
         seed=seed,
         split=split,
+        resample_each_access=False,
     )
     patch_size = OmegaConf.to_container(cfg.patch_size, resolve=True)
     if cfg.patch_location_mode == "random":
@@ -80,6 +81,7 @@ def get_km_dataset(cfg, seed, split: Literal["train", "val", "test"]):
         cfg.data,
         seed=seed,
         split=split,
+        resample_each_access=False,
     )
     dataset = BatchTransformDataset(
         base_dataset=base_dataset,

@@ -10,7 +10,7 @@ class RandomChoice(Randomizable):
 
 
 class VariantDataset:
-    """expose one random variant and modality pair per logical sample access."""
+    """expose one variant and distinct modality pair per logical sample."""
 
     def __init__(
         self,
@@ -18,27 +18,66 @@ class VariantDataset:
         sample_variants,
         modality_subsets,
         extra_tensor_keys,
+        resample_each_access,
+        seed,
     ):
         self.base_dataset = base_dataset
         self.sample_variants = sample_variants
         self.modality_subsets = modality_subsets
         self.extra_tensor_keys = extra_tensor_keys
+        self.resample_each_access = resample_each_access
         self.transform = RandomChoice()
+        self.transform.set_random_state(seed=seed)
+        self.static_selections = (
+            None
+            if resample_each_access
+            else [self._sample_selection(variants) for variants in sample_variants]
+        )
 
-    def __getitem__(self, index):
-        variants = self.sample_variants[index]
+    def _sample_selection(self, variants):
         variant = variants[0] if len(variants) == 1 else self.transform(variants)
-        selections = {}
-        for target_modality, candidate_modalities in self.modality_subsets.items():
-            available = [
+        available_by_target = {
+            target_modality: [
                 modality
                 for modality in candidate_modalities
                 if modality in variant["modalities"]
             ]
-            modality = (
-                available[0] if len(available) == 1 else self.transform(available)
+            for target_modality, candidate_modalities in self.modality_subsets.items()
+        }
+        c1_candidates = [
+            modality
+            for modality in available_by_target["c1"]
+            if any(
+                c2_modality != modality
+                for c2_modality in available_by_target["c2"]
             )
-            selections[target_modality] = modality
+        ]
+        assert c1_candidates, (
+            f"Variant '{variant['variant']}' has no distinct c1/c2 modality pair"
+        )
+        c1_modality = (
+            c1_candidates[0]
+            if len(c1_candidates) == 1
+            else self.transform(c1_candidates)
+        )
+        c2_candidates = [
+            modality
+            for modality in available_by_target["c2"]
+            if modality != c1_modality
+        ]
+        c2_modality = (
+            c2_candidates[0]
+            if len(c2_candidates) == 1
+            else self.transform(c2_candidates)
+        )
+        selections = {"c1": c1_modality, "c2": c2_modality}
+        return variant, selections
+
+    def __getitem__(self, index):
+        if self.static_selections is None:
+            variant, selections = self._sample_selection(self.sample_variants[index])
+        else:
+            variant, selections = self.static_selections[index]
 
         selected_modalities = list(dict.fromkeys(selections.values()))
         tensor_keys = list(

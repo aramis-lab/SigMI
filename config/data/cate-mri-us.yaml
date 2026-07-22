@@ -2,10 +2,10 @@ defaults:
   - base
   - _self_
 
-name: cate-us-us
+name: cate-mri-us
 
 # in
-root_dir: ds/cate/synthetic_us-us
+root_dir: ds/cate/synthetic_mri-us
 sample_glob_patterns:
   - "*/data_mri/*_FLAIR.nii.gz"
   - "*/data_mri/*_T1GD.nii.gz"
@@ -23,10 +23,10 @@ modality_sampling:
 
 # out
 metadata:
-  file: ds/cate_us_us.json
+  file: ds/cate_mri_us.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/cate_us_us_ras
+  dir: ${oc.env:SCRATCH}/cache/cate_mri_us_ras
   force_rebuild: false
 
 materialization:

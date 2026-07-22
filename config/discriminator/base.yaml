@@ -13,7 +13,7 @@ encoder:
   # seresnet50, seresnet101, seresnet152, seresnext50, seresnext101, senet154
   # efficientnetbn_b0 .. efficientnetbn_b8, efficientnetbn_l2  (blocks_args_str required)
   # vit_tiny, vit_small, vit_base
-  type: resnet18
+  type: resnet10
   pretrained: false
   densenet:
     # monai densenet's stock stem pools 16^3 inputs down to 1^3 before the

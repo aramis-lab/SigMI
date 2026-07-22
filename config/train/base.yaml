@@ -52,7 +52,7 @@ optimizer:
     weight_decay: 1e-5
 
 lr_scheduler:
-  type: none
+  type: cosine_annealing
   interval: step
   frequency: 1
   kwargs:

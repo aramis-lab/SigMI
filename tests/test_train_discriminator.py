@@ -51,19 +51,22 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.eval.registration.data.registration.output_dir.endswith(
         "/ds/registration/upenn-gbm"
     )
+    assert cfg.discriminator.encoder.type == "resnet10"
+    assert cfg.train.lr_scheduler.type == "cosine_annealing"
     assert "data" not in cfg
 
 
-def test_cate_us_us_config_exposes_variant_modality_subsets():
+def test_cate_mri_us_config_exposes_variant_modality_subsets():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(
             config_name="pipeline",
-            overrides=["run.name=test", "data@train.data=cate-us-us"],
+            overrides=["run.name=test", "data@train.data=cate-mri-us"],
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.data.name == "cate-us-us"
+    assert cfg.train.data.name == "cate-mri-us"
+    assert cfg.train.data.root_dir == "ds/cate/synthetic_mri-us"
     assert cfg.train.data.sample_variants.enabled is True
     assert cfg.train.data.modality_sampling.c1 == ["flair", "t1", "t2"]
     assert cfg.train.data.modality_sampling.c2 == [
@@ -117,14 +120,21 @@ def test_dataset_configs_map_named_modalities_to_c1_and_c2(
         "scheduler_type",
     ),
     [
-        ("baseline", "resnet18", 256, "adam", 1e-5, "none"),
-        ("encoder_resnet10", "resnet10", 256, "adam", 1e-5, "none"),
-        ("embedding_dim128", "resnet18", 128, "adam", 1e-5, "none"),
-        ("cosine_decay", "resnet18", 256, "adam", 1e-5, "cosine_annealing"),
-        ("adamw_weight_decay_0p1", "resnet18", 256, "adamw", 0.1, "none"),
+        ("baseline", "resnet10", 256, "adam", 1e-5, "cosine_annealing"),
+        ("encoder_resnet10", "resnet10", 256, "adam", 1e-5, "cosine_annealing"),
+        ("embedding_dim128", "resnet10", 128, "adam", 1e-5, "cosine_annealing"),
+        ("cosine_decay", "resnet10", 256, "adam", 1e-5, "cosine_annealing"),
+        (
+            "adamw_weight_decay_0p1",
+            "resnet10",
+            256,
+            "adamw",
+            0.1,
+            "cosine_annealing",
+        ),
     ],
 )
-def test_training_rough_idea_ablations_change_only_the_selected_factor(
+def test_training_rough_idea_ablations_compose_with_current_defaults(
     ablation,
     encoder_type,
     embedding_dim,
@@ -161,6 +171,33 @@ def test_training_rough_idea_ablations_change_only_the_selected_factor(
         is False
     )
     assert cfg.train.registration.dataset.n_samples == 10
+
+
+@pytest.mark.parametrize(
+    ("dataset_ablation", "data_name"),
+    [
+        ("synthetic", "synthetic"),
+        ("cate_mri_us", "cate-mri-us"),
+    ],
+)
+def test_training_dataset_ablation_pairs_validation_and_registration_data(
+    dataset_ablation,
+    data_name,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/training_dataset={dataset_ablation}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.train.data.name == data_name
+    assert cfg.train.registration.data.name == data_name
+    assert cfg.train.registration.dataset.split == "val"
 
 
 def test_registration_checkpoint_uses_default_checkpoint_cadence(tmp_path):

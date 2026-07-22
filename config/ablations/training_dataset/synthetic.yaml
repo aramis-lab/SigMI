@@ -1,0 +1,5 @@
+# @package _global_
+
+defaults:
+  - override /data@train.data: synthetic
+  - override /data@train.registration.data: synthetic

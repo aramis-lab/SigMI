@@ -226,7 +226,12 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
     dataset for training a discriminator
     """
 
-    base_ds, image_keys = get_persistent_dataset(cfg.data, seed=seed, split=split)
+    base_ds, image_keys = get_persistent_dataset(
+        cfg.data,
+        seed=seed,
+        split=split,
+        resample_each_access=True,
+    )
     patch_count = cfg.data_pipeline.patching.count
     assert (
         cfg.micro_batch_size % group_size == 0
@@ -349,7 +354,12 @@ def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
     """
     dataset for validation during training of a discriminator
     """
-    base_ds, image_keys = get_persistent_dataset(cfg.data, seed=seed, split=split)
+    base_ds, image_keys = get_persistent_dataset(
+        cfg.data,
+        seed=seed,
+        split=split,
+        resample_each_access=False,
+    )
 
     val_spacing_cfg = cfg.data_pipeline.spacing.val
     pixdim_choices = np.linspace(
