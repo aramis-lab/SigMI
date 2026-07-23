@@ -116,3 +116,9 @@ resume:
 
 profiler:
   cprofiler: true
+
+extensive_validation:
+  registration:
+    enabled: false
+  controlled_deformation:
+    enabled: false

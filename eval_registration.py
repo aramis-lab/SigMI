@@ -54,18 +54,13 @@ def main(cfg):
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         model = _get_model(cfg)
-        registration_output_dir = (
-            output_dir / cfg.local_logging.registration.dir
-            if cfg.local_logging.registration.enabled
-            else None
-        )
         run_registration_eval(
             registration_cfg=cfg.eval.registration,
             data_cfg=cfg.eval.registration.data,
             seed=cfg.seed,
             device=cfg.device,
             model=model,
-            output_dir=registration_output_dir,
+            output_dir=output_dir / cfg.eval.registration.artifact_dir,
         )
 
 

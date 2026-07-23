@@ -7,6 +7,9 @@ defaults:
 
 split: val # val | test
 
+controlled_deformation:
+  split: ${eval.split}
+
 target:
   run_id: repr02_evalrandompatch_continue_20260401_164910
   checkpoint_glob: "best-val_auroc*.ckpt" # should match exactly one file

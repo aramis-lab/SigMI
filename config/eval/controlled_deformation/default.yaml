@@ -3,10 +3,11 @@ defaults:
   - /eval/registration/metric@metric: deepmi
   - _self_
 
+split: val
 artifact_dir: controlled_deformation_eval
 
 dataset:
-  split: ${eval.split}
+  split: ${..split}
   n_samples: null
   patch_size: [32, 32, 32]
   patch_location: random # random | center
@@ -18,7 +19,7 @@ dataset:
   source_margin_voxels: [32, 32, 32]
 
 lazy_backend:
-  resolve_io: ${eval.controlled_deformation.data.backend.resolve_io}
+  resolve_io: ${..data.backend.resolve_io}
 
 # One deterministic full patch keeps metric sampling noise out of the curves.
 metric:

@@ -22,6 +22,12 @@ from train.log import (
 )
 from discriminator.model import Discriminator
 from train.gradients import discriminator_gradient_norms
+from eval.registration.controlled_deformation_dataset import (
+    build_native_positive_patch_dataset,
+)
+from eval.registration.controlled_deformation_evaluator import (
+    evaluate_controlled_deformations,
+)
 from eval.registration.evaluator import run_registration_eval
 from utils.spacing import spacing_to_name
 
@@ -159,6 +165,17 @@ class DiscriminatorTrainer(L.LightningModule):
         self.val_batch_iteration = 0
         self.completed_validation_epochs = 0
         self.latest_registration_tre_mean_mm = float("nan")
+        self.controlled_deformation_dataset = None
+        self.latest_controlled_deformation_metrics = {
+            f"{deformation_type}_{metric_name}": float("nan")
+            for deformation_type in ("translation", "rotation", "nonlinear")
+            for metric_name in (
+                "directed_linearity",
+                "fraction_monotonically_increasing",
+                "monotonic_step_fraction",
+                "endpoint_score_delta",
+            )
+        }
 
         self.val_accuracy = BinaryAccuracy()
         self.val_precision = BinaryPrecision()
@@ -648,38 +665,94 @@ class DiscriminatorTrainer(L.LightningModule):
             sync_dist=True,
         )
         self.val_spacing_outputs.clear()
-        self._maybe_run_registration_validation()
+        self._maybe_run_extensive_validation()
 
-    def _maybe_run_registration_validation(self):
+    def _maybe_run_extensive_validation(self):
         if self.trainer.sanity_checking:
             return
         self.completed_validation_epochs += 1
-        registration_cfg = self.cfg.train.registration
-        if not registration_cfg.enabled:
-            return
-        should_run = (
+        extensive_cfg = self.cfg.train.extensive_validation
+        cadence_reached = (
             self.completed_validation_epochs
-            % registration_cfg.every_n_validation_epochs
+            % extensive_cfg.every_n_validation_epochs
             == 0
         )
-        if should_run:
+        registration_cfg = extensive_cfg.registration
+        controlled_cfg = extensive_cfg.controlled_deformation
+        registration_should_run = cadence_reached and registration_cfg.enabled
+        controlled_should_run = cadence_reached and controlled_cfg.enabled
+        if registration_should_run or controlled_should_run:
             artifact_dir = (
                 Path(self.trainer.default_root_dir)
-                / registration_cfg.artifact_dir
+                / extensive_cfg.artifact_dir
                 / (
                     f"validation_epoch_{self.completed_validation_epochs:04d}_"
                     f"step_{self.global_step:06d}"
                 )
             )
-            results = run_registration_eval(
+        if registration_should_run:
+            registration_results = run_registration_eval(
                 registration_cfg=registration_cfg,
                 data_cfg=registration_cfg.data,
                 seed=self.cfg.seed,
                 device=self.device,
                 model=self.discriminator,
-                output_dir=artifact_dir,
+                output_dir=artifact_dir / registration_cfg.artifact_dir,
             )
-            self.latest_registration_tre_mean_mm = results["tre_mean_mm"]
+            self.latest_registration_tre_mean_mm = registration_results[
+                "tre_mean_mm"
+            ]
+
+        if controlled_should_run:
+            if self.controlled_deformation_dataset is None:
+                self.controlled_deformation_dataset = (
+                    build_native_positive_patch_dataset(
+                        data_cfg=controlled_cfg.data,
+                        selection_cfg=controlled_cfg.dataset,
+                        seed=self.cfg.seed,
+                    )
+                )
+            with torch.inference_mode():
+                controlled_results = evaluate_controlled_deformations(
+                    dataset=self.controlled_deformation_dataset,
+                    controlled_cfg=controlled_cfg,
+                    seed=self.cfg.seed,
+                    device=self.device,
+                    model=self.discriminator,
+                    output_dir=artifact_dir / controlled_cfg.artifact_dir,
+                )
+            for deformation_type, deformation_results in controlled_results[
+                "deformations"
+            ].items():
+                self.latest_controlled_deformation_metrics[
+                    f"{deformation_type}_directed_linearity"
+                ] = deformation_results["mean_directed_linearity"]
+                self.latest_controlled_deformation_metrics[
+                    f"{deformation_type}_fraction_monotonically_increasing"
+                ] = deformation_results["fraction_monotonically_increasing"]
+                self.latest_controlled_deformation_metrics[
+                    f"{deformation_type}_monotonic_step_fraction"
+                ] = deformation_results["mean_monotonic_step_fraction"]
+                self.latest_controlled_deformation_metrics[
+                    f"{deformation_type}_endpoint_score_delta"
+                ] = deformation_results["mean_endpoint_score_delta"]
+
+        self.log(
+            "val/registration_evaluated",
+            float(registration_should_run),
+            on_step=False,
+            on_epoch=True,
+            prog_bar=False,
+            logger=True,
+        )
+        self.log(
+            "val/controlled_deformation_evaluated",
+            float(controlled_should_run),
+            on_step=False,
+            on_epoch=True,
+            prog_bar=False,
+            logger=True,
+        )
         self.log(
             "val/registration_tre_mean_mm",
             self.latest_registration_tre_mean_mm,
@@ -688,6 +761,18 @@ class DiscriminatorTrainer(L.LightningModule):
             prog_bar=False,
             logger=True,
         )
+        for (
+            metric_name,
+            metric_value,
+        ) in self.latest_controlled_deformation_metrics.items():
+            self.log(
+                f"val/controlled_deformation_{metric_name}",
+                metric_value,
+                on_step=False,
+                on_epoch=True,
+                prog_bar=False,
+                logger=True,
+            )
 
     def on_validation_end(self):
         if self.trainer.sanity_checking:

@@ -32,19 +32,32 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.checkpoint.every_n_train_steps == (
         cfg.train.trainer_kwargs.max_steps // cfg.train.num_validation_epochs
     )
-    assert cfg.train.registration.every_n_validation_epochs == 5
-    registration_selection = cfg.train.registration.dataset
+    extensive_cfg = cfg.train.extensive_validation
+    assert extensive_cfg.every_n_validation_epochs == 20
+    registration_cfg = extensive_cfg.registration
+    assert registration_cfg.enabled is True
+    registration_selection = registration_cfg.dataset
     assert registration_selection.n_samples == 10
     assert registration_selection.transform_types == ["deformable"]
-    assert cfg.train.registration.data.registration.output_dir.endswith(
+    assert registration_cfg.data.registration.output_dir.endswith(
         "/ds/registration/synthetic"
     )
-    assert cfg.train.registration.metric.name == "deepmi"
-    assert cfg.train.registration.metric.loss_mode == "sliding_window"
-    assert cfg.train.registration.metric.sliding_window.stride == [24, 24, 24]
-    assert cfg.train.registration.metric.sliding_window.sampling_mode == "full"
-    assert cfg.train.registration.solver.name == "locor"
-    assert cfg.train.registration.visualization.max_samples == 10
+    assert registration_cfg.metric.name == "deepmi"
+    assert registration_cfg.metric.loss_mode == "sliding_window"
+    assert registration_cfg.metric.sliding_window.stride == [24, 24, 24]
+    assert registration_cfg.metric.sliding_window.sampling_mode == "full"
+    assert registration_cfg.solver.name == "locor"
+    assert registration_cfg.visualization.max_samples == 10
+    controlled_cfg = extensive_cfg.controlled_deformation
+    assert controlled_cfg.enabled is True
+    assert controlled_cfg.data.name == "synthetic"
+    assert controlled_cfg.dataset.split == "val"
+    assert controlled_cfg.dataset.n_samples is None
+    assert controlled_cfg.dataset.source_margin_voxels == [32, 32, 32]
+    assert (
+        controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels
+        == list(range(9))
+    )
     assert cfg.eval.cbr.data.name == "synthetic"
     assert cfg.eval.km.data.name == "synthetic"
     assert cfg.eval.registration.data.name == "upenn-gbm"
@@ -176,7 +189,7 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
         cfg.train.data_pipeline.deformation_augmentation_joint.non_linear.enabled
         is False
     )
-    assert cfg.train.registration.dataset.n_samples == 10
+    assert cfg.train.extensive_validation.registration.dataset.n_samples == 10
 
 
 @pytest.mark.parametrize(
@@ -202,8 +215,11 @@ def test_training_dataset_ablation_pairs_validation_and_registration_data(
     OmegaConf.resolve(cfg)
 
     assert cfg.train.data.name == data_name
-    assert cfg.train.registration.data.name == data_name
-    assert cfg.train.registration.dataset.split == "val"
+    extensive_cfg = cfg.train.extensive_validation
+    assert extensive_cfg.registration.data.name == data_name
+    assert extensive_cfg.registration.dataset.split == "val"
+    assert extensive_cfg.controlled_deformation.data.name == data_name
+    assert extensive_cfg.controlled_deformation.dataset.split == "val"
 
 
 def test_registration_checkpoint_uses_default_checkpoint_cadence(tmp_path):
@@ -222,3 +238,37 @@ def test_registration_checkpoint_uses_default_checkpoint_cadence(tmp_path):
     assert registration_checkpoint._every_n_train_steps == (
         cfg.train.checkpoint.every_n_train_steps
     )
+
+
+def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    OmegaConf.resolve(cfg)
+
+    callbacks = _get_callbacks(cfg, tmp_path)
+    monitors = {
+        callback.monitor
+        for callback in callbacks
+        if getattr(callback, "monitor", None) is not None
+    }
+
+    assert {
+        "val/controlled_deformation_translation_fraction_monotonically_increasing",
+        "val/controlled_deformation_rotation_fraction_monotonically_increasing",
+        "val/controlled_deformation_nonlinear_fraction_monotonically_increasing",
+    }.issubset(monitors)
+
+    cfg.train.extensive_validation.registration.enabled = False
+    cfg.train.extensive_validation.controlled_deformation.enabled = False
+    disabled_monitors = {
+        callback.monitor
+        for callback in _get_callbacks(cfg, tmp_path)
+        if getattr(callback, "monitor", None) is not None
+    }
+    assert "val/registration_tre_mean_mm" not in disabled_monitors
+    assert not {
+        "val/controlled_deformation_translation_fraction_monotonically_increasing",
+        "val/controlled_deformation_rotation_fraction_monotonically_increasing",
+        "val/controlled_deformation_nonlinear_fraction_monotonically_increasing",
+    } & disabled_monitors

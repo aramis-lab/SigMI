@@ -118,3 +118,64 @@ def plot_dual_axis_metric_curves(
     fig.tight_layout()
     save_figure(fig, path)
     plt.close(fig)
+
+
+def plot_multi_metric_dual_axis_curves(
+    path,
+    left_metrics,
+    right_metric,
+    left_label,
+    right_label,
+    title,
+    history,
+):
+    """plot several related metrics against one differently scaled metric."""
+    fig, left_ax = plt.subplots(figsize=(8, 5))
+    right_ax = left_ax.twinx()
+    colors = ("tab:blue", "tab:green", "tab:purple")
+    for metric_name, color in zip(left_metrics, colors):
+        points = [
+            (row["step"], row[metric_name])
+            for row in history
+            if metric_name in row and isfinite(row[metric_name])
+        ]
+        if len(points) == 0:
+            continue
+        steps, values = zip(*points)
+        left_ax.plot(
+            steps,
+            values,
+            marker="o",
+            linewidth=1.5,
+            label=metric_name,
+            color=color,
+        )
+
+    right_points = [
+        (row["step"], row[right_metric])
+        for row in history
+        if right_metric in row and isfinite(row[right_metric])
+    ]
+    if len(right_points) > 0:
+        steps, values = zip(*right_points)
+        right_ax.plot(
+            steps,
+            values,
+            marker="o",
+            linewidth=1.5,
+            label=right_metric,
+            color="tab:orange",
+        )
+
+    left_ax.set_ylabel(left_label)
+    right_ax.set_ylabel(right_label, color="tab:orange")
+    right_ax.tick_params(axis="y", labelcolor="tab:orange")
+    left_ax.set_title(title)
+    left_ax.set_xlabel("global step")
+    left_ax.grid(True, alpha=0.3)
+    handles, labels = left_ax.get_legend_handles_labels()
+    right_handles, right_labels = right_ax.get_legend_handles_labels()
+    left_ax.legend(handles + right_handles, labels + right_labels)
+    fig.tight_layout()
+    save_figure(fig, path)
+    plt.close(fig)

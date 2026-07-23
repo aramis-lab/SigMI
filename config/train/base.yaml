@@ -1,10 +1,11 @@
 defaults:
   - /data@data: synthetic
-  - /data@registration.data: synthetic
+  - /data@extensive_validation.registration.data: synthetic
   - /train/data@data_pipeline: default
-  # this syntax looks weird but this sets train.registration.metric to the deepmi config in the eval/registration/metric dir
-  - /eval/registration/metric@registration.metric: deepmi
-  - /eval/registration/solver@registration.solver: locor
+  - /eval/registration/metric@extensive_validation.registration.metric: deepmi
+  - /eval/registration/solver@extensive_validation.registration.solver: locor
+  - /eval/controlled_deformation@extensive_validation.controlled_deformation: default
+  - override /data@extensive_validation.controlled_deformation.data: synthetic
   - _self_
 
 effective_train_batch_size: 128
@@ -114,27 +115,54 @@ checkpoint:
       save_top_k: 1
       filename: "best-val_registration_tre_mean_mm-{step}-{val/registration_tre_mean_mm:.4f}"
       auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_translation_fraction_monotonically_increasing
+      mode: max
+      save_top_k: 1
+      filename: "best-val_controlled_deformation_translation-{step}-{val/controlled_deformation_translation_fraction_monotonically_increasing:.4f}"
+      auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_rotation_fraction_monotonically_increasing
+      mode: max
+      save_top_k: 1
+      filename: "best-val_controlled_deformation_rotation-{step}-{val/controlled_deformation_rotation_fraction_monotonically_increasing:.4f}"
+      auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_nonlinear_fraction_monotonically_increasing
+      mode: max
+      save_top_k: 1
+      filename: "best-val_controlled_deformation_nonlinear-{step}-{val/controlled_deformation_nonlinear_fraction_monotonically_increasing:.4f}"
+      auto_insert_metric_name: false
 
-registration:
-  enabled: true
-  every_n_validation_epochs: 5
-  artifact_dir: ${local_logging.registration.dir}/training_validation
+extensive_validation:
+  every_n_validation_epochs: 20
+  artifact_dir: ${local_logging.extensive_validation.dir}
 
-  dataset:
+  registration:
+    enabled: true
+    artifact_dir: registration
+
+    dataset:
+      split: val
+      transform_types: ["deformable"]
+      n_samples: 10
+
+    metric:
+      loss_mode: sliding_window
+      sliding_window:
+        stride: [24, 24, 24]
+        sampling_mode: full
+
+    # Every selected case gets the same artifacts as standalone registration eval.
+    visualization:
+      max_samples: ${train.extensive_validation.registration.dataset.n_samples}
+      step_indices: [0, 19, 39, 59, 79]
+
+  controlled_deformation:
+    enabled: true
     split: val
-    transform_types: ["deformable"]
-    n_samples: 10
-
-  metric:
-    loss_mode: sliding_window
-    sliding_window:
-      stride: [24, 24, 24]
-      sampling_mode: full
-
-  # Every selected case gets the same artifacts as standalone registration eval.
-  visualization:
-    max_samples: ${train.registration.dataset.n_samples}
-    step_indices: [0, 19, 39, 59, 79]
+    artifact_dir: controlled_deformation
+    dataset:
+      n_samples: null
+    visualization:
+      max_samples: 10
 
 early_stopping:
   # this just runs on end of val, no need for every n steps

@@ -4,6 +4,8 @@ defaults:
   - solver: torch_affine
   - _self_
 
+artifact_dir: registration_eval
+
 visualization:
   max_samples: 5
   step_indices: [0, 19, 39, 59, 79]

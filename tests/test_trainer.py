@@ -431,20 +431,32 @@ def test_validation_hydra_log_shows_auroc_instead_of_bce_loss(caplog):
     assert all("val/bce_loss" not in message for message in caplog.messages)
 
 
-def test_registration_validation_runs_every_fifth_validation_epoch(
+def test_extensive_validation_runs_both_evaluations_on_one_cadence(
     tmp_path,
     monkeypatch,
 ):
     cfg = _trainer_cfg()
-    cfg.train.registration = {
-        "enabled": True,
+    cfg.train.extensive_validation = {
         "every_n_validation_epochs": 5,
-        "artifact_dir": "registration_eval/training_validation",
-        "data": {"name": "synthetic"},
-        "dataset": {
-            "split": "val",
-            "transform_types": ["deformable"],
-            "n_samples": 3,
+        "artifact_dir": "extensive_validation",
+        "registration": {
+            "enabled": True,
+            "artifact_dir": "registration",
+            "data": {"name": "synthetic"},
+            "dataset": {
+                "split": "val",
+                "transform_types": ["deformable"],
+                "n_samples": 3,
+            },
+        },
+        "controlled_deformation": {
+            "enabled": True,
+            "artifact_dir": "controlled_deformation",
+            "data": {"name": "synthetic"},
+            "dataset": {
+                "split": "val",
+                "n_samples": None,
+            },
         },
     }
     trainer = DiscriminatorTrainer(
@@ -460,38 +472,116 @@ def test_registration_validation_runs_every_fifth_validation_epoch(
             "sanity_checking": False,
         },
     )()
-    calls = []
+    registration_calls = []
+    controlled_calls = []
+    dataset_calls = []
     logged = {}
 
     def fake_registration_eval(**kwargs):
-        calls.append(kwargs)
+        registration_calls.append(kwargs)
         return {"tre_mean_mm": 2.5}
 
+    def fake_build_dataset(**kwargs):
+        dataset_calls.append(kwargs)
+        return ["fixed_dataset"]
+
+    def fake_controlled_eval(**kwargs):
+        controlled_calls.append(kwargs)
+        return {
+            "deformations": {
+                deformation_type: {
+                    "mean_directed_linearity": directed_linearity,
+                    "fraction_monotonically_increasing": 0.75,
+                    "mean_monotonic_step_fraction": 0.9,
+                    "mean_endpoint_score_delta": 0.5,
+                }
+                for deformation_type, directed_linearity in (
+                    ("translation", 0.8),
+                    ("rotation", 0.85),
+                    ("nonlinear", 0.95),
+                )
+            }
+        }
+
     monkeypatch.setattr("train.trainer.run_registration_eval", fake_registration_eval)
+    monkeypatch.setattr(
+        "train.trainer.build_native_positive_patch_dataset",
+        fake_build_dataset,
+    )
+    monkeypatch.setattr(
+        "train.trainer.evaluate_controlled_deformations",
+        fake_controlled_eval,
+    )
     trainer.log = lambda name, value, **kwargs: logged.update({name: (value, kwargs)})
 
     for _ in range(4):
-        trainer._maybe_run_registration_validation()
-    assert calls == []
+        trainer._maybe_run_extensive_validation()
+    assert registration_calls == []
+    assert controlled_calls == []
     assert torch.isnan(
         torch.tensor(logged["val/registration_tre_mean_mm"][0])
     )
 
-    trainer._maybe_run_registration_validation()
+    trainer._maybe_run_extensive_validation()
 
-    assert len(calls) == 1
-    assert calls[0]["registration_cfg"].dataset.n_samples == 3
-    assert calls[0]["registration_cfg"].dataset.transform_types == ["deformable"]
-    assert calls[0]["data_cfg"].name == "synthetic"
-    assert calls[0]["seed"] == cfg.seed
-    assert calls[0]["model"] is trainer.discriminator
-    assert calls[0]["output_dir"] == (
+    assert len(registration_calls) == 1
+    assert registration_calls[0]["registration_cfg"].dataset.n_samples == 3
+    assert registration_calls[0]["registration_cfg"].dataset.transform_types == [
+        "deformable"
+    ]
+    assert registration_calls[0]["data_cfg"].name == "synthetic"
+    assert registration_calls[0]["seed"] == cfg.seed
+    assert registration_calls[0]["model"] is trainer.discriminator
+    assert registration_calls[0]["output_dir"] == (
         tmp_path
-        / "registration_eval/training_validation"
+        / "extensive_validation"
         / "validation_epoch_0005_step_001000"
+        / "registration"
+    )
+    assert len(dataset_calls) == 1
+    assert dataset_calls[0]["selection_cfg"].n_samples is None
+    assert len(controlled_calls) == 1
+    assert controlled_calls[0]["dataset"] == ["fixed_dataset"]
+    assert controlled_calls[0]["model"] is trainer.discriminator
+    assert controlled_calls[0]["output_dir"] == (
+        tmp_path
+        / "extensive_validation"
+        / "validation_epoch_0005_step_001000"
+        / "controlled_deformation"
     )
     assert logged["val/registration_tre_mean_mm"][0] == 2.5
     assert logged["val/registration_tre_mean_mm"][1]["prog_bar"] is False
+    assert logged["val/registration_evaluated"][0] == 1.0
+    assert logged["val/controlled_deformation_evaluated"][0] == 1.0
+    assert (
+        logged["val/controlled_deformation_translation_directed_linearity"][0]
+        == 0.8
+    )
+    assert (
+        logged["val/controlled_deformation_rotation_directed_linearity"][0]
+        == 0.85
+    )
+    assert (
+        logged["val/controlled_deformation_nonlinear_directed_linearity"][0]
+        == 0.95
+    )
+
+    cfg.train.extensive_validation.registration.enabled = False
+    for _ in range(5):
+        trainer._maybe_run_extensive_validation()
+    assert len(registration_calls) == 1
+    assert len(controlled_calls) == 2
+    assert logged["val/registration_evaluated"][0] == 0.0
+    assert logged["val/controlled_deformation_evaluated"][0] == 1.0
+
+    cfg.train.extensive_validation.registration.enabled = True
+    cfg.train.extensive_validation.controlled_deformation.enabled = False
+    for _ in range(5):
+        trainer._maybe_run_extensive_validation()
+    assert len(registration_calls) == 2
+    assert len(controlled_calls) == 2
+    assert logged["val/registration_evaluated"][0] == 1.0
+    assert logged["val/controlled_deformation_evaluated"][0] == 0.0
 
 
 def test_discriminator_loss_normalization_comes_from_config():

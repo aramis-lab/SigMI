@@ -116,9 +116,21 @@ def _get_callbacks(cfg, out_dir):
     callbacks.append(progress_bar)
 
     # checkpointing
-    loss_monitor_enabled = {
+    monitor_enabled = {
         "val/bce_loss": cfg.train.loss.discriminator_ce.weight > 0.0,
         "val/infonce_loss": cfg.train.loss.infonce.weight > 0.0,
+        "val/registration_tre_mean_mm": (
+            cfg.train.extensive_validation.registration.enabled
+        ),
+        "val/controlled_deformation_translation_fraction_monotonically_increasing": (
+            cfg.train.extensive_validation.controlled_deformation.enabled
+        ),
+        "val/controlled_deformation_rotation_fraction_monotonically_increasing": (
+            cfg.train.extensive_validation.controlled_deformation.enabled
+        ),
+        "val/controlled_deformation_nonlinear_fraction_monotonically_increasing": (
+            cfg.train.extensive_validation.controlled_deformation.enabled
+        ),
     }
     checkpoint_callbacks = [
         ModelCheckpoint(
@@ -127,8 +139,7 @@ def _get_callbacks(cfg, out_dir):
             dirpath=out_dir / "checkpoints",
         )
         for kwargs in cfg.train.checkpoint.kwargs_list
-        if kwargs.monitor not in loss_monitor_enabled
-        or loss_monitor_enabled[kwargs.monitor]
+        if kwargs.monitor not in monitor_enabled or monitor_enabled[kwargs.monitor]
     ]
     callbacks += checkpoint_callbacks
 
@@ -240,11 +251,12 @@ def main(cfg):
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
 
-        if cfg.train.registration.enabled:
+        registration_cfg = cfg.train.extensive_validation.registration
+        if registration_cfg.enabled:
             ensure_registration_dataset(
-                cfg.train.registration.data,
+                registration_cfg.data,
                 seed=cfg.seed,
-                split=cfg.train.registration.dataset.split,
+                split=registration_cfg.dataset.split,
             )
 
         loggers = _get_loggers(cfg, output_dir)
