@@ -604,15 +604,22 @@ class DeepMIMetric(RegistrationMetric):
     def _crop_pad_patch(self, image, patch_slices, patch_size):
         crop_slices = []
         padding = []
-        for spatial_size, patch_slice in zip(image.shape[2:], patch_slices):
+        for spatial_size, patch_slice, patch_size_value in zip(
+            image.shape[2:],
+            patch_slices,
+            patch_size,
+        ):
             crop_start = max(patch_slice.start, 0)
             crop_stop = min(patch_slice.stop, spatial_size)
             assert crop_start < crop_stop, "patch must intersect the image grid"
             crop_slices.append(slice(crop_start, crop_stop))
+            pad_before = crop_start - patch_slice.start
+            pad_after = patch_size_value - (crop_stop - crop_start) - pad_before
+            assert pad_after >= 0, "patch slice must not exceed patch_size"
             padding.append(
                 (
-                    crop_start - patch_slice.start,
-                    patch_slice.stop - crop_stop,
+                    pad_before,
+                    pad_after,
                 )
             )
         crop = image[(slice(None), slice(None), *crop_slices)]

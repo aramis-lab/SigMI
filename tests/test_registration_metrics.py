@@ -505,6 +505,28 @@ def test_deepmi_jitter_zero_pads_border_patch():
     assert 0 < patch.sum() < patch.numel()
 
 
+def test_deepmi_sliding_window_zero_pads_image_smaller_than_patch():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(stride=(2, 2, 2)),
+        model=CountingEmbeddingModel(),
+    )
+    image = torch.ones((1, 1, 3, 3, 1))
+    patch_size = (2, 2, 2)
+    patch_slices = metric._patch_grid_slices(
+        spatial_shape=image.shape[2:],
+        patch_size=patch_size,
+    )
+
+    patches = metric._patch_grid_from_slices(
+        image=image,
+        patch_slices=patch_slices,
+        patch_size=patch_size,
+    )
+
+    assert patches.shape == (4, 1, 2, 2, 2)
+    assert torch.all(patches[:, :, :, :, 1] == 0)
+
+
 def test_deepmi_jitter_resamples_and_lazily_caches_fixed_embeddings(
     monkeypatch,
 ):
