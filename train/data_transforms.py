@@ -40,7 +40,7 @@ def _copy_patch_sample(sample):
 
 
 @dataclass
-class JointDeformationParams:
+class OneSidedDeformationParams:
     sigma: float
     key_idx: int
     apply_linear: bool
@@ -50,6 +50,11 @@ class JointDeformationParams:
     shear: tuple[float, float, float, float, float, float]
     translate: tuple[float, float, float]
     control_points: np.ndarray
+
+
+@dataclass
+class OverlapCheckedDeformation:
+    params: OneSidedDeformationParams
     overlap: float
 
 
@@ -157,13 +162,14 @@ class AddGroupIndexB(RandomizableTransform):
         return batch_list
 
 
-class RandDeformationAugmentedPositivePaird(
-    RandomizableTransform, MapTransform, LazyTransform
+class RandOneSidedPairDeformationd(
+    RandomizableTransform,
+    MapTransform,
+    LazyTransform,
 ):
     def __init__(
         self,
         keys,
-        alpha,
         sigma_min,
         sigma_max,
         schedule,
@@ -179,23 +185,19 @@ class RandDeformationAugmentedPositivePaird(
         non_linear_enabled,
         non_linear_sigma_multiplier,
         control_grid_shape,
-        overlap_threshold,
-        overlap_grid_stride,
-        max_resample_attempts,
         mode,
         padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
         """
-        deform exactly one side of an aligned positive pair.
+        sample a nonzero deformation and apply it to one side of a pair.
         sigma is drawn once per pair, then affine and ffd params share it.
         """
         RandomizableTransform.__init__(self)
         MapTransform.__init__(self, keys, allow_missing_keys)
         LazyTransform.__init__(self, lazy=lazy)
 
-        self.alpha = float(alpha)
         self.sigma_min = float(sigma_min)
         self.sigma_max = float(sigma_max)
         self.schedule = str(schedule)
@@ -211,16 +213,12 @@ class RandDeformationAugmentedPositivePaird(
         self.non_linear_enabled = bool(non_linear_enabled)
         self.non_linear_sigma_multiplier = float(non_linear_sigma_multiplier)
         self.control_grid_shape = _as_control_grid_shape(control_grid_shape)
-        self.overlap_threshold = float(overlap_threshold)
-        self.overlap_grid_stride = int(overlap_grid_stride)
-        self.max_resample_attempts = int(max_resample_attempts)
         self.mode = mode
         self.padding_mode = padding_mode
 
         assert len(self.keys) == 2, (
-            f"deformation-augmented positives expect exactly two keys, got {self.keys}"
+            f"one-sided pair deformation expects exactly two keys, got {self.keys}"
         )
-        assert 0.0 <= self.alpha <= 1.0, f"alpha must be in [0, 1], got {self.alpha}"
         assert self.sigma_min > 0.0, "sigma_min must be > 0 for smooth sampling"
         assert self.sigma_max >= self.sigma_min, (
             f"sigma_max must be >= sigma_min, got {self.sigma_max} < {self.sigma_min}"
@@ -231,11 +229,6 @@ class RandDeformationAugmentedPositivePaird(
         assert all(v >= 4 for v in self.control_grid_shape), (
             "cubic B-spline sampling requires at least four control points per axis"
         )
-        assert 0.0 <= self.overlap_threshold <= 1.0, (
-            f"overlap_threshold must be in [0, 1], got {self.overlap_threshold}"
-        )
-        assert self.overlap_grid_stride >= 1, "overlap_grid_stride must be >= 1"
-        assert self.max_resample_attempts >= 1, "max_resample_attempts must be >= 1"
 
     def _spatial_shape(self, sample):
         shapes = []
@@ -256,8 +249,6 @@ class RandDeformationAugmentedPositivePaird(
         return shapes[0]
 
     def _sample_sigma(self):
-        if self.R.rand() < self.alpha:
-            return 0.0
         if self.schedule == "uniform":
             return float(self.R.uniform(self.sigma_min, self.sigma_max))
 
@@ -265,9 +256,9 @@ class RandDeformationAugmentedPositivePaird(
         log_max = np.log(self.sigma_max)
         return float(np.exp(self.R.uniform(log_min, log_max)))
 
-    def _sample_one_params(self, spatial_shape, sigma, key_idx):
+    def _sample_one_params(self, sigma, key_idx):
         if sigma == 0.0:
-            return JointDeformationParams(
+            return OneSidedDeformationParams(
                 sigma=sigma,
                 key_idx=key_idx,
                 apply_linear=False,
@@ -277,7 +268,6 @@ class RandDeformationAugmentedPositivePaird(
                 shear=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
                 translate=(0.0, 0.0, 0.0),
                 control_points=np.zeros((3, *self.control_grid_shape), dtype=np.float32),
-                overlap=1.0,
             )
 
         rotate_width = self.rotation_sigma_multiplier * sigma
@@ -325,7 +315,7 @@ class RandDeformationAugmentedPositivePaird(
             if apply_non_linear
             else np.zeros((3, *self.control_grid_shape), dtype=np.float32)
         )
-        params = JointDeformationParams(
+        params = OneSidedDeformationParams(
             sigma=sigma,
             key_idx=key_idx,
             apply_linear=apply_linear,
@@ -335,59 +325,13 @@ class RandDeformationAugmentedPositivePaird(
             shear=shear,
             translate=translate,
             control_points=control_points,
-            overlap=0.0,
-        )
-        params.overlap = self.deformation_overlap(
-            spatial_shape=spatial_shape,
-            params=params,
         )
         return params
 
-    def sample_deformation_attempts(self, spatial_shape):
+    def sample_deformation_params(self):
         sigma = self._sample_sigma()
         key_idx = int(self.R.randint(len(self.keys)))
-        tried_params = []
-        for _ in range(self.max_resample_attempts):
-            params = self._sample_one_params(
-                spatial_shape=spatial_shape,
-                sigma=sigma,
-                key_idx=key_idx,
-            )
-            tried_params.append(params)
-            if params.overlap >= self.overlap_threshold:
-                return params, tried_params, False
-        return None, tried_params, True
-
-    def deformation_overlap(self, spatial_shape, params):
-        coords = _sampled_grid(
-            spatial_shape=spatial_shape,
-            stride=self.overlap_grid_stride,
-        )
-        if params.apply_non_linear:
-            displacement = evaluate_bspline_displacement(
-                control_points=params.control_points,
-                spatial_shape=spatial_shape,
-                coords=coords,
-            )
-        else:
-            displacement = np.zeros_like(coords)
-        deformed = coords + displacement
-        if params.apply_linear:
-            affine = _monai_affine_matrix(
-                spatial_shape=spatial_shape,
-                params=params,
-            )
-            homogeneous = np.concatenate(
-                [deformed, np.ones((1, deformed.shape[1]), dtype=np.float32)],
-                axis=0,
-            )
-            deformed = (affine @ homogeneous)[:3]
-
-        upper = (
-            np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1) - 1.0
-        )
-        inside = np.logical_and(deformed >= 0.0, deformed <= upper).all(axis=0)
-        return float(inside.mean())
+        return self._sample_one_params(sigma=sigma, key_idx=key_idx)
 
     def apply_deformation(self, data, params, lazy=None):
         if not params.apply_linear and not params.apply_non_linear:
@@ -421,14 +365,119 @@ class RandDeformationAugmentedPositivePaird(
             d = nonlinear(d, lazy=lazy_)
         return d
 
+    def _apply_with_metadata(self, data, params, lazy=None):
+        d = dict(data)
+        d["deform_sigma"] = torch.as_tensor(params.sigma, dtype=torch.float32)
+        d["deform_key_idx"] = torch.as_tensor(params.key_idx, dtype=torch.long)
+        if params.sigma == 0.0:
+            return d
+        return self.apply_deformation(d, params, lazy=lazy)
+
+    def __call__(self, data, lazy=None):
+        d = dict(data)
+        self._spatial_shape(d)
+        params = self.sample_deformation_params()
+        return self._apply_with_metadata(d, params, lazy=lazy)
+
+
+class RandAugmentedJointd(RandOneSidedPairDeformationd):
+    def __init__(
+        self,
+        *,
+        alpha,
+        overlap_threshold,
+        overlap_grid_stride,
+        max_resample_attempts,
+        **deformation_kwargs,
+    ):
+        """
+        add optional zero deformation and overlap-qualified retries.
+        retries keep the sampled sigma and deformed side fixed.
+        """
+        super().__init__(**deformation_kwargs)
+        self.alpha = float(alpha)
+        self.overlap_threshold = float(overlap_threshold)
+        self.overlap_grid_stride = int(overlap_grid_stride)
+        self.max_resample_attempts = int(max_resample_attempts)
+
+        assert 0.0 <= self.alpha <= 1.0, (
+            f"alpha must be in [0, 1], got {self.alpha}"
+        )
+        assert 0.0 <= self.overlap_threshold <= 1.0, (
+            f"overlap_threshold must be in [0, 1], got {self.overlap_threshold}"
+        )
+        assert self.overlap_grid_stride >= 1, "overlap_grid_stride must be >= 1"
+        assert self.max_resample_attempts >= 1, (
+            "max_resample_attempts must be >= 1"
+        )
+
+    def _sample_sigma(self):
+        if self.R.rand() < self.alpha:
+            return 0.0
+        return super()._sample_sigma()
+
+    def sample_deformation_attempts(self, spatial_shape):
+        sigma = self._sample_sigma()
+        key_idx = int(self.R.randint(len(self.keys)))
+        attempts = []
+        for _ in range(self.max_resample_attempts):
+            params = self._sample_one_params(
+                sigma=sigma,
+                key_idx=key_idx,
+            )
+            attempt = OverlapCheckedDeformation(
+                params=params,
+                overlap=self.deformation_overlap(
+                    spatial_shape=spatial_shape,
+                    params=params,
+                ),
+            )
+            attempts.append(attempt)
+            if attempt.overlap >= self.overlap_threshold:
+                return attempt, attempts, False
+        return None, attempts, True
+
+    def deformation_overlap(self, spatial_shape, params):
+        coords = _sampled_grid(
+            spatial_shape=spatial_shape,
+            stride=self.overlap_grid_stride,
+        )
+        if params.apply_non_linear:
+            displacement = evaluate_bspline_displacement(
+                control_points=params.control_points,
+                spatial_shape=spatial_shape,
+                coords=coords,
+            )
+        else:
+            displacement = np.zeros_like(coords)
+        deformed = coords + displacement
+        if params.apply_linear:
+            affine = _monai_affine_matrix(
+                spatial_shape=spatial_shape,
+                params=params,
+            )
+            homogeneous = np.concatenate(
+                [deformed, np.ones((1, deformed.shape[1]), dtype=np.float32)],
+                axis=0,
+            )
+            deformed = (affine @ homogeneous)[:3]
+
+        upper = (
+            np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1) - 1.0
+        )
+        inside = np.logical_and(deformed >= 0.0, deformed <= upper).all(axis=0)
+        return float(inside.mean())
+
     def __call__(self, data, lazy=None):
         d = dict(data)
         spatial_shape = self._spatial_shape(d)
-        params, tried_params, failed = self.sample_deformation_attempts(spatial_shape)
-        tried_overlaps = [params.overlap for params in tried_params]
-        n_attempts = len(tried_params)
+        attempt, tried_attempts, failed = self.sample_deformation_attempts(
+            spatial_shape
+        )
+        tried_overlaps = [attempt.overlap for attempt in tried_attempts]
+        n_attempts = len(tried_attempts)
         mean_tried_overlap = float(np.mean(tried_overlaps))
-        if params is None:
+        if attempt is None:
             d["deform_sigma"] = torch.as_tensor(0.0, dtype=torch.float32)
             d["deform_key_idx"] = torch.as_tensor(-1, dtype=torch.long)
             d["deform_overlap"] = torch.as_tensor(0.0, dtype=torch.float32)
@@ -440,18 +489,73 @@ class RandDeformationAugmentedPositivePaird(
             )
             return d
 
-        d["deform_sigma"] = torch.as_tensor(params.sigma, dtype=torch.float32)
-        d["deform_key_idx"] = torch.as_tensor(params.key_idx, dtype=torch.long)
-        d["deform_overlap"] = torch.as_tensor(params.overlap, dtype=torch.float32)
+        params = attempt.params
+        d = self._apply_with_metadata(d, params, lazy=lazy)
+        d["deform_overlap"] = torch.as_tensor(attempt.overlap, dtype=torch.float32)
         d["deform_n_attempts"] = torch.as_tensor(n_attempts, dtype=torch.float32)
         d["deform_failed"] = torch.as_tensor(float(failed), dtype=torch.float32)
         d["deform_mean_tried_overlap"] = torch.as_tensor(
             mean_tried_overlap,
             dtype=torch.float32,
         )
-        if params.sigma == 0.0:
+        return d
+
+
+class AddDeformedNegativeCopiesB:
+    def __init__(
+        self,
+        n_copies_per_positive,
+        pair_label_key="is_positive_pair",
+    ):
+        """
+        append tagged copies of every positive pair in a batch.
+        originals stay first so their precomputed negative indices remain valid.
+        """
+        self.n_copies_per_positive = int(n_copies_per_positive)
+        self.pair_label_key = pair_label_key
+        assert self.n_copies_per_positive >= 0, (
+            "n_copies_per_positive must be >= 0"
+        )
+
+    def __call__(self, batch_list):
+        originals = list(batch_list)
+        for sample in originals:
+            sample[self.pair_label_key] = True
+
+        copies = []
+        for sample in originals:
+            for _ in range(self.n_copies_per_positive):
+                copied = _copy_patch_sample(sample)
+                copied[self.pair_label_key] = False
+                copies.append(copied)
+        return originals + copies
+
+
+class RandDeformedNegativePaird(RandOneSidedPairDeformationd):
+    def __init__(
+        self,
+        *,
+        pair_label_key="is_positive_pair",
+        **deformation_kwargs,
+    ):
+        """
+        deform only tagged negative copies and require a nonzero deformation.
+        """
+        super().__init__(**deformation_kwargs)
+        self.pair_label_key = pair_label_key
+
+    def __call__(self, data, lazy=None):
+        is_positive_pair = bool(data[self.pair_label_key])
+        if is_positive_pair:
+            d = dict(data)
+            d["deform_sigma"] = torch.as_tensor(0.0, dtype=torch.float32)
+            d["deform_key_idx"] = torch.as_tensor(-1, dtype=torch.long)
             return d
-        d = self.apply_deformation(d, params, lazy=lazy)
+
+        d = super().__call__(data, lazy=lazy)
+        assert d["deform_sigma"].item() > 0.0, (
+            "deformed negative pair sampling must produce a deformation"
+        )
         return d
 
 

@@ -82,6 +82,9 @@ def _trainer_cfg(
                     "grouping": {
                         "group_size": 2,
                     },
+                    "deformed_negative_pairs": {
+                        "n_copies_per_positive": 0,
+                    },
                     "neg_construction": {
                         "mode": "random",
                         "random": {
@@ -184,6 +187,7 @@ def test_build_pairs_supports_multiple_negative_indices():
         emb_1,
         emb_2,
         neg_indices,
+        torch.ones(3, dtype=torch.bool),
     )
 
     assert pair_emb_1.tolist() == [
@@ -223,6 +227,24 @@ def test_build_pairs_supports_multiple_negative_indices():
     assert indices_2.tolist() == [0, 1, 2, 1, 2, 0, 2, 0, 1]
 
 
+def test_build_pairs_labels_deformed_copies_as_direct_negatives():
+    emb_1 = torch.tensor([[10.0], [20.0], [11.0], [21.0]])
+    emb_2 = torch.tensor([[1.0], [2.0], [1.1], [2.1]])
+    neg_indices = torch.tensor([[1], [0], [1], [0]])
+    is_positive_pair = torch.tensor([True, True, False, False])
+
+    _, _, labels, indices_1, indices_2 = _build_pairs(
+        emb_1,
+        emb_2,
+        neg_indices,
+        is_positive_pair,
+    )
+
+    assert labels.squeeze(1).tolist() == [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+    assert indices_1.tolist() == [0, 1, 2, 3, 0, 1]
+    assert indices_2.tolist() == [0, 1, 2, 3, 1, 0]
+
+
 @torch.no_grad()
 @pytest.mark.parametrize("spacing", TRAINING_SPACINGS)
 def test_mlp_head_prediction_returns_pairwise_outputs(spacing):
@@ -244,7 +266,12 @@ def test_mlp_head_prediction_returns_pairwise_outputs(spacing):
         emb_c2,
         logits,
     ) = (
-        trainer._predict_pair_batch(c1, c2, neg_indices)
+        trainer._predict_pair_batch(
+            c1,
+            c2,
+            neg_indices,
+            torch.ones(2, dtype=torch.bool),
+        )
     )
 
     assert pred_p_paired.shape == (4, 1)
@@ -364,6 +391,7 @@ def test_training_step_logs_raw_loss_and_returns_sample_weighted_loss():
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
         "neg_indices": torch.tensor([[1], [0]]),
         "group_idx": torch.tensor([0, 0]),
+        "is_positive_pair": torch.tensor([True, True]),
     }
 
     optimization_loss = trainer.training_step(batch=batch, batch_idx=0)
@@ -391,6 +419,7 @@ def test_validation_progress_bar_shows_auroc_instead_of_bce_loss():
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
         "neg_indices": torch.tensor([[1], [0]]),
         "group_idx": torch.tensor([0, 0]),
+        "is_positive_pair": torch.tensor([True, True]),
         "spacing": torch.ones(2, 3),
     }
 
@@ -628,6 +657,7 @@ def test_compute_loss_allows_absent_discriminator_loss():
         emb_c1=emb_c1,
         emb_c2=emb_c2,
         group_idx=torch.tensor([0, 0]),
+        is_positive_pair=torch.tensor([True, True]),
     )
 
     assert losses["discriminator_loss"] is None
@@ -655,6 +685,7 @@ def test_training_logs_deformation_stats():
         "deform_overlap": torch.tensor([0.8, 0.0]),
         "deform_mean_tried_overlap": torch.tensor([0.8, 0.6]),
         "deform_sigma": torch.tensor([1.0, 0.0]),
+        "is_positive_pair": torch.tensor([True, True]),
     }
 
     trainer._log_deformation_stats(batch=batch, batch_size=2)
@@ -688,7 +719,12 @@ def test_siglip_prediction_uses_logits_with_existing_negative_indices():
         _,
         _,
         logits,
-    ) = trainer._predict_pair_batch(c1, c2, neg_indices)
+    ) = trainer._predict_pair_batch(
+        c1,
+        c2,
+        neg_indices,
+        torch.ones(3, dtype=torch.bool),
+    )
 
     assert labels.shape == (9, 1)
     assert indices_1.tolist() == [0, 1, 2, 0, 0, 1, 1, 2, 2]
@@ -717,7 +753,12 @@ def test_clip_prediction_uses_range_mapped_cosine_probabilities():
         _,
         _,
         logits,
-    ) = trainer._predict_pair_batch(c1, c2, neg_indices)
+    ) = trainer._predict_pair_batch(
+        c1,
+        c2,
+        neg_indices,
+        torch.ones(2, dtype=torch.bool),
+    )
 
     expected_pred = ((logits + 1.0) * 0.5).clamp(0.0, 1.0)
     torch.testing.assert_close(pred_p_paired, expected_pred)

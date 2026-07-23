@@ -45,6 +45,7 @@ from data.dataset import (
 from eval.datasets import get_cbr_dataset, get_km_dataset
 from train.datasets import get_train_ds, get_val_ds
 from train.data_transforms import (
+    AddDeformedNegativeCopiesB,
     AddAllNegativeIndicesB,
     AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
@@ -52,10 +53,12 @@ from train.data_transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     FixedDiscreteSpacingGroupedB,
-    JointDeformationParams,
+    OneSidedDeformationParams,
     RandomContinuousSpacingGroupedB,
     RandomNonOverlappingPatchesB,
-    RandDeformationAugmentedPositivePaird,
+    RandAugmentedJointd,
+    RandDeformedNegativePaird,
+    RandOneSidedPairDeformationd,
     SpacingB,
     _sampled_grid,
 )
@@ -683,6 +686,40 @@ def _minimal_cfg(scipy_lazy: bool):
                             "grid_stride": 2,
                             "max_attempts": 32,
                         },
+                    },
+                    "deformed_negative_pairs": {
+                        "n_copies_per_positive": 0,
+                        "affine": {
+                            "enabled": True,
+                            "rotation": {
+                                "enabled": True,
+                                "sigma_multiplier": 0.349066,
+                            },
+                            "scaling": {
+                                "enabled": True,
+                                "sigma_multiplier": 0.16,
+                            },
+                            "shear": {
+                                "enabled": True,
+                                "sigma_multiplier": 0.08,
+                            },
+                            "translation": {
+                                "enabled": True,
+                                "sigma_multiplier": 6.0,
+                            },
+                        },
+                        "non_linear": {
+                            "enabled": True,
+                            "sigma_multiplier": 4.0,
+                            "n_control_points": [4, 4, 4],
+                        },
+                        "deform_schedule": {
+                            "sigma_min": 0.05,
+                            "sigma_max": 1.0,
+                            "shape": "uniform",
+                        },
+                        "mode": "bilinear",
+                        "padding_mode": "${train.data_pipeline.padding.resampling_mode}",
                     },
                     "train_aug": {
                         "non_spatial_sampling": "independent",
@@ -1745,7 +1782,7 @@ def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypat
     deform_index = next(
         i
         for i, transform in enumerate(transforms)
-        if isinstance(transform, RandDeformationAugmentedPositivePaird)
+        if isinstance(transform, RandAugmentedJointd)
     )
     ensure_typed_index = next(
         i
@@ -1758,8 +1795,151 @@ def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypat
     assert transforms[deform_index].padding_mode == "zeros"
 
 
+def test_deformed_negative_copies_expand_batch_and_keep_original_indices():
+    batch = [
+        {
+            "c1": make_metatensor((1, 8, 8, 8)),
+            "neg_indices": torch.tensor([1]),
+            "group_idx": 0,
+        },
+        {
+            "c1": make_metatensor((1, 8, 8, 8)),
+            "neg_indices": torch.tensor([0]),
+            "group_idx": 0,
+        },
+    ]
+    transform = AddDeformedNegativeCopiesB(n_copies_per_positive=2)
+
+    expanded = transform(batch)
+
+    assert len(expanded) == 6
+    assert [sample["is_positive_pair"] for sample in expanded] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+        False,
+    ]
+    assert [sample["neg_indices"].tolist() for sample in expanded[:2]] == [
+        [1],
+        [0],
+    ]
+    assert expanded[0]["c1"] is not expanded[2]["c1"]
+    assert (
+        expanded[0]["c1"].as_tensor().data_ptr()
+        == expanded[2]["c1"].as_tensor().data_ptr()
+    )
+
+
+def test_train_ds_requires_augmented_joint_off_for_deformed_negatives(
+    tmp_path,
+    monkeypatch,
+):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 1
+    cfg.train.data_pipeline.deformation_augmentation_joint.affine.enabled = True
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    with pytest.raises(
+        AssertionError,
+        match="deformation_augmentation_joint must be disabled",
+    ):
+        get_train_ds(
+            cfg=_training_cfg(cfg),
+            seed=cfg.seed,
+            split="train",
+            group_size=cfg.train.data_pipeline.grouping.group_size,
+        )
+
+
+def test_train_ds_adds_independently_deformed_negative_copies(
+    tmp_path,
+    monkeypatch,
+):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 2
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=_training_cfg(cfg),
+        seed=cfg.seed,
+        split="train",
+        group_size=cfg.train.data_pipeline.grouping.group_size,
+    )
+
+    copy_transform = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, AddDeformedNegativeCopiesB)
+    )
+    deformation_transform = next(
+        transform
+        for transform in ds.post_transform.transforms
+        if isinstance(transform, RandDeformedNegativePaird)
+    )
+    assert copy_transform.n_copies_per_positive == 2
+    assert isinstance(deformation_transform, RandOneSidedPairDeformationd)
+    assert deformation_transform.schedule == "uniform"
+    assert not hasattr(deformation_transform, "alpha")
+    assert not hasattr(deformation_transform, "overlap_threshold")
+    assert not hasattr(deformation_transform, "deformation_overlap")
+
+    sample = {
+        "c1": make_metatensor((1, 8, 8, 8)),
+        "c2": make_metatensor((1, 8, 8, 8)),
+        "is_positive_pair": False,
+    }
+    deformation_transform.set_random_state(seed=0)
+    first = deformation_transform(sample)
+    second = deformation_transform(sample)
+
+    assert first["deform_sigma"].item() > 0.0
+    assert second["deform_sigma"].item() > 0.0
+    assert first["deform_sigma"].item() != pytest.approx(
+        second["deform_sigma"].item()
+    )
+
+
+def test_train_collate_materializes_deformed_negative_copies(
+    tmp_path,
+    monkeypatch,
+):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 1
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+    ds = get_train_ds(
+        cfg=_training_cfg(cfg),
+        seed=cfg.seed,
+        split="train",
+        group_size=cfg.train.data_pipeline.grouping.group_size,
+    )
+    source_batch = [
+        {
+            "c1": make_metatensor((1, 16, 16, 16)),
+            "c2": make_metatensor((1, 16, 16, 16)),
+        }
+        for _ in range(2)
+    ]
+
+    batch = ds.get_collate_fn()(source_batch)
+
+    assert batch["c1"].shape[0] == 4
+    assert batch["is_positive_pair"].tolist() == [
+        True,
+        True,
+        False,
+        False,
+    ]
+    assert torch.all(batch["deform_sigma"][:2] == 0.0)
+    assert torch.all(batch["deform_sigma"][2:] > 0.0)
+
+
 def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
-    transform = RandDeformationAugmentedPositivePaird(
+    transform = RandAugmentedJointd(
         keys=["c1", "c2"],
         alpha=0.0,
         sigma_min=1.0,
@@ -1813,7 +1993,7 @@ def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
 
 
 def test_deformation_aug_zero_sigma_adds_no_identity_transform():
-    transform = RandDeformationAugmentedPositivePaird(
+    transform = RandAugmentedJointd(
         keys=["c1", "c2"],
         alpha=1.0,
         sigma_min=1.0,
@@ -1855,7 +2035,7 @@ def test_deformation_aug_zero_sigma_adds_no_identity_transform():
 
 
 def test_deformation_aug_failed_sampling_leaves_pair_undeformed():
-    transform = RandDeformationAugmentedPositivePaird(
+    transform = RandAugmentedJointd(
         keys=["c1", "c2"],
         alpha=0.0,
         sigma_min=1.0,
@@ -1916,20 +2096,20 @@ def test_deformation_aug_retries_params_at_fixed_sigma_and_side(monkeypatch):
         lambda spatial_shape, params: next(overlap_values),
     )
 
-    params, tried_params, failed = transform.sample_deformation_attempts(
+    attempt, tried_attempts, failed = transform.sample_deformation_attempts(
         spatial_shape=(16, 16, 16)
     )
 
     assert not failed
-    assert params is tried_params[-1]
-    assert len(tried_params) == 3
+    assert attempt is tried_attempts[-1]
+    assert len(tried_attempts) == 3
     assert len(sigma_calls) == 1
-    assert {tried.sigma for tried in tried_params} == {0.75}
-    assert len({tried.key_idx for tried in tried_params}) == 1
+    assert {tried.params.sigma for tried in tried_attempts} == {0.75}
+    assert len({tried.params.key_idx for tried in tried_attempts}) == 1
 
 
 def _fixed_deformation_transform(lazy=False):
-    return RandDeformationAugmentedPositivePaird(
+    return RandAugmentedJointd(
         keys=["c1", "c2"],
         alpha=0.0,
         sigma_min=1.0,
@@ -1969,7 +2149,7 @@ def _fixed_deformation_params(apply_linear, apply_non_linear):
     control_points[0] = 0.15
     control_points[1] = -0.10
     control_points[2] = 0.05
-    return JointDeformationParams(
+    return OneSidedDeformationParams(
         sigma=1.0,
         key_idx=1,
         apply_linear=apply_linear,
@@ -1979,7 +2159,6 @@ def _fixed_deformation_params(apply_linear, apply_non_linear):
         shear=(0.015, -0.01, 0.005, 0.012, -0.008, 0.004),
         translate=(0.25, -0.20, 0.15),
         control_points=control_points,
-        overlap=1.0,
     )
 
 
@@ -2090,7 +2269,7 @@ def test_deformation_overlap_grid_is_symmetric_for_opposite_translations():
     control_points = np.zeros((3, 4, 4, 4), dtype=np.float32)
 
     def translation_params(translation):
-        return JointDeformationParams(
+        return OneSidedDeformationParams(
             sigma=1.0,
             key_idx=1,
             apply_linear=True,
@@ -2100,7 +2279,6 @@ def test_deformation_overlap_grid_is_symmetric_for_opposite_translations():
             shear=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
             translate=translation,
             control_points=control_points,
-            overlap=0.0,
         )
 
     positive = transform.deformation_overlap(

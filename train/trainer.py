@@ -55,29 +55,46 @@ def _build_lr_scheduler(lr_scheduler_cfg, optimizer):
     raise ValueError(f"Unsupported lr scheduler type: {lr_scheduler_cfg.type}")
 
 
-def _build_pairs(left, right, neg_indices):
+def _build_pairs(left, right, neg_indices, is_positive_pair):
     """
-    first B samples are positive, stay as they are.
-    next B*K samples are negatives from the precomputed group-local indices.
+    direct pairs keep their explicit labels.
+    group-constructed negatives are added only for the original positive pairs.
     """
     batch_size = left.shape[0]
     indices = torch.arange(batch_size, device=right.device)
     neg_indices = neg_indices.to(device=right.device, dtype=torch.long)
+    is_positive_pair = is_positive_pair.to(
+        device=right.device,
+        dtype=torch.bool,
+    )
     assert neg_indices.ndim == 2, "neg_indices must have shape B x K"
+    assert is_positive_pair.shape == (batch_size,), (
+        "is_positive_pair must have shape B"
+    )
+    positive_indices = indices[is_positive_pair]
     n_negatives_per_positive = neg_indices.shape[1]
 
     indices_1 = torch.cat(
-        [indices, indices.repeat_interleave(n_negatives_per_positive)],
+        [
+            indices,
+            positive_indices.repeat_interleave(n_negatives_per_positive),
+        ],
         dim=0,
     )
-    indices_2 = torch.cat([indices, neg_indices.flatten()], dim=0)
+    indices_2 = torch.cat(
+        [
+            indices,
+            neg_indices[is_positive_pair].flatten(),
+        ],
+        dim=0,
+    )
     left = left[indices_1]
     right = right[indices_2]
     labels = torch.cat(
         [
-            torch.ones((batch_size, 1), device=left.device, dtype=torch.float32),
+            is_positive_pair.to(dtype=torch.float32).unsqueeze(1),
             torch.zeros(
-                (batch_size * n_negatives_per_positive, 1),
+                (positive_indices.shape[0] * n_negatives_per_positive, 1),
                 device=left.device,
                 dtype=torch.float32,
             ),
@@ -233,12 +250,19 @@ class DiscriminatorTrainer(L.LightningModule):
                 return trainer_logger.experiment
         raise ValueError("Expected a WandbLogger in trainer.loggers")
 
-    def _predict_embedding_pairs(self, c1, c2, neg_indices):
+    def _predict_embedding_pairs(
+        self,
+        c1,
+        c2,
+        neg_indices,
+        is_positive_pair,
+    ):
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
         left, right, labels, indices_1, indices_2 = _build_pairs(
             emb_c1,
             emb_c2,
             neg_indices,
+            is_positive_pair,
         )
         logits = self.discriminator.discriminate_logits(left, right)
         pred_p_paired = self.discriminator.logits_to_probabilities(logits)
@@ -252,44 +276,93 @@ class DiscriminatorTrainer(L.LightningModule):
             logits,
         )
 
-    def _predict_paired_channel_pairs(self, c1, c2, neg_indices):
+    def _predict_paired_channel_pairs(
+        self,
+        c1,
+        c2,
+        neg_indices,
+        is_positive_pair,
+    ):
         left, right, labels, indices_1, indices_2 = _build_pairs(
             c1,
             c2,
             neg_indices,
+            is_positive_pair,
         )
         logits = self.discriminator.discriminate_logits(left, right)
         pred_p_paired = self.discriminator.logits_to_probabilities(logits)
         return pred_p_paired, labels, indices_1, indices_2, None, None, logits
 
-    def _predict_pair_batch(self, c1, c2, neg_indices):
+    def _predict_pair_batch(
+        self,
+        c1,
+        c2,
+        neg_indices,
+        is_positive_pair,
+    ):
         if self.discriminator.architecture in [
             "mlp_head",
             "clip",
             "siglip",
         ]:
-            return self._predict_embedding_pairs(c1, c2, neg_indices)
+            return self._predict_embedding_pairs(
+                c1,
+                c2,
+                neg_indices,
+                is_positive_pair,
+            )
         if self.discriminator.architecture == "paired_channel":
-            return self._predict_paired_channel_pairs(c1, c2, neg_indices)
+            return self._predict_paired_channel_pairs(
+                c1,
+                c2,
+                neg_indices,
+                is_positive_pair,
+            )
         raise ValueError(
             f"Unsupported discriminator architecture: {self.discriminator.architecture}"
         )
 
     def _log_deformation_stats(self, batch, batch_size):
-        if "deform_n_attempts" not in batch:
+        if "deform_sigma" not in batch:
             return
 
-        deform_failed = batch["deform_failed"].float()
+        n_deformed_negative_copies = (
+            self.cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive
+        )
+        deformation_mask = (
+            ~batch["is_positive_pair"]
+            if n_deformed_negative_copies > 0
+            else torch.ones_like(batch["is_positive_pair"], dtype=torch.bool)
+        )
+        metrics = {
+            "train/deform_sigma": (
+                batch["deform_sigma"][deformation_mask].float().mean()
+            ),
+        }
+        if n_deformed_negative_copies == 0:
+            deform_failed = batch["deform_failed"][deformation_mask].float()
+            metrics.update(
+                {
+                    "train/deform_n_attempts": (
+                        batch["deform_n_attempts"][deformation_mask]
+                        .float()
+                        .mean()
+                    ),
+                    "train/deform_failure_rate": deform_failed.mean(),
+                    "train/deform_overlap": (
+                        batch["deform_overlap"][deformation_mask]
+                        .float()
+                        .mean()
+                    ),
+                    "train/deform_mean_tried_overlap": (
+                        batch["deform_mean_tried_overlap"][deformation_mask]
+                        .float()
+                        .mean()
+                    ),
+                }
+            )
         self.log_dict(
-            {
-                "train/deform_n_attempts": batch["deform_n_attempts"].float().mean(),
-                "train/deform_failure_rate": deform_failed.mean(),
-                "train/deform_overlap": batch["deform_overlap"].float().mean(),
-                "train/deform_mean_tried_overlap": (
-                    batch["deform_mean_tried_overlap"].float().mean()
-                ),
-                "train/deform_sigma": batch["deform_sigma"].float().mean(),
-            },
+            metrics,
             on_step=True,
             on_epoch=False,
             prog_bar=False,
@@ -345,16 +418,22 @@ class DiscriminatorTrainer(L.LightningModule):
             ),
         )
 
-    def _compute_infonce_loss(self, emb_c1, emb_c2, group_idx):
+    def _compute_infonce_loss(
+        self,
+        emb_c1,
+        emb_c2,
+        group_idx,
+        is_positive_pair,
+    ):
         if self.cfg.train.loss.infonce.weight == 0.0:
             return None
         assert (
             emb_c1 is not None and emb_c2 is not None
         ), "InfoNCE loss requires embeddings"
         return _symmetric_group_infonce_loss(
-            emb_c1=emb_c1,
-            emb_c2=emb_c2,
-            group_idx=group_idx,
+            emb_c1=emb_c1[is_positive_pair],
+            emb_c2=emb_c2[is_positive_pair],
+            group_idx=group_idx[is_positive_pair],
             temperature=self.cfg.train.loss.infonce.temperature,
         )
 
@@ -366,6 +445,7 @@ class DiscriminatorTrainer(L.LightningModule):
         emb_c1,
         emb_c2,
         group_idx,
+        is_positive_pair,
     ):
         assert any(
             loss_weight > 0.0
@@ -389,7 +469,12 @@ class DiscriminatorTrainer(L.LightningModule):
 
         infonce_loss = None
         if self.cfg.train.loss.infonce.weight > 0.0:
-            infonce_loss = self._compute_infonce_loss(emb_c1, emb_c2, group_idx)
+            infonce_loss = self._compute_infonce_loss(
+                emb_c1,
+                emb_c2,
+                group_idx,
+                is_positive_pair,
+            )
             loss = loss + self.cfg.train.loss.infonce.weight * infonce_loss
 
         return {
@@ -400,7 +485,8 @@ class DiscriminatorTrainer(L.LightningModule):
         }
 
     def training_step(self, batch, batch_idx):
-        batch_size = batch["c1"].shape[0]
+        is_positive_pair = batch["is_positive_pair"].bool()
+        batch_size = int(is_positive_pair.sum().item())
 
         c1 = batch["c1"]
         c2 = batch["c2"]
@@ -418,6 +504,7 @@ class DiscriminatorTrainer(L.LightningModule):
             c1,
             c2,
             neg_indices,
+            is_positive_pair,
         )
         losses = self._compute_loss(
             logits=logits,
@@ -426,6 +513,7 @@ class DiscriminatorTrainer(L.LightningModule):
             emb_c1=emb_c1,
             emb_c2=emb_c2,
             group_idx=batch["group_idx"],
+            is_positive_pair=is_positive_pair,
         )
         loss = losses["loss"]
         discriminator_loss = losses["discriminator_loss"]
@@ -501,10 +589,14 @@ class DiscriminatorTrainer(L.LightningModule):
         return optimization_loss
 
     def validation_step(self, batch, batch_idx):
-        batch_size = batch["c1"].shape[0]
-
         c1 = batch["c1"]
         c2 = batch["c2"]
+        batch_size = c1.shape[0]
+        is_positive_pair = torch.ones(
+            batch_size,
+            device=c1.device,
+            dtype=torch.bool,
+        )
         neg_indices = batch["neg_indices"]
 
         (
@@ -519,6 +611,7 @@ class DiscriminatorTrainer(L.LightningModule):
             c1,
             c2,
             neg_indices,
+            is_positive_pair,
         )
         losses = self._compute_loss(
             logits=logits,
@@ -527,6 +620,7 @@ class DiscriminatorTrainer(L.LightningModule):
             emb_c1=emb_c1,
             emb_c2=emb_c2,
             group_idx=batch["group_idx"],
+            is_positive_pair=is_positive_pair,
         )
         loss = losses["loss"]
         discriminator_loss = losses["discriminator_loss"]

@@ -78,7 +78,6 @@ def _params_with_modes(params, apply_linear, apply_non_linear):
             if apply_non_linear
             else np.zeros_like(params.control_points)
         ),
-        overlap=params.overlap,
     )
 
 
@@ -123,7 +122,7 @@ def _resample_full_state(transform, patch, params):
     return full_sample, time.perf_counter() - start_time
 
 
-def _save_patch_figure(states, params, volume_idx, patch_idx):
+def _save_patch_figure(states, params, overlap, volume_idx, patch_idx):
     tensors = [sample[key] for _, sample in states for key in ["c1", "c2"]]
     vmin, vmax = _display_limits(tensors)
     fig, axes = plt.subplots(
@@ -155,7 +154,7 @@ def _save_patch_figure(states, params, volume_idx, patch_idx):
     deformed_key = ["c1", "c2"][params.key_idx]
     fig.suptitle(
         f"volume={volume_idx} patch={patch_idx} deformed={deformed_key} "
-        f"sigma={params.sigma:.4f} overlap={params.overlap:.4f}"
+        f"sigma={params.sigma:.4f} overlap={overlap:.4f}"
     )
     out_path = OUTPUT_DIR / "samples" / f"volume{volume_idx:02d}_patch{patch_idx:02d}.png"
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -211,21 +210,27 @@ def _sample_deformation_with_stats(transform, spatial_shape):
 
     transform.deformation_overlap = timed_deformation_overlap
     try:
-        chosen_params, tried_params, failed = transform.sample_deformation_attempts(
+        chosen_attempt, tried_attempts, failed = transform.sample_deformation_attempts(
             spatial_shape
         )
     finally:
         transform.deformation_overlap = original_deformation_overlap
 
     accepted = not failed
-    if chosen_params is None:
-        chosen_params = max(tried_params, key=lambda params: params.overlap)
+    if chosen_attempt is None:
+        chosen_attempt = max(
+            tried_attempts,
+            key=lambda attempt: attempt.overlap,
+        )
 
     return {
-        "chosen_params": chosen_params,
-        "tried_overlaps": [float(params.overlap) for params in tried_params],
+        "chosen_params": chosen_attempt.params,
+        "chosen_overlap": float(chosen_attempt.overlap),
+        "tried_overlaps": [
+            float(attempt.overlap) for attempt in tried_attempts
+        ],
         "overlap_seconds": overlap_seconds,
-        "n_attempts": len(tried_params),
+        "n_attempts": len(tried_attempts),
         "accepted": accepted,
     }
 
@@ -286,6 +291,7 @@ def main():
                 spatial_shape=tuple(PATCH_SIZE),
             )
             params = sample_stats["chosen_params"]
+            overlap = sample_stats["chosen_overlap"]
             full_sample, resample_seconds = _resample_full_state(
                 transform=deform_transform,
                 patch=patch,
@@ -295,11 +301,12 @@ def main():
             out_path = _save_patch_figure(
                 states=states,
                 params=params,
+                overlap=overlap,
                 volume_idx=volume_idx,
                 patch_idx=patch_idx,
             )
             figure_paths.append(str(out_path))
-            applied_overlaps.append(float(params.overlap))
+            applied_overlaps.append(overlap)
             all_tried_overlaps.extend(sample_stats["tried_overlaps"])
             attempts_per_patch.append(sample_stats["n_attempts"])
             overlap_times.extend(sample_stats["overlap_seconds"])
@@ -312,7 +319,7 @@ def main():
                     "patch_idx": patch_idx,
                     "accepted": sample_stats["accepted"],
                     "n_attempts": sample_stats["n_attempts"],
-                    "applied_overlap": float(params.overlap),
+                    "applied_overlap": overlap,
                     "mean_tried_overlap": float(np.mean(sample_stats["tried_overlaps"])),
                     "min_tried_overlap": float(np.min(sample_stats["tried_overlaps"])),
                     "max_tried_overlap": float(np.max(sample_stats["tried_overlaps"])),
