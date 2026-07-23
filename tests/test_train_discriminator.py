@@ -75,6 +75,12 @@ def test_cate_mri_us_config_exposes_variant_modality_subsets():
         "us_0p7",
         "us_1p0",
     ]
+    assert cfg.train.data.metadata.file == "ds/cate_mri_us_with_segmentations.json"
+    assert cfg.train.data.preprocessing.foreground_mask.source_key == "segmentations"
+    assert cfg.train.data.materialization.extra_keys == ["foreground_mask"]
+    modalities = {modality.name: modality for modality in cfg.train.data.modalities}
+    assert modalities["segmentations"].code == "seg"
+    assert modalities["segmentations"].mask_format == "nonzero_labelmap"
 
 
 @pytest.mark.parametrize(

@@ -10,9 +10,10 @@ sample_glob_patterns:
   - "*/data_mri/*_FLAIR.nii.gz"
   - "*/data_mri/*_T1GD.nii.gz"
   - "*/data_mri/*_T2.nii.gz"
+  - "*/data_mri/*_seg.nii.gz"
   - "*/data_us/*.nii.gz"
 sample_regex_target: relative_path
-sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>[A-Z0-9-]+)_(?P<modality_code>FLAIR|T1GD|T2|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
+sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>[A-Z0-9-]+)_(?P<modality_code>FLAIR|T1GD|T2|seg|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
 
 sample_variants:
   enabled: true
@@ -23,7 +24,7 @@ modality_sampling:
 
 # out
 metadata:
-  file: ds/cate_mri_us.json
+  file: ds/cate_mri_us_with_segmentations.json
   force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/cate_mri_us_ras
@@ -32,7 +33,7 @@ cache:
 materialization:
   output_dir: ${project_root}/ds/materialized/${..name}
   force_overwrite: false
-  extra_keys: []
+  extra_keys: [foreground_mask]
 
 registration:
   output_dir: ${project_root}/ds/registration/${..name}
@@ -83,6 +84,9 @@ modalities:
   - name: us_1p0
     code: "1.0"
     mask_format: none
+  - name: segmentations
+    code: seg
+    mask_format: nonzero_labelmap
 
 limit_samples:
   train: null

@@ -1429,13 +1429,13 @@ def test_variant_modality_dataset_fetches_only_the_two_sampled_modalities():
         sample = dataset[0]
         selected_variants.add(sample["variant"])
         assert len(base_dataset.calls) - calls_before == 1
-        assert sample["c1_modality"] in {"flair", "t1", "t2"}
-        assert sample["c2_modality"] in {"us_0p3", "us_1p0"}
+        assert sample["modality_c1"] in {"flair", "t1", "t2"}
+        assert sample["modality_c2"] in {"us_0p3", "us_1p0"}
         variant_index, loaded_modalities = base_dataset.calls[-1]
         assert base_dataset.samples[variant_index]["variant"] == sample["variant"]
         assert loaded_modalities == [
-            sample["c1_modality"],
-            sample["c2_modality"],
+            sample["modality_c1"],
+            sample["modality_c2"],
         ]
 
     assert len(dataset) == 1
@@ -1504,7 +1504,7 @@ def test_static_variant_modality_sampling_is_frozen_at_dataset_creation():
     for _ in range(10):
         sample = dataset[0]
         selections.append(
-            (sample["variant"], sample["c1_modality"], sample["c2_modality"])
+            (sample["variant"], sample["modality_c1"], sample["modality_c2"])
         )
 
     assert len(set(selections)) == 1
@@ -1538,7 +1538,7 @@ def test_modality_sampling_never_selects_the_same_source_for_c1_and_c2():
 
     for _ in range(50):
         sample = dataset[0]
-        assert sample["c1_modality"] != sample["c2_modality"]
+        assert sample["modality_c1"] != sample["modality_c2"]
 
 
 def test_singleton_modality_sampling_does_not_call_random_choice():
@@ -1582,9 +1582,49 @@ def test_singleton_modality_sampling_does_not_call_random_choice():
 
     sample = dataset[0]
 
-    assert sample["c1_modality"] == "t1"
-    assert sample["c2_modality"] == "t2"
+    assert sample["modality_c1"] == "t1"
+    assert sample["modality_c2"] == "t2"
     assert base_dataset.calls == [(0, ["t1", "t2"])]
+
+
+def test_modality_provenance_does_not_collide_with_monai_metadata_keys():
+    class TrackingDataset:
+        def get_item(self, index, tensor_keys):
+            t1 = make_metatensor((1, 4, 4, 4))
+            t1.meta["filename_or_obj"] = "t1.nii.gz"
+            t2 = make_metatensor((1, 4, 4, 4))
+            t2.meta["filename_or_obj"] = "t2.nii.gz"
+            return {
+                "t1": t1,
+                "t2": t2,
+                "variant": "default",
+            }
+
+    dataset = VariantDataset(
+        base_dataset=TrackingDataset(),
+        sample_variants=[
+            [
+                {
+                    "index": 0,
+                    "variant": "default",
+                    "modalities": ["t1", "t2"],
+                }
+            ]
+        ],
+        modality_subsets={"c1": ["t1"], "c2": ["t2"]},
+        extra_tensor_keys=[],
+        resample_each_access=False,
+        seed=5,
+    )
+
+    sample = dataset[0]
+    transformed = mT.Spacingd(
+        keys=["c1", "c2"],
+        pixdim=[1.0, 1.0, 1.0],
+    )(sample)
+
+    assert transformed["modality_c1"] == "t1"
+    assert transformed["modality_c2"] == "t2"
 
 
 class _ListBaseDataset:

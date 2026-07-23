@@ -94,7 +94,7 @@ class VariantDataset:
         }
         for target_modality, source_modality in selections.items():
             result[target_modality] = sample[source_modality]
-            result[f"{target_modality}_modality"] = source_modality
+            result[f"modality_{target_modality}"] = source_modality
         return result
 
     def __len__(self):
