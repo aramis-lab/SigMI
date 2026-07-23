@@ -2,6 +2,7 @@ defaults:
   - cbr: default_cbr
   - km: default_km
   - registration: default_registration
+  - controlled_deformation: default
   - _self_
 
 split: val # val | test
