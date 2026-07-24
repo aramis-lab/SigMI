@@ -203,6 +203,8 @@ def test_deformed_negative_pair_defaults_are_stronger_and_uniform():
 
     negative_cfg = cfg.train.data_pipeline.deformed_negative_pairs
     positive_cfg = cfg.train.data_pipeline.deformation_augmentation_joint
+    assert positive_cfg.affine.enabled is False
+    assert positive_cfg.non_linear.enabled is False
     assert negative_cfg.n_copies_per_positive == 0
     assert negative_cfg.deform_schedule.shape == "uniform"
     assert "alpha" not in negative_cfg.deform_schedule
@@ -227,6 +229,23 @@ def test_deformed_negative_pair_defaults_are_stronger_and_uniform():
         negative_cfg.non_linear.sigma_multiplier
         > positive_cfg.non_linear.sigma_multiplier
     )
+
+
+def test_affine_nonlinear_ablation_enables_joint_deformation():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "+ablations/deformation_augmentation_joint=affine_nonlinear",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    positive_cfg = cfg.train.data_pipeline.deformation_augmentation_joint
+    assert positive_cfg.affine.enabled is True
+    assert positive_cfg.non_linear.enabled is True
 
 
 @pytest.mark.parametrize(

@@ -83,6 +83,19 @@ def _format_spacing(spacing_batch, idx):
     return ",".join(f"{float(v):.2f}" for v in spacing.tolist())
 
 
+def _deformation_info(batch, idx):
+    if "deform_sigma" not in batch:
+        assert "deform_key_idx" not in batch
+        return None, None
+
+    sigma = float(batch["deform_sigma"][idx].item())
+    key_idx = int(batch["deform_key_idx"][idx].item())
+    if sigma == 0.0:
+        return sigma, None
+    assert key_idx in (0, 1), f"Unexpected deformed key index: {key_idx}"
+    return sigma, ("c1", "c2")[key_idx]
+
+
 def log_batch_viz(
     samplewise_info,
     batch,
@@ -97,6 +110,9 @@ def log_batch_viz(
     c2_batch = batch["c2"].detach().cpu()
     ids = batch["id"].detach().cpu() if "id" in batch else None
     spacing = batch["spacing"].detach().cpu() if "spacing" in batch else None
+    variants = batch["variant"]
+    modalities_c1 = batch["modality_c1"]
+    modalities_c2 = batch["modality_c2"]
 
     indices_1 = samplewise_info["indices_1"].detach().cpu()
     indices_2 = samplewise_info["indices_2"].detach().cpu()
@@ -124,6 +140,16 @@ def log_batch_viz(
         "sample_id_2",
         "spacing_1",
         "spacing_2",
+        "variant_1",
+        "variant_2",
+        "modality_c1",
+        "modality_c2",
+        "deform_sigma_1",
+        "deform_sigma_2",
+        "deformed_side_1",
+        "deformed_side_2",
+        "volume_1_deformed",
+        "volume_2_deformed",
         "pair_type",
         "visualization",
         *metric_keys,
@@ -150,6 +176,18 @@ def log_batch_viz(
         sample_id_2 = int(ids[idx_2].item()) if ids is not None else None
         spacing_1 = _format_spacing(spacing, idx_1)
         spacing_2 = _format_spacing(spacing, idx_2)
+        variant_1 = variants[idx_1]
+        variant_2 = variants[idx_2]
+        modality_c1 = modalities_c1[idx_1]
+        modality_c2 = modalities_c2[idx_2]
+        assert isinstance(variant_1, str)
+        assert isinstance(variant_2, str)
+        assert isinstance(modality_c1, str)
+        assert isinstance(modality_c2, str)
+        deform_sigma_1, deformed_side_1 = _deformation_info(batch, idx_1)
+        deform_sigma_2, deformed_side_2 = _deformation_info(batch, idx_2)
+        volume_1_deformed = deformed_side_1 == "c1"
+        volume_2_deformed = deformed_side_2 == "c2"
 
         row = [
             pair_id,
@@ -159,6 +197,16 @@ def log_batch_viz(
             sample_id_2,
             spacing_1,
             spacing_2,
+            variant_1,
+            variant_2,
+            modality_c1,
+            modality_c2,
+            deform_sigma_1,
+            deform_sigma_2,
+            deformed_side_1,
+            deformed_side_2,
+            volume_1_deformed,
+            volume_2_deformed,
             pair_type,
             image,
         ]
@@ -187,6 +235,16 @@ def log_batch_viz(
                 "sample_id_2": sample_id_2,
                 "spacing_1": spacing_1,
                 "spacing_2": spacing_2,
+                "variant_1": variant_1,
+                "variant_2": variant_2,
+                "modality_c1": modality_c1,
+                "modality_c2": modality_c2,
+                "deform_sigma_1": deform_sigma_1,
+                "deform_sigma_2": deform_sigma_2,
+                "deformed_side_1": deformed_side_1,
+                "deformed_side_2": deformed_side_2,
+                "volume_1_deformed": volume_1_deformed,
+                "volume_2_deformed": volume_2_deformed,
                 "pair_type": pair_type,
             }
             for metric_key in metric_keys:

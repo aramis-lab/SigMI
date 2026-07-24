@@ -13,7 +13,7 @@ patching:
 
 deformation_augmentation_joint:
   affine:
-    enabled: true
+    enabled: false
     rotation:
       enabled: true
       sigma_multiplier: 0.087267 # angle at sigma = 1; 5 deg in radians
@@ -27,7 +27,7 @@ deformation_augmentation_joint:
       enabled: true
       sigma_multiplier: 2.0 # translation in voxels at sigma=1.0
   non_linear:
-    enabled: true
+    enabled: false
     sigma_multiplier: 3.0 # control-point displacement std in voxels at sigma=1.0
     n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
   deform_schedule:
