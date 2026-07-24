@@ -12,11 +12,6 @@ dataset:
   patch_size: [32, 32, 32]
   patch_location: random # random | center
   foreground_sampling: center_voxel
-  # Keeps every sampled patch away from true volume borders. Crop and deformation
-  # stay lazy, so surrounding source voxels fill transformed patch boundaries.
-  # One patch width lets translation reach zero overlap while interpolation
-  # still reads real surrounding voxels from the full source volume.
-  source_margin_voxels: [32, 32, 32]
 
 lazy_backend:
   resolve_io: ${..data.backend.resolve_io}

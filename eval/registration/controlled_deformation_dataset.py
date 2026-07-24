@@ -22,16 +22,11 @@ class NativePositivePatchDataset:
     def __init__(self, base_dataset, selection_cfg, seed):
         self.base_dataset = base_dataset
         self.patch_size = tuple(int(v) for v in selection_cfg.patch_size)
-        self.source_margin = tuple(
-            int(v) for v in selection_cfg.source_margin_voxels
-        )
         self.patch_location = selection_cfg.patch_location
         self.foreground_sampling = selection_cfg.foreground_sampling
         self.seed = int(seed)
         assert len(self.patch_size) == 3, "controlled deformation patches must be 3d"
-        assert len(self.source_margin) == 3, "source margin must be 3d"
         assert all(v > 0 for v in self.patch_size), "patch sizes must be positive"
-        assert all(v >= 0 for v in self.source_margin), "source margins must be nonnegative"
         assert self.patch_location in (
             "center",
             "random",
@@ -55,16 +50,11 @@ class NativePositivePatchDataset:
         spatial_shape = tuple(int(v) for v in foreground_mask.shape[1:])
         minimum_centers = []
         maximum_centers = []
-        for size, target, margin in zip(
-            spatial_shape,
-            self.patch_size,
-            self.source_margin,
-        ):
-            minimum_start = margin
-            maximum_start = size - target - margin
+        for size, target in zip(spatial_shape, self.patch_size):
+            minimum_start = 0
+            maximum_start = size - target
             assert maximum_start >= minimum_start, (
-                f"native volume axis size {size} cannot fit patch size {target} "
-                f"with source margin {margin}"
+                f"native volume axis size {size} cannot fit patch size {target}"
             )
             center_offset = target // 2
             minimum_centers.append(minimum_start + center_offset)
@@ -82,7 +72,7 @@ class NativePositivePatchDataset:
         ]
         eligible_centers = torch.nonzero(eligible_region, as_tuple=False)
         assert len(eligible_centers) > 0, (
-            "foreground mask has no eligible patch center after applying source margins"
+            "foreground mask has no center that keeps the patch inside the volume"
         )
         eligible_centers += torch.tensor(minimum_centers)
         if self.patch_location == "center":
@@ -133,7 +123,6 @@ class NativePositivePatchDataset:
             "spacing_xyz": spacing_xyz,
             "patch_start_xyz": list(starts),
             "patch_size_xyz": list(self.patch_size),
-            "source_margin_xyz": list(self.source_margin),
             "patch_foreground_fraction": foreground_fraction,
         }
 

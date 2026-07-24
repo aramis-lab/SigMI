@@ -176,7 +176,7 @@ def test_controlled_deformation_hydra_defaults_are_native_and_lazy():
     assert controlled_cfg.dataset.split == "val"
     assert "spacing" not in controlled_cfg.dataset
     assert controlled_cfg.dataset.patch_size == [32, 32, 32]
-    assert controlled_cfg.dataset.source_margin_voxels == [32, 32, 32]
+    assert "source_margin_voxels" not in controlled_cfg.dataset
     assert controlled_cfg.dataset.foreground_sampling == "center_voxel"
     assert controlled_cfg.lazy_backend.resolve_io == "full"
     assert controlled_cfg.metric.loss_mode == "sliding_window"
@@ -211,7 +211,6 @@ def test_native_patch_center_is_sampled_from_foreground():
     selection_cfg = OmegaConf.create(
         {
             "patch_size": [8, 8, 8],
-            "source_margin_voxels": [4, 4, 4],
             "patch_location": "random",
             "foreground_sampling": "center_voxel",
             "n_samples": None,
@@ -226,6 +225,41 @@ def test_native_patch_center_is_sampled_from_foreground():
 
     assert sample["patch_start_xyz"] == [8, 7, 6]
     assert sample["patch_foreground_fraction"] == 1.0 / (8**3)
+
+
+def test_native_patch_can_touch_volume_border():
+    volume = _constant_volume(size=24)
+    foreground_mask = torch.zeros_like(volume, dtype=torch.bool)
+    foreground_mask[0, 4, 4, 4] = True
+    base_dataset = [
+        {
+            "id": 0,
+            "orig_id": "orig_0",
+            "category": "test",
+            "variant": "default",
+            "modality_c1": "c1",
+            "modality_c2": "c2",
+            "c1": volume,
+            "c2": volume.clone(),
+            "foreground_mask": foreground_mask,
+        }
+    ]
+    selection_cfg = OmegaConf.create(
+        {
+            "patch_size": [8, 8, 8],
+            "patch_location": "random",
+            "foreground_sampling": "center_voxel",
+            "n_samples": None,
+        }
+    )
+
+    sample = NativePositivePatchDataset(
+        base_dataset=base_dataset,
+        selection_cfg=selection_cfg,
+        seed=42,
+    )[0]
+
+    assert sample["patch_start_xyz"] == [0, 0, 0]
 
 
 def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path):
@@ -251,7 +285,6 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
             "spacing_xyz": [1.0, 1.0, 1.0],
             "patch_start_xyz": [8, 8, 8],
             "patch_size_xyz": [8, 8, 8],
-            "source_margin_xyz": [8, 8, 8],
             "patch_foreground_fraction": 1.0,
         }
     ]

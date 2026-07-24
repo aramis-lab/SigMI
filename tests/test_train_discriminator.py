@@ -53,7 +53,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert controlled_cfg.data.name == "synthetic"
     assert controlled_cfg.dataset.split == "val"
     assert controlled_cfg.dataset.n_samples is None
-    assert controlled_cfg.dataset.source_margin_voxels == [32, 32, 32]
+    assert "source_margin_voxels" not in controlled_cfg.dataset
     assert (
         controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels
         == list(range(9))

@@ -1,5 +1,4 @@
 import logging
-from math import radians, sin, sqrt
 
 import numpy as np
 import torch
@@ -159,7 +158,6 @@ def _evaluate_translation(
     moving_volume,
     crop_start,
     patch_size,
-    source_margin,
     spacing_xyz,
     cfg,
     rng,
@@ -168,10 +166,6 @@ def _evaluate_translation(
     offsets = _strictly_increasing(cfg.offsets_voxels, "translation")
     axis = axis_index(cfg.axis, rng)
     sign = direction_sign(cfg.direction, rng)
-    assert offsets[-1] <= float(source_margin[axis]), (
-        f"translation max offset {offsets[-1]} exceeds source margin "
-        f"{source_margin[axis]} on axis {AXIS_NAMES[axis]}"
-    )
     rows = []
     moving_patches = []
     for step_index, offset in enumerate(offsets):
@@ -214,7 +208,6 @@ def _evaluate_rotation(
     moving_volume,
     crop_start,
     patch_size,
-    source_margin,
     spacing_xyz,
     cfg,
     rng,
@@ -223,18 +216,6 @@ def _evaluate_rotation(
     angles = _strictly_increasing(cfg.angles_degrees, "rotation")
     axis = axis_index(cfg.axis, rng)
     sign = direction_sign(cfg.direction, rng)
-    plane_axes = [index for index in range(3) if index != axis]
-    corner_radius = sqrt(
-        sum(((float(patch_size[index]) - 1.0) / 2.0) ** 2 for index in plane_axes)
-    )
-    max_corner_displacement = 2.0 * corner_radius * sin(radians(angles[-1]) / 2.0)
-    assert all(
-        max_corner_displacement <= float(source_margin[index])
-        for index in plane_axes
-    ), (
-        f"rotation max corner displacement {max_corner_displacement:.3f} exceeds "
-        f"source margins {source_margin} around axis {AXIS_NAMES[axis]}"
-    )
     rows = []
     moving_patches = []
     for step_index, angle in enumerate(angles):
@@ -277,7 +258,6 @@ def _evaluate_nonlinear(
     moving_volume,
     crop_start,
     patch_size,
-    source_margin,
     spacing_xyz,
     cfg,
     rng,
@@ -296,17 +276,6 @@ def _evaluate_nonlinear(
         control_points=directions,
         spatial_shape=patch_size,
         device=fixed.device,
-    )
-    strongest_displacement = magnitudes[-1] * unit_displacement
-    max_displacement_by_axis = (
-        strongest_displacement.abs().flatten(1).amax(dim=1).detach().cpu().tolist()
-    )
-    assert all(
-        maximum <= float(margin)
-        for maximum, margin in zip(max_displacement_by_axis, source_margin)
-    ), (
-        f"nonlinear max displacement {max_displacement_by_axis} exceeds source "
-        f"margins {source_margin}"
     )
     rows = []
     moving_patches = []
@@ -451,7 +420,6 @@ def evaluate_controlled_deformations(
                     moving_volume=sample["moving_volume"],
                     crop_start=sample["patch_start_xyz"],
                     patch_size=sample["patch_size_xyz"],
-                    source_margin=sample["source_margin_xyz"],
                     spacing_xyz=sample["spacing_xyz"],
                     cfg=deformation_cfg,
                     rng=rng,
