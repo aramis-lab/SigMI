@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import torch
 from hydra import compose, initialize_config_dir
@@ -13,6 +14,9 @@ from eval.registration.controlled_deformation_evaluator import _curve_summary
 from eval.registration.controlled_deformation_evaluator import (
     _aggregate_summaries,
     evaluate_controlled_deformations,
+)
+from eval.registration.controlled_deformation_visualization import (
+    _set_strength_xscale,
 )
 from eval.registration.controlled_deformations import (
     dense_bspline_displacement,
@@ -387,3 +391,13 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
     assert (sample_dir / "translation_strengths.png").exists()
     assert (sample_dir / "rotation_strengths.png").exists()
     assert (sample_dir / "nonlinear_strengths.png").exists()
+
+
+def test_controlled_deformation_curve_scale_preserves_zero():
+    _, ax = plt.subplots()
+
+    _set_strength_xscale(ax, [0.0, 0.25, 0.5, 1.0, 2.0])
+
+    assert ax.get_xscale() == "symlog"
+    assert ax.xaxis.get_transform().linthresh == 0.25
+    plt.close(ax.figure)

@@ -21,6 +21,13 @@ def _curve_points(rows, deformation_type):
     )
 
 
+def _set_strength_xscale(ax, x_values):
+    """use log spacing while preserving the undeformed zero baseline."""
+    positive_values = [value for value in x_values if value > 0.0]
+    assert len(positive_values) > 0, "deformation curves need a positive strength"
+    ax.set_xscale("symlog", linthresh=min(positive_values))
+
+
 def save_sample_curves(path, rows, sample_id):
     """plot all controlled loss responses for one positive pair."""
     deformation_types = list(dict.fromkeys(row["deformation_type"] for row in rows))
@@ -34,6 +41,7 @@ def save_sample_curves(path, rows, sample_id):
         x_values, scores = _curve_points(rows, deformation_type)
         x_label, y_label = DEFORMATION_LABELS[deformation_type]
         ax.plot(x_values, scores, marker="o", linewidth=1.5)
+        _set_strength_xscale(ax, x_values)
         ax.set_title(deformation_type)
         ax.set_xlabel(x_label)
         ax.set_ylabel(y_label)
@@ -108,6 +116,7 @@ def save_aggregate_curves(path, rows):
             linewidth=2.0,
             label="cross-sample median",
         )
+        _set_strength_xscale(ax, median_x)
         x_label, y_label = DEFORMATION_LABELS[deformation_type]
         ax.set_title(deformation_type)
         ax.set_xlabel(x_label)
