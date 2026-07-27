@@ -354,6 +354,41 @@ def test_bce_with_logits_loss_supports_pair_count_normalization():
     torch.testing.assert_close(loss, expected_per_pair.mean())
 
 
+def test_pair_count_normalization_is_invariant_to_explicit_negative_count():
+    baseline_logits = torch.zeros((4, 1))
+    baseline_labels = torch.tensor([[1.0], [1.0], [0.0], [0.0]])
+    augmented_logits = torch.zeros((10, 1))
+    augmented_labels = torch.tensor(
+        [
+            [1.0],
+            [1.0],
+            [0.0],
+            [0.0],
+            [0.0],
+            [0.0],
+            [0.0],
+            [0.0],
+            [0.0],
+            [0.0],
+        ]
+    )
+
+    baseline_loss, _ = _bce_with_logits_loss(
+        baseline_logits,
+        baseline_labels,
+        batch_size=2,
+        normalization="pair_count",
+    )
+    augmented_loss, _ = _bce_with_logits_loss(
+        augmented_logits,
+        augmented_labels,
+        batch_size=2,
+        normalization="pair_count",
+    )
+
+    torch.testing.assert_close(augmented_loss, baseline_loss)
+
+
 def test_variable_microbatch_loss_scales_by_actual_sample_count():
     loss = torch.tensor(3.0)
 

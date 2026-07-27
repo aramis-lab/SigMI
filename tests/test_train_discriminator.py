@@ -69,6 +69,16 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert "data" not in cfg
 
 
+def test_siglip_pair_normalization_preserves_full_batch_loss_scale():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    OmegaConf.resolve(cfg)
+
+    assert cfg.train.loss.discriminator_ce.normalization == "pair_count"
+    assert cfg.train.loss.discriminator_ce.weight == cfg.train.micro_batch_size
+
+
 def test_cate_mri_us_config_exposes_variant_modality_subsets():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):

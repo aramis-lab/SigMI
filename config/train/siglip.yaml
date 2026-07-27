@@ -7,7 +7,8 @@ defaults:
 train:
   loss:
     discriminator_ce:
-      weight: 1.0
-      normalization: batch_size
+      # average over constructed pairs, then restore the standard SigLIP B scale
+      weight: ${train.micro_batch_size}
+      normalization: pair_count
     infonce:
       weight: 0.0
