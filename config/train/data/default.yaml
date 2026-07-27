@@ -54,18 +54,20 @@ deformed_negative_pairs:
       sigma_multiplier: 0.3
     shear:
       enabled: true
-      sigma_multiplier: 0.5
+      sigma_multiplier: 0.25
     translation:
       enabled: true
-      sigma_multiplier: 16.0 # voxels at sigma = 1
+      sigma_multiplier: 8.0 # voxels at sigma = 1
   non_linear:
     enabled: true
     sigma_multiplier: 8.0 # control-point displacement std in voxels at sigma = 1
     n_control_points: [4, 4, 4]
   deform_schedule:
+    # Concentrate samples around weak local deformations while retaining a
+    # strong tail that covers the global controlled-deformation range.
     sigma_min: 0.01
     sigma_max: 1.0
-    shape: uniform
+    shape: log_uniform
   mode: bilinear
   padding_mode: ${..padding.resampling_mode}
 

@@ -56,7 +56,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert "source_margin_voxels" not in controlled_cfg.dataset
     assert (
         controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels
-        == list(range(9))
+        == [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 7, 8]
     )
     assert cfg.eval.cbr.data.name == "synthetic"
     assert cfg.eval.km.data.name == "synthetic"
@@ -192,7 +192,7 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
     assert cfg.train.extensive_validation.registration.dataset.n_samples == 10
 
 
-def test_deformed_negative_pair_defaults_are_stronger_and_uniform():
+def test_deformed_negative_pair_defaults_target_local_nonlinear_deformations():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(
@@ -206,24 +206,28 @@ def test_deformed_negative_pair_defaults_are_stronger_and_uniform():
     assert positive_cfg.affine.enabled is False
     assert positive_cfg.non_linear.enabled is False
     assert negative_cfg.n_copies_per_positive == 0
-    assert negative_cfg.deform_schedule.shape == "uniform"
+    assert negative_cfg.affine.enabled is True
+    assert negative_cfg.non_linear.enabled is True
+    assert negative_cfg.deform_schedule.sigma_min == 0.01
+    assert negative_cfg.deform_schedule.sigma_max == 0.5
+    assert negative_cfg.deform_schedule.shape == "log_uniform"
     assert "alpha" not in negative_cfg.deform_schedule
     assert "overlap_check" not in negative_cfg
     assert (
         negative_cfg.affine.rotation.sigma_multiplier
-        > positive_cfg.affine.rotation.sigma_multiplier
+        == positive_cfg.affine.rotation.sigma_multiplier
     )
     assert (
         negative_cfg.affine.scaling.sigma_multiplier
-        > positive_cfg.affine.scaling.sigma_multiplier
+        == positive_cfg.affine.scaling.sigma_multiplier
     )
     assert (
         negative_cfg.affine.shear.sigma_multiplier
-        > positive_cfg.affine.shear.sigma_multiplier
+        == positive_cfg.affine.shear.sigma_multiplier
     )
     assert (
         negative_cfg.affine.translation.sigma_multiplier
-        > positive_cfg.affine.translation.sigma_multiplier
+        == positive_cfg.affine.translation.sigma_multiplier
     )
     assert (
         negative_cfg.non_linear.sigma_multiplier

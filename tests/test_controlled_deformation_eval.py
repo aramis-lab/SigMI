@@ -180,14 +180,46 @@ def test_controlled_deformation_hydra_defaults_are_native_and_lazy():
     assert controlled_cfg.dataset.foreground_sampling == "center_voxel"
     assert controlled_cfg.lazy_backend.resolve_io == "full"
     assert controlled_cfg.metric.loss_mode == "sliding_window"
-    assert controlled_cfg.deformations.translation.offsets_voxels == list(
-        range(0, 33, 4)
-    )
-    assert controlled_cfg.deformations.rotation.angles_degrees[-1] == 90
-    assert (
-        controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels[-1]
-        == 8
-    )
+    assert controlled_cfg.deformations.translation.offsets_voxels == [
+        0,
+        0.25,
+        0.5,
+        1,
+        2,
+        4,
+        8,
+        12,
+        16,
+    ]
+    assert controlled_cfg.deformations.rotation.angles_degrees == [
+        0,
+        0.25,
+        0.5,
+        1,
+        2,
+        5,
+        10,
+        15,
+        22.5,
+    ]
+    assert controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels == [
+        0,
+        0.01,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        0.75,
+        1,
+        1.5,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+    ]
     assert controlled_cfg.deformations.translation.padding_mode == "border"
 
 
