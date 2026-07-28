@@ -16,7 +16,7 @@ from eval.registration.controlled_deformation_evaluator import (
     evaluate_controlled_deformations,
 )
 from eval.registration.controlled_deformation_visualization import (
-    _set_strength_xscale,
+    _set_strength_ticks,
 )
 from eval.registration.controlled_deformations import (
     dense_bspline_displacement,
@@ -393,11 +393,22 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
     assert (sample_dir / "nonlinear_strengths.png").exists()
 
 
-def test_controlled_deformation_curve_scale_preserves_zero():
+def test_controlled_deformation_curve_strengths_are_evenly_spaced():
     _, ax = plt.subplots()
 
-    _set_strength_xscale(ax, [0.0, 0.25, 0.5, 1.0, 2.0])
+    _set_strength_ticks(
+        ax,
+        positions=[0, 1, 2, 3, 4],
+        strengths=[0.0, 0.25, 0.5, 1.0, 2.0],
+    )
 
-    assert ax.get_xscale() == "symlog"
-    assert ax.xaxis.get_transform().linthresh == 0.25
+    assert ax.get_xscale() == "linear"
+    np.testing.assert_array_equal(ax.get_xticks(), [0, 1, 2, 3, 4])
+    assert [tick.get_text() for tick in ax.get_xticklabels()] == [
+        "0",
+        "0.25",
+        "0.5",
+        "1",
+        "2",
+    ]
     plt.close(ax.figure)

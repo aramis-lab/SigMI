@@ -8,7 +8,7 @@ from utils.offline_logging import save_figure
 DEFORMATION_LABELS = {
     "translation": ("translation offset (voxels)", "metric loss"),
     "rotation": ("rotation angle (degrees)", "metric loss"),
-    "nonlinear": ("LoCoR bending energy", "metric loss"),
+    "nonlinear": ("control-point magnitude (voxels)", "metric loss"),
 }
 
 
@@ -16,16 +16,21 @@ def _curve_points(rows, deformation_type):
     selected = [row for row in rows if row["deformation_type"] == deformation_type]
     selected.sort(key=lambda row: row["step_index"])
     return (
-        [row["deformation_strength"] for row in selected],
+        [row["step_index"] for row in selected],
+        [row["nominal_strength"] for row in selected],
         [row["score"] for row in selected],
     )
 
 
-def _set_strength_xscale(ax, x_values):
-    """use log spacing while preserving the undeformed zero baseline."""
-    positive_values = [value for value in x_values if value > 0.0]
-    assert len(positive_values) > 0, "deformation curves need a positive strength"
-    ax.set_xscale("symlog", linthresh=min(positive_values))
+def _set_strength_ticks(ax, positions, strengths):
+    """show configured strengths at evenly spaced curve positions."""
+    assert len(positions) == len(strengths)
+    ax.set_xticks(positions)
+    ax.set_xticklabels(
+        [f"{strength:.4g}" for strength in strengths],
+        rotation=45,
+        ha="right",
+    )
 
 
 def save_sample_curves(path, rows, sample_id):
@@ -38,10 +43,10 @@ def save_sample_curves(path, rows, sample_id):
         squeeze=False,
     )
     for ax, deformation_type in zip(axes[0], deformation_types):
-        x_values, scores = _curve_points(rows, deformation_type)
+        positions, strengths, scores = _curve_points(rows, deformation_type)
         x_label, y_label = DEFORMATION_LABELS[deformation_type]
-        ax.plot(x_values, scores, marker="o", linewidth=1.5)
-        _set_strength_xscale(ax, x_values)
+        ax.plot(positions, scores, marker="o", linewidth=1.5)
+        _set_strength_ticks(ax, positions, strengths)
         ax.set_title(deformation_type)
         ax.set_xlabel(x_label)
         ax.set_ylabel(y_label)
@@ -72,8 +77,8 @@ def save_aggregate_curves(path, rows):
             ]
             if len(sample_rows) == 0:
                 continue
-            x_values, scores = _curve_points(sample_rows, deformation_type)
-            ax.plot(x_values, scores, color="tab:blue", alpha=0.15, linewidth=1.0)
+            positions, _, scores = _curve_points(sample_rows, deformation_type)
+            ax.plot(positions, scores, color="tab:blue", alpha=0.15, linewidth=1.0)
 
         step_indices = sorted(
             {
@@ -82,7 +87,7 @@ def save_aggregate_curves(path, rows):
                 if row["deformation_type"] == deformation_type
             }
         )
-        median_x = []
+        strengths = []
         median_scores = []
         lower_scores = []
         upper_scores = []
@@ -93,15 +98,17 @@ def save_aggregate_curves(path, rows):
                 if row["deformation_type"] == deformation_type
                 and row["step_index"] == step_index
             ]
-            median_x.append(
-                float(np.median([row["deformation_strength"] for row in step_rows]))
-            )
+            nominal_strengths = {
+                float(row["nominal_strength"]) for row in step_rows
+            }
+            assert len(nominal_strengths) == 1
+            strengths.append(nominal_strengths.pop())
             step_scores = np.asarray([row["score"] for row in step_rows])
             median_scores.append(float(np.median(step_scores)))
             lower_scores.append(float(np.quantile(step_scores, 0.25)))
             upper_scores.append(float(np.quantile(step_scores, 0.75)))
         ax.fill_between(
-            median_x,
+            step_indices,
             lower_scores,
             upper_scores,
             color="black",
@@ -109,14 +116,14 @@ def save_aggregate_curves(path, rows):
             label="cross-sample IQR",
         )
         ax.plot(
-            median_x,
+            step_indices,
             median_scores,
             color="black",
             marker="o",
             linewidth=2.0,
             label="cross-sample median",
         )
-        _set_strength_xscale(ax, median_x)
+        _set_strength_ticks(ax, step_indices, strengths)
         x_label, y_label = DEFORMATION_LABELS[deformation_type]
         ax.set_title(deformation_type)
         ax.set_xlabel(x_label)

@@ -12,7 +12,7 @@ effective_train_batch_size: 128
 micro_batch_size: ${train.data_pipeline.grouping.group_size}
 effective_val_batch_size: 128 # patches after flattening source volumes
 val_patches_per_volume: 8 # 128 / 8 / 8 spacings = 2 volumes: 7 within vs 8 cross candidates
-num_validation_epochs: 100
+num_validation_epochs: ${oc.eval:${train.trainer_kwargs.max_steps} // 5000}
 
 train_loader_kwargs:
   batch_size: ${oc.eval:${train.micro_batch_size} // ${train.data_pipeline.patching.count}}
