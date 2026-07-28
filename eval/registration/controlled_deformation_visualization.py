@@ -9,6 +9,7 @@ DEFORMATION_LABELS = {
     "translation": ("translation offset (voxels)", "metric loss"),
     "rotation": ("rotation angle (degrees)", "metric loss"),
     "nonlinear": ("control-point magnitude (voxels)", "metric loss"),
+    "nonlinear_single": ("center control-point magnitude (voxels)", "metric loss"),
 }
 
 
@@ -207,7 +208,7 @@ def save_strength_sequence(
     plane_names = ("yz", "xz", "xy")
     column_titles = ["fixed c1"]
     for row in rows:
-        if deformation_type == "nonlinear":
+        if deformation_type in ("nonlinear", "nonlinear_single"):
             column_titles.append(
                 f"BE={row['deformation_strength']:.3g}\n"
                 f"CP={row['nominal_strength']:.3g} vox\n"

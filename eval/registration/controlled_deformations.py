@@ -10,6 +10,8 @@ from monai_npy.nonlinear import (
     evaluate_bspline_displacement,
 )
 
+SINGLE_CONTROL_GRID_SHAPE = (5, 5, 5)
+
 
 AXIS_NAMES = ("x", "y", "z")
 
@@ -43,6 +45,15 @@ def sample_control_point_directions(control_grid_shape, rng):
     vector_magnitudes = np.sqrt(np.square(directions).sum(axis=0))
     rms_magnitude = float(np.sqrt(np.square(vector_magnitudes).mean()))
     directions /= rms_magnitude
+    return directions
+
+
+def sample_single_control_point_directions(rng):
+    """sample one active midpoint vector on the fixed 5x5x5 grid."""
+    direction = rng.normal(size=3).astype(np.float32)
+    direction /= np.linalg.norm(direction)
+    directions = np.zeros((3, *SINGLE_CONTROL_GRID_SHAPE), dtype=np.float32)
+    directions[:, 2, 2, 2] = direction
     return directions
 
 
@@ -107,7 +118,7 @@ def materialize_lazy_patch(
             padding_mode=padding_mode,
             lazy=True,
         )(sample)
-    elif deformation_type == "nonlinear":
+    elif deformation_type in ("nonlinear", "nonlinear_single"):
         sample = BSplineFreeFormDeformationd(
             keys=["image"],
             control_points=deformation_parameters,

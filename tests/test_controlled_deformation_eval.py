@@ -23,6 +23,7 @@ from eval.registration.controlled_deformations import (
     locor_bending_energy,
     materialize_lazy_patch,
     sample_control_point_directions,
+    sample_single_control_point_directions,
 )
 from monai_npy.backend import ScipyLazyBackend
 
@@ -94,6 +95,17 @@ def test_locor_bending_energy_scales_quadratically():
     assert float(energy) > 0.0
     torch.testing.assert_close(doubled_energy, 4.0 * energy, rtol=1e-4, atol=1e-8)
     torch.testing.assert_close(inference_energy, energy)
+
+
+def test_single_control_point_grid_has_one_unit_midpoint_vector():
+    rng = np.random.default_rng(42)
+
+    directions = sample_single_control_point_directions(rng)
+    magnitudes = np.linalg.norm(directions, axis=0)
+
+    assert directions.shape == (3, 5, 5, 5)
+    assert np.count_nonzero(magnitudes) == 1
+    assert np.isclose(magnitudes[2, 2, 2], 1.0)
 
 
 def test_directed_linearity_rewards_linear_worsening_curve():
@@ -224,6 +236,12 @@ def test_controlled_deformation_hydra_defaults_are_native_and_lazy():
         7,
         8,
     ]
+    nonlinear_single_cfg = controlled_cfg.deformations.nonlinear_single
+    assert nonlinear_single_cfg.enabled is True
+    assert (
+        nonlinear_single_cfg.midpoint_offset_magnitudes_voxels
+        == controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels
+    )
     assert controlled_cfg.deformations.translation.padding_mode == "border"
 
 
@@ -356,6 +374,12 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
                     "interpolation_mode": "bilinear",
                     "padding_mode": "border",
                 },
+                "nonlinear_single": {
+                    "enabled": True,
+                    "midpoint_offset_magnitudes_voxels": [0, 0.5, 1],
+                    "interpolation_mode": "bilinear",
+                    "padding_mode": "border",
+                },
             },
             "quantification": {"monotonic_tolerance": 0.0},
             "visualization": {"max_samples": 1},
@@ -376,9 +400,14 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
         "translation",
         "rotation",
         "nonlinear",
+        "nonlinear_single",
     }
     assert (
         results["deformations"]["nonlinear"]["mean_endpoint_score_delta"] > 0.0
+    )
+    assert (
+        results["deformations"]["nonlinear_single"]["mean_endpoint_score_delta"]
+        > 0.0
     )
     assert (tmp_path / "results.json").exists()
     assert (tmp_path / "points.csv").exists()
@@ -391,6 +420,7 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
     assert (sample_dir / "translation_strengths.png").exists()
     assert (sample_dir / "rotation_strengths.png").exists()
     assert (sample_dir / "nonlinear_strengths.png").exists()
+    assert (sample_dir / "nonlinear_single_strengths.png").exists()
 
 
 def test_controlled_deformation_curve_strengths_are_evenly_spaced():

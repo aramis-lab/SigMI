@@ -30,6 +30,7 @@ CONTROLLED_DEFORMATION_METRICS = [
     "val/controlled_deformation_translation_fraction_monotonically_increasing",
     "val/controlled_deformation_rotation_fraction_monotonically_increasing",
     "val/controlled_deformation_nonlinear_fraction_monotonically_increasing",
+    "val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing",
 ]
 REGISTRATION_EVALUATED_METRIC = "val/registration_evaluated"
 CONTROLLED_DEFORMATION_EVALUATED_METRIC = (

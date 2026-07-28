@@ -58,6 +58,11 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         controlled_cfg.deformations.nonlinear.control_point_magnitudes_voxels
         == [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 7, 8]
     )
+    assert controlled_cfg.deformations.nonlinear_single.enabled is True
+    assert (
+        controlled_cfg.deformations.nonlinear_single.midpoint_offset_magnitudes_voxels
+        == [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 7, 8]
+    )
     assert cfg.eval.cbr.data.name == "synthetic"
     assert cfg.eval.km.data.name == "synthetic"
     assert cfg.eval.registration.data.name == "upenn-gbm"
@@ -327,6 +332,7 @@ def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
         "val/controlled_deformation_translation_fraction_monotonically_increasing",
         "val/controlled_deformation_rotation_fraction_monotonically_increasing",
         "val/controlled_deformation_nonlinear_fraction_monotonically_increasing",
+        "val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing",
     }.issubset(monitors)
 
     cfg.train.extensive_validation.registration.enabled = False
@@ -341,4 +347,5 @@ def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
         "val/controlled_deformation_translation_fraction_monotonically_increasing",
         "val/controlled_deformation_rotation_fraction_monotonically_increasing",
         "val/controlled_deformation_nonlinear_fraction_monotonically_increasing",
+        "val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing",
     } & disabled_monitors

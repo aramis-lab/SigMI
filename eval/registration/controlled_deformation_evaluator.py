@@ -23,6 +23,7 @@ from eval.registration.controlled_deformations import (
     locor_bending_energy,
     materialize_lazy_patch,
     sample_control_point_directions,
+    sample_single_control_point_directions,
 )
 from eval.registration.metrics import build_metric
 from utils.offline_logging import write_csv, write_json
@@ -251,7 +252,7 @@ def _evaluate_rotation(
     return rows, moving_patches
 
 
-def _evaluate_nonlinear(
+def _evaluate_nonlinear_curve(
     metric,
     fixed,
     baseline_moving,
@@ -260,18 +261,10 @@ def _evaluate_nonlinear(
     patch_size,
     spacing_xyz,
     cfg,
-    rng,
+    magnitudes,
+    directions,
+    deformation_type,
 ):
-    magnitudes = _strictly_increasing(
-        cfg.control_point_magnitudes_voxels,
-        "nonlinear",
-    )
-    control_grid_shape = tuple(int(v) for v in cfg.control_grid_shape)
-    assert len(control_grid_shape) == 3, "nonlinear control grid must be 3d"
-    assert all(v >= 4 for v in control_grid_shape), (
-        "cubic B-spline interpolation needs at least four control points per axis"
-    )
-    directions = sample_control_point_directions(control_grid_shape, rng)
     unit_displacement = dense_bspline_displacement(
         control_points=directions,
         spatial_shape=patch_size,
@@ -302,7 +295,7 @@ def _evaluate_nonlinear(
                 volume=moving_volume,
                 crop_start=crop_start,
                 patch_size=patch_size,
-                deformation_type="nonlinear",
+                deformation_type=deformation_type,
                 deformation_parameters=control_points,
                 interpolation_mode=cfg.interpolation_mode,
                 padding_mode=cfg.padding_mode,
@@ -329,12 +322,79 @@ def _evaluate_nonlinear(
                 "dense_displacement_max_voxels": dense_displacement_max,
                 "score": score,
                 "patch_count": patch_count,
-                "axis": "nonlinear",
+                "axis": deformation_type,
                 "direction_sign": 1.0,
             }
         )
         moving_patches.append(deformed_patch)
     return rows, moving_patches
+
+
+def _evaluate_nonlinear(
+    metric,
+    fixed,
+    baseline_moving,
+    moving_volume,
+    crop_start,
+    patch_size,
+    spacing_xyz,
+    cfg,
+    rng,
+):
+    control_grid_shape = tuple(int(v) for v in cfg.control_grid_shape)
+    assert len(control_grid_shape) == 3, "nonlinear control grid must be 3d"
+    assert all(v >= 4 for v in control_grid_shape), (
+        "cubic B-spline interpolation needs at least four control points per axis"
+    )
+    directions = sample_control_point_directions(control_grid_shape, rng)
+    magnitudes = _strictly_increasing(
+        cfg.control_point_magnitudes_voxels,
+        "nonlinear",
+    )
+    return _evaluate_nonlinear_curve(
+        metric=metric,
+        fixed=fixed,
+        baseline_moving=baseline_moving,
+        moving_volume=moving_volume,
+        crop_start=crop_start,
+        patch_size=patch_size,
+        spacing_xyz=spacing_xyz,
+        cfg=cfg,
+        magnitudes=magnitudes,
+        directions=directions,
+        deformation_type="nonlinear",
+    )
+
+
+def _evaluate_nonlinear_single(
+    metric,
+    fixed,
+    baseline_moving,
+    moving_volume,
+    crop_start,
+    patch_size,
+    spacing_xyz,
+    cfg,
+    rng,
+):
+    directions = sample_single_control_point_directions(rng)
+    magnitudes = _strictly_increasing(
+        cfg.midpoint_offset_magnitudes_voxels,
+        "nonlinear_single",
+    )
+    return _evaluate_nonlinear_curve(
+        metric=metric,
+        fixed=fixed,
+        baseline_moving=baseline_moving,
+        moving_volume=moving_volume,
+        crop_start=crop_start,
+        patch_size=patch_size,
+        spacing_xyz=spacing_xyz,
+        cfg=cfg,
+        magnitudes=magnitudes,
+        directions=directions,
+        deformation_type="nonlinear_single",
+    )
 
 
 def _enabled_evaluators(controlled_cfg):
@@ -349,6 +409,14 @@ def _enabled_evaluators(controlled_cfg):
     if deformation_cfg.nonlinear.enabled:
         evaluators.append(
             ("nonlinear", _evaluate_nonlinear, deformation_cfg.nonlinear)
+        )
+    if deformation_cfg.nonlinear_single.enabled:
+        evaluators.append(
+            (
+                "nonlinear_single",
+                _evaluate_nonlinear_single,
+                deformation_cfg.nonlinear_single,
+            )
         )
     assert evaluators, "at least one controlled deformation type must be enabled"
     return evaluators

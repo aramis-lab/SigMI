@@ -104,6 +104,9 @@ def test_local_curve_callback_writes_extensive_validation_comparisons(tmp_path):
                 "val/controlled_deformation_nonlinear_fraction_monotonically_increasing": (
                     torch.tensor(0.95)
                 ),
+                "val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing": (
+                    torch.tensor(0.9)
+                ),
             },
         },
     )()

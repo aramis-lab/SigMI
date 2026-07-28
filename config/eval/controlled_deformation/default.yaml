@@ -51,6 +51,14 @@ deformations:
     interpolation_mode: bilinear
     padding_mode: border
 
+  nonlinear_single:
+    enabled: true
+    # Uses a fixed 5x5x5 grid with only the midpoint coefficient displaced.
+    midpoint_offset_magnitudes_voxels:
+      [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 7, 8]
+    interpolation_mode: bilinear
+    padding_mode: border
+
 quantification:
   # Count a step as monotonic when loss does not decrease by more than this.
   monotonic_tolerance: 0.0

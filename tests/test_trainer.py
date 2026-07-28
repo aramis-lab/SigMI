@@ -563,6 +563,7 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
                     ("translation", 0.8),
                     ("rotation", 0.85),
                     ("nonlinear", 0.95),
+                    ("nonlinear_single", 0.9),
                 )
             }
         }
@@ -628,6 +629,10 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
     assert (
         logged["val/controlled_deformation_nonlinear_directed_linearity"][0]
         == 0.95
+    )
+    assert (
+        logged["val/controlled_deformation_nonlinear_single_directed_linearity"][0]
+        == 0.9
     )
 
     cfg.train.extensive_validation.registration.enabled = False

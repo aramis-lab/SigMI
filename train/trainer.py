@@ -185,7 +185,12 @@ class DiscriminatorTrainer(L.LightningModule):
         self.controlled_deformation_dataset = None
         self.latest_controlled_deformation_metrics = {
             f"{deformation_type}_{metric_name}": float("nan")
-            for deformation_type in ("translation", "rotation", "nonlinear")
+            for deformation_type in (
+                "translation",
+                "rotation",
+                "nonlinear",
+                "nonlinear_single",
+            )
             for metric_name in (
                 "directed_linearity",
                 "fraction_monotonically_increasing",

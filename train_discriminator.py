@@ -131,6 +131,9 @@ def _get_callbacks(cfg, out_dir):
         "val/controlled_deformation_nonlinear_fraction_monotonically_increasing": (
             cfg.train.extensive_validation.controlled_deformation.enabled
         ),
+        "val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing": (
+            cfg.train.extensive_validation.controlled_deformation.enabled
+        ),
     }
     checkpoint_callbacks = [
         ModelCheckpoint(
