@@ -11,8 +11,17 @@ visualization:
   step_indices: [0, 19, 39, 59, 79]
 
 dataset:
-  split: ${eval.split}
+  synthesize_moving_image: ${eval.registration.data.registration_integration.synthesize_moving_image}
+  split: ${oc.select:eval.registration.data.registration_integration.default_split,${eval.split}}
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
+
+evaluation:
+  format: ${eval.registration.data.registration_integration.evaluation_format}
+
+exports:
+  lumir_learn2reg_2025:
+    enabled: ${eval.registration.data.registration_integration.exports.lumir_learn2reg_2025}
+    output_dir: exports/lumir_learn2reg_2025
 
 wandb_tags: ["eval", "registration"]

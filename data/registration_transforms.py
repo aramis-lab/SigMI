@@ -25,6 +25,15 @@ def load_native_nifti_tensor(path):
     return _scale_to_unit_range(tensor).float(), spacing_xyz, nifti_affine
 
 
+def load_native_label_map(path):
+    """load one native label map without changing its integer labels."""
+    tensor, _, _ = _load_native_nifti(path)
+    assert torch.equal(tensor, tensor.round()), (
+        f"label map contains non-integer values: {path}"
+    )
+    return tensor.to(torch.int16)
+
+
 def load_foreground_mask(path):
     """load one canonical foreground-mask nifti at native voxel shape."""
     tensor, _, _ = _load_native_nifti(path)
@@ -60,6 +69,43 @@ def affine_grid_from_matrix(affine, spatial_size):
     flat = torch.cat([flat_xyz, torch.ones_like(flat_xyz[:, :1])], dim=1)
     warped = flat @ affine.t()
     return warped[:, :3].reshape(*grid.shape)
+
+
+def affine_to_voxel_displacement(affine, spatial_size):
+    """convert a normalized sampling affine to fixed-grid xyz voxel offsets."""
+    affine_grid = affine_grid_from_matrix(affine, spatial_size)
+    identity_grid = base_grid(
+        spatial_size,
+        device=affine.device,
+        dtype=affine.dtype,
+    )
+    normalized_displacement = affine_grid - identity_grid
+    d, h, w = (int(value) for value in spatial_size)
+    half_fov_xyz = normalized_displacement.new_tensor(
+        [(w - 1.0) / 2.0, (h - 1.0) / 2.0, (d - 1.0) / 2.0]
+    )
+    displacement_zyx_xyz = normalized_displacement * half_fov_xyz
+    return displacement_zyx_xyz.permute(3, 2, 1, 0).contiguous()
+
+
+def transform_points_with_voxel_displacement(points, displacement):
+    """apply a fixed-grid voxel displacement field to normalized xyz points."""
+    assert displacement.ndim == 4 and displacement.shape[0] == 3, (
+        "registration displacement must be shaped (3,x,y,z)"
+    )
+    points = torch.as_tensor(points, dtype=displacement.dtype)
+    displacement_zyx = displacement.permute(0, 3, 2, 1)[None]
+    point_grid = points.view(1, -1, 1, 1, 3)
+    sampled_voxel_displacement = F.grid_sample(
+        displacement_zyx,
+        point_grid,
+        mode="bilinear",
+        padding_mode="border",
+        align_corners=True,
+    )[0, :, :, 0, 0].t()
+    spatial_xyz = displacement.new_tensor(displacement.shape[1:])
+    half_fov_xyz = (spatial_xyz - 1.0) / 2.0
+    return points + sampled_voxel_displacement / half_fov_xyz
 
 
 def upsample_displacement(control_displacement, spatial_size):

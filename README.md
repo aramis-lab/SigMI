@@ -22,6 +22,36 @@ pixi run python -m utils.scripts.preprocess_remind
 pixi run python train_discriminator.py run.name=somerunname
 ```
 
+### LUMIR Learn2Reg 2025 registration
+
+Translate the official challenge JSON once after placing the data in
+`ds/lumir`:
+
+```bash
+pixi run python -m utils.scripts.convert_lumir_metadata
+```
+
+`config/data/lumir.yaml` treats that translated file as fixed metadata and
+never regenerates or repartitions it. The official `validation` pairs map to
+the registration framework's `test` split because these are the challenge
+evaluation cases. The downloadable `simplelabelsVal` maps provide coarse local
+Dice/HD95 checks; the leaderboard evaluates the same exported fields with
+hidden fine labels and landmarks.
+
+For example, inspect the resolved LUMIR/LoCoR registration config with:
+
+```bash
+pixi run python eval_registration.py \
+    --cfg job \
+    --package eval.registration \
+    run.name=reg_lumir_locor \
+    data@eval.registration.data=lumir \
+    +ablations/registration_benchmark=locor
+```
+
+The unzipped submission tree is written under
+`registration_eval/exports/lumir_learn2reg_2025/`. Zip it manually for upload.
+
 ### Run a script on slurm
 
 ```bash

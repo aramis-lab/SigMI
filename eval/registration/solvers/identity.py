@@ -1,5 +1,8 @@
 from eval.registration.solvers.interface import RegistrationSolver
-from data.registration_transforms import warp_image
+from data.registration_transforms import (
+    affine_to_voxel_displacement,
+    warp_image,
+)
 
 
 class IdentitySolver(RegistrationSolver):
@@ -12,6 +15,10 @@ class IdentitySolver(RegistrationSolver):
         loss, patch_count = metric.loss(sample["fixed"], warped)
         solution = {
             "affine": affine.detach().cpu(),
+            "displacement": affine_to_voxel_displacement(
+                affine,
+                sample["moving"].shape[2:],
+            ).detach().cpu(),
             "warped_moving": warped.detach().cpu(),
             "history": [{"step": 0, "loss": float(loss.detach().cpu())}],
             "debug_warped": [

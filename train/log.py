@@ -27,7 +27,14 @@ def _prepare_volume(volume):
     return out
 
 
-def _build_pair_figure(volume_1, volume_2, example_idx):
+def _build_pair_figure(
+    volume_1,
+    volume_2,
+    example_idx,
+    pair_type,
+    volume_1_deformed,
+    volume_2_deformed,
+):
     v1 = _prepare_volume(volume_1)
     v2 = _prepare_volume(volume_2)
 
@@ -59,10 +66,16 @@ def _build_pair_figure(volume_1, volume_2, example_idx):
             ax.set_ylabel(axis_labels[col_idx][1], fontsize=8)
             ax.tick_params(labelsize=7)
             if col_idx == 0:
+                volume_deformed = (
+                    volume_1_deformed if row_idx == 0 else volume_2_deformed
+                )
+                volume_label = f"Volume {row_idx + 1}"
+                if volume_deformed:
+                    volume_label = f"{volume_label} (deformed)"
                 ax.text(
                     -0.35,
                     0.5,
-                    "Volume 1" if row_idx == 0 else "Volume 2",
+                    volume_label,
                     transform=ax.transAxes,
                     rotation=90,
                     va="center",
@@ -71,7 +84,8 @@ def _build_pair_figure(volume_1, volume_2, example_idx):
                     fontweight="bold",
                 )
 
-    fig.suptitle(f"Volume Pair {example_idx}", fontsize=12)
+    pair_type_label = pair_type.replace("_", " ").title()
+    fig.suptitle(f"Volume Pair {example_idx}: {pair_type_label}", fontsize=12)
     fig.tight_layout()
     return fig
 
@@ -94,6 +108,17 @@ def _deformation_info(batch, idx):
         return sigma, None
     assert key_idx in (0, 1), f"Unexpected deformed key index: {key_idx}"
     return sigma, ("c1", "c2")[key_idx]
+
+
+def _pair_type(label, idx_1, idx_2):
+    """name the pair from its training label and construction path."""
+    assert label in (0.0, 1.0), f"Expected binary pair label, got {label}"
+    if label == 1.0:
+        assert idx_1 == idx_2, "positive pairs must use matching batch indices"
+        return "positive"
+    if idx_1 == idx_2:
+        return "deformed_negative"
+    return "negative"
 
 
 def log_batch_viz(
@@ -167,10 +192,6 @@ def log_batch_viz(
         idx_1 = int(indices_1[pair_idx].item())
         idx_2 = int(indices_2[pair_idx].item())
         pair_id = f"pair_{row_idx:02d}"
-        pair_type = "positive" if idx_1 == idx_2 else "negative"
-
-        fig = _build_pair_figure(c1_batch[idx_1], c2_batch[idx_2], row_idx)
-        image = wandb.Image(fig) if wandb_run is not None else None
 
         sample_id_1 = int(ids[idx_1].item()) if ids is not None else None
         sample_id_2 = int(ids[idx_2].item()) if ids is not None else None
@@ -188,6 +209,24 @@ def log_batch_viz(
         deform_sigma_2, deformed_side_2 = _deformation_info(batch, idx_2)
         volume_1_deformed = deformed_side_1 == "c1"
         volume_2_deformed = deformed_side_2 == "c2"
+        label = metrics["label"][pair_idx]
+        assert isinstance(label, torch.Tensor), "Expected tensor pair labels"
+        assert label.numel() == 1, "Pair labels must be scalar"
+        pair_type = _pair_type(
+            float(label.detach().cpu().item()),
+            idx_1,
+            idx_2,
+        )
+
+        fig = _build_pair_figure(
+            c1_batch[idx_1],
+            c2_batch[idx_2],
+            row_idx,
+            pair_type,
+            volume_1_deformed,
+            volume_2_deformed,
+        )
+        image = wandb.Image(fig) if wandb_run is not None else None
 
         row = [
             pair_id,

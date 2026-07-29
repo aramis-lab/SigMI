@@ -215,6 +215,14 @@ def create_metadata(data_cfg, seed, metadata_path=None):
 def ensure_metadata(data_cfg, seed):
     """load dataset metadata, creating the configured split index when needed."""
     path = Path(data_cfg.metadata.file)
+    if not data_cfg.metadata.generate:
+        assert not data_cfg.metadata.force_overwrite, (
+            "fixed metadata cannot enable force_overwrite"
+        )
+        assert path.exists(), (
+            f"fixed metadata does not exist: {path}; run its explicit converter"
+        )
+        return json.loads(path.read_text())
     lock_path = path.parent / f"{path.name}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(lock_path):

@@ -2,21 +2,27 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 from eval.registration import evaluator
-from eval.registration.evaluator import _aggregate
+from eval.registration.evaluations import landmark_tre
+from eval.registration.evaluator import _aggregate_runtime
+
+
+OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
 def test_standalone_deepmi_defaults_to_jitter_but_training_validation_uses_full():
     config_dir = Path(__file__).parents[1] / "config"
     eval_metric_cfg = OmegaConf.load(config_dir / "eval/registration/metric/deepmi.yaml")
     train_cfg = OmegaConf.load(config_dir / "train/base.yaml")
+    training_registration_cfg = train_cfg.extensive_validation.registration
 
     assert eval_metric_cfg.sliding_window.sampling_mode == "jitter"
-    assert train_cfg.registration.metric.sliding_window.sampling_mode == "full"
+    assert training_registration_cfg.metric.sliding_window.sampling_mode == "full"
 
 
 def test_registration_eval_defaults_to_upenn():
@@ -87,7 +93,10 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
         },
     ]
 
-    results = _aggregate(rows)
+    results = {
+        **_aggregate_runtime(rows),
+        **landmark_tre.aggregate(rows),
+    }
 
     assert results["num_samples"] == 2
     assert results["initial_tre_mean_mm"] == 12.0
@@ -102,6 +111,17 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
     assert results["macro_mean_original_resolution_patch_count"] == 12.0
 
 
+def test_landmark_tre_evaluation_requires_landmarks():
+    with pytest.raises(
+        AssertionError,
+        match="requires reference_landmarks",
+    ):
+        landmark_tre.evaluate(
+            sample={},
+            displacement=torch.zeros((3, 2, 2, 2)),
+        )
+
+
 class _Dataset:
     def __init__(self, path, selection_cfg):
         _ = path, selection_cfg
@@ -111,6 +131,7 @@ class _Dataset:
                 "orig_id": "orig_0",
                 "category": "test",
                 "transform_type": "deformable",
+                "fixed": torch.zeros((1, 1, 2, 2, 2)),
                 "initial_affine": "initial",
             },
             {
@@ -118,6 +139,7 @@ class _Dataset:
                 "orig_id": "orig_1",
                 "category": "test",
                 "transform_type": "deformable",
+                "fixed": torch.zeros((1, 1, 2, 2, 2)),
                 "initial_affine": "initial",
             },
         ]
@@ -136,6 +158,7 @@ class _Solver:
         _ = metric, sample, sample_dir
         return {
             "affine": "registered",
+            "displacement": torch.ones((3, 2, 2, 2)),
             "warped_moving": None,
             "history": [{"step": 0, "loss": 1.0}],
             "debug_warped": [],
@@ -151,7 +174,17 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         metric=SimpleNamespace(name="test_metric"),
         solver=SimpleNamespace(name="test_solver"),
         visualization=SimpleNamespace(max_samples=1),
+        evaluation=SimpleNamespace(format="landmark_tre"),
+        exports=OmegaConf.create(
+            {
+                "lumir_learn2reg_2025": {
+                    "enabled": False,
+                    "output_dir": "exports/lumir_learn2reg_2025",
+                }
+            }
+        ),
         dataset=SimpleNamespace(
+            synthesize_moving_image=True,
             split="val",
             transform_types=["deformable"],
             n_samples=None,
@@ -162,11 +195,13 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     model = torch.nn.Linear(1, 1)
     model.train()
     times = iter([10.0, 12.0, 20.0, 25.0])
-    monkeypatch.setattr(evaluator, "RegistrationManifestDataset", _Dataset)
     monkeypatch.setattr(
         evaluator,
-        "ensure_registration_dataset",
-        lambda data_cfg, seed, split: tmp_path,
+        "RegistrationDataset",
+        lambda data_cfg, selection_cfg, seed: _Dataset(
+            tmp_path,
+            selection_cfg,
+        ),
     )
     monkeypatch.setattr(evaluator, "build_metric", lambda metric_cfg, model: metric)
     monkeypatch.setattr(
@@ -177,10 +212,14 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     monkeypatch.setattr(evaluator, "perf_counter", lambda: next(times))
     monkeypatch.setattr(
         evaluator,
-        "evaluate_solution",
-        lambda sample, affine: {
-            "tre_mean_mm": 4.0 if affine == "initial" else 2.0,
-            "tre_median_mm": 3.0 if affine == "initial" else 1.0,
+        "evaluate_registration",
+        lambda evaluation_format, sample, displacement: {
+            "initial_tre_mean_mm": 4.0,
+            "initial_tre_median_mm": 3.0,
+            "tre_mean_mm": 2.0,
+            "tre_median_mm": 1.0,
+            "tre_mean_improvement_mm": 2.0,
+            "tre_median_improvement_mm": 2.0,
             "n_landmarks": 1,
         },
     )

@@ -1,0 +1,42 @@
+defaults:
+  - base
+  - _self_
+
+name: lumir
+
+root_dir: ${project_root}/ds/lumir
+
+metadata:
+  # produced explicitly by utils.scripts.convert_lumir_metadata
+  file: ${project_root}/ds/lumir/dataset_metadata.json
+  generate: false
+  force_overwrite: false
+
+registration_integration:
+  synthesize_moving_image: false
+  evaluation_format: lumir_learn2reg_2025
+  default_split: test
+  exports:
+    lumir_learn2reg_2025: true
+
+preprocessing:
+  foreground_mask:
+    source_key: simple_labels
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+modalities:
+  - name: t1
+    code: "0000"
+    mask_format: none
+  - name: simple_labels
+    code: null
+    mask_format: nonzero_labelmap
+
+limit_samples:
+  train: null
+  val: null
+  test: null

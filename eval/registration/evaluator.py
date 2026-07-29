@@ -5,11 +5,14 @@ from time import perf_counter
 import torch
 from tqdm import tqdm
 
-from data.registration import ensure_registration_dataset
-from eval.registration.datasets import RegistrationManifestDataset
+from eval.registration.datasets import RegistrationDataset
+from eval.registration.evaluations import (
+    aggregate_registration_metrics,
+    evaluate_registration,
+)
+from eval.registration.exports import export_registration_solution
 from eval.registration.metrics import build_metric
 from eval.registration.solvers import build_solver
-from data.registration_transforms import transform_points, tre_mm
 from eval.registration.visualization import (
     save_loss_curve,
     save_registration_slice,
@@ -34,51 +37,44 @@ def _validate_debug_warped(debug_warped):
         assert "warped_moving" in row, "registration debug rows must include warped_moving"
 
 
-def evaluate_solution(sample, affine):
-    if "estimated_landmarks" in sample:
-        estimated = sample["estimated_landmarks"]
-    else:
-        estimated = transform_points(sample["reference_landmarks"], affine)
-    target = sample["target_landmarks"]
-    tre = tre_mm(
-        estimated_points=estimated,
-        target_points=target,
-        spacing_xyz=sample["spacing_xyz"],
-        spatial_size=sample["fixed"].shape[2:],
+def _validate_displacement(displacement, fixed_spatial_size):
+    assert isinstance(displacement, torch.Tensor), (
+        "registration displacement must be a tensor"
     )
-    return {
-        "tre_mean_mm": float(tre.mean().item()),
-        "tre_median_mm": float(tre.median().item()),
-        "n_landmarks": int(tre.numel()),
-    }
+    assert displacement.dtype == torch.float32, (
+        "registration displacement must use float32"
+    )
+    assert displacement.device.type == "cpu", (
+        "registration displacement must be on CPU"
+    )
+    assert displacement.ndim == 4 and displacement.shape[0] == 3, (
+        "registration displacement must be shaped (3,x,y,z)"
+    )
+    expected_shape = (
+        3,
+        int(fixed_spatial_size[2]),
+        int(fixed_spatial_size[1]),
+        int(fixed_spatial_size[0]),
+    )
+    assert tuple(displacement.shape) == expected_shape, (
+        f"registration displacement shape must match the fixed image: "
+        f"expected={expected_shape}, actual={tuple(displacement.shape)}"
+    )
 
 
-def _aggregate(rows):
+def _aggregate_runtime(rows):
     assert len(rows) > 0, "registration eval needs at least one sample"
     registration_runtimes = [row["registration_runtime_seconds"] for row in rows]
-    results = {
+    patch_counts = [row["mean_original_resolution_patch_count"] for row in rows]
+    return {
         "num_samples": len(rows),
-        "initial_tre_mean_mm": sum(row["initial_tre_mean_mm"] for row in rows)
-        / len(rows),
-        "initial_tre_median_mm": sum(row["initial_tre_median_mm"] for row in rows)
-        / len(rows),
-        "tre_mean_mm": sum(row["tre_mean_mm"] for row in rows) / len(rows),
-        "tre_median_mm": sum(row["tre_median_mm"] for row in rows) / len(rows),
-        "tre_mean_improvement_mm": sum(row["tre_mean_improvement_mm"] for row in rows)
-        / len(rows),
-        "tre_median_improvement_mm": sum(
-            row["tre_median_improvement_mm"] for row in rows
-        )
-        / len(rows),
         "registration_runtime_mean_seconds": sum(registration_runtimes) / len(rows),
         "registration_runtime_median_seconds": median(registration_runtimes),
         "registration_runtime_total_seconds": sum(registration_runtimes),
+        "macro_mean_original_resolution_patch_count": (
+            sum(patch_counts) / len(patch_counts)
+        ),
     }
-    patch_counts = [row["mean_original_resolution_patch_count"] for row in rows]
-    results["macro_mean_original_resolution_patch_count"] = sum(
-        patch_counts
-    ) / len(patch_counts)
-    return results
 
 
 def _synchronize_registration_device(device):
@@ -116,12 +112,11 @@ def _run_registration_eval(
     model,
     output_dir,
 ):
-    dataset_path = ensure_registration_dataset(
-        data_cfg,
+    dataset = RegistrationDataset(
+        data_cfg=data_cfg,
+        selection_cfg=registration_cfg.dataset,
         seed=seed,
-        split=registration_cfg.dataset.split,
     )
-    dataset = RegistrationManifestDataset(dataset_path, registration_cfg.dataset)
     model_state = _prepare_registration_model(model)
     metric = build_metric(registration_cfg.metric, model=model)
     solver = build_solver(registration_cfg=registration_cfg, device=device)
@@ -154,6 +149,10 @@ def _run_registration_eval(
         debug_warped = solution["debug_warped"]
         _validate_history(history)
         _validate_debug_warped(debug_warped)
+        _validate_displacement(
+            solution["displacement"],
+            sample["fixed"].shape[2:],
+        )
         logger.info(
             f"Registration loss sample={sample['sample_id']} "
             f"progress={sample_index + 1}/{len(dataset)} "
@@ -163,14 +162,6 @@ def _run_registration_eval(
             f"mean_original_resolution_patch_count="
             f"{solution['mean_original_resolution_patch_count']:.3f}"
         )
-        metric_sample = dict(sample)
-        if "estimated_landmarks" in solution:
-            metric_sample["estimated_landmarks"] = solution["estimated_landmarks"]
-        initial_metrics = evaluate_solution(
-            sample=sample,
-            affine=sample["initial_affine"],
-        )
-        metrics = evaluate_solution(sample=metric_sample, affine=solution["affine"])
         row = {
             "sample_id": sample["sample_id"],
             "orig_id": sample["orig_id"],
@@ -179,21 +170,27 @@ def _run_registration_eval(
             "metric": metric.name,
             "solver": solver.name,
             "registration_runtime_seconds": registration_runtime_seconds,
-            "initial_tre_mean_mm": initial_metrics["tre_mean_mm"],
-            "initial_tre_median_mm": initial_metrics["tre_median_mm"],
-            **metrics,
-            "tre_mean_improvement_mm": initial_metrics["tre_mean_mm"]
-            - metrics["tre_mean_mm"],
-            "tre_median_improvement_mm": initial_metrics["tre_median_mm"]
-            - metrics["tre_median_mm"],
             "final_loss": solution["history"][-1]["loss"],
             "mean_original_resolution_patch_count": solution[
                 "mean_original_resolution_patch_count"
             ],
         }
+        row.update(
+            evaluate_registration(
+                evaluation_format=registration_cfg.evaluation.format,
+                sample=sample,
+                displacement=solution["displacement"],
+            )
+        )
         rows.append(row)
         if local_dir is not None:
             write_json(local_dir / "metrics" / f"{sample_id}.json", row)
+            export_registration_solution(
+                exports_cfg=registration_cfg.exports,
+                artifact_dir=local_dir,
+                sample=sample,
+                solution=solution,
+            )
 
         if visualization_dir is not None:
             write_json(visualization_dir / "metrics.json", row)
@@ -213,14 +210,14 @@ def _run_registration_eval(
             )
             write_json(visualization_dir / "history.json", solution["history"])
 
-    results = _aggregate(rows)
-    logger.info(
-        f"Registration summary samples={results['num_samples']} "
-        f"tre_mean_mm={results['tre_mean_mm']:.6f} "
-        f"runtime_mean_seconds={results['registration_runtime_mean_seconds']:.3f} "
-        f"macro_mean_original_resolution_patch_count="
-        f"{results['macro_mean_original_resolution_patch_count']:.3f}"
-    )
+    results = {
+        **_aggregate_runtime(rows),
+        **aggregate_registration_metrics(
+            evaluation_format=registration_cfg.evaluation.format,
+            rows=rows,
+        ),
+    }
+    logger.info(f"Registration summary: {results}")
     if local_dir is not None:
         write_json(local_dir / "results.json", results)
         write_json(

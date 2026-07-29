@@ -2,6 +2,15 @@ backend:
   scipy_lazy: true
   resolve_io: full # mmap | z_slab | full
 
+metadata:
+  generate: true
+
+registration_integration:
+  synthesize_moving_image: true
+  evaluation_format: landmark_tre
+  exports:
+    lumir_learn2reg_2025: false
+
 sample_variants:
   enabled: false
 

@@ -1159,6 +1159,7 @@ def test_ensure_metadata_rechecks_cache_after_acquiring_lock(tmp_path, monkeypat
         {
             "metadata": {
                 "file": str(metadata_path),
+                "generate": True,
                 "force_overwrite": False,
             }
         }
@@ -1168,6 +1169,28 @@ def test_ensure_metadata_rechecks_cache_after_acquiring_lock(tmp_path, monkeypat
 
     assert metadata == expected
     assert captured["lock_path"] == tmp_path / "metadata.json.lock"
+
+
+def test_fixed_metadata_is_loaded_without_generation(tmp_path, monkeypatch):
+    metadata_path = tmp_path / "metadata.json"
+    expected = {"source": "fixed"}
+    metadata_path.write_text(json.dumps(expected))
+
+    def fail_create_metadata(data_cfg, seed, metadata_path=None):
+        raise AssertionError("fixed metadata must never be generated")
+
+    monkeypatch.setattr("data.dataset.create_metadata", fail_create_metadata)
+    cfg = OmegaConf.create(
+        {
+            "metadata": {
+                "file": str(metadata_path),
+                "generate": False,
+                "force_overwrite": False,
+            }
+        }
+    )
+
+    assert ensure_metadata(cfg, seed=42) == expected
 
 
 def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypatch):

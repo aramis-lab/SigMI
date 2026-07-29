@@ -49,7 +49,11 @@ def test_foreground_masking_is_shared_by_persistent_and_nifti_interfaces(tmp_pat
     data_cfg = OmegaConf.create(
         {
             "root_dir": str(tmp_path),
-            "metadata": {"file": str(metadata_path), "force_overwrite": False},
+            "metadata": {
+                "file": str(metadata_path),
+                "generate": False,
+                "force_overwrite": False,
+            },
             "cache": {"dir": str(tmp_path / "cache"), "force_rebuild": False},
             "materialization": {
                 "output_dir": str(tmp_path / "materialized"),

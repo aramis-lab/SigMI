@@ -14,5 +14,8 @@ class RegistrationSolver:
         `step` and `warped_moving`, for configured optimization-step snapshots.
         `mean_original_resolution_patch_count` reports the mean patch count
         returned by metric calls in the solver's full-resolution stage.
+        `displacement` is a CPU float32 fixed-grid sampling displacement in
+        voxel units, shaped (3,x,y,z), with channels ordered x, y, z.
+        evaluators and exporters use this as the canonical transform output.
         """
         raise NotImplementedError

@@ -145,9 +145,18 @@ extensive_validation:
     artifact_dir: registration
 
     dataset:
+      synthesize_moving_image: ${train.extensive_validation.registration.data.registration_integration.synthesize_moving_image}
       split: val
       transform_types: ["deformable"]
       n_samples: 10
+
+    evaluation:
+      format: ${train.extensive_validation.registration.data.registration_integration.evaluation_format}
+
+    exports:
+      lumir_learn2reg_2025:
+        enabled: ${train.extensive_validation.registration.data.registration_integration.exports.lumir_learn2reg_2025}
+        output_dir: exports/lumir_learn2reg_2025
 
     metric:
       loss_mode: sliding_window

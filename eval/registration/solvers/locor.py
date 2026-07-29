@@ -21,7 +21,6 @@ from torch.optim import Adam
 from tqdm import tqdm
 
 from eval.registration.locor_adapter import (
-    landmarks_from_locor_displacement,
     locor_values_to_project_tensor,
     project_tensor_to_locor_values,
 )
@@ -124,13 +123,9 @@ class LocorSolver(RegistrationSolver):
         displacement = deformation_to_moving.sample(
             data_format=DataFormat.voxel_displacements()
         ).generate_values()
-        estimated_landmarks = _landmarks_from_displacement(
-            reference_landmarks=sample["reference_landmarks"],
-            displacement=displacement,
-        )
         solution = {
             "affine": sample["initial_affine"].clone(),
-            "estimated_landmarks": estimated_landmarks,
+            "displacement": displacement[0].detach().cpu().float(),
             "warped_moving": warped_moving,
             "history": history,
             "debug_warped": debug_warped,
@@ -594,10 +589,6 @@ def _tensor_to_locor_volume(tensor, spacing_xyz):
 
 def _locor_values_to_tensor(values):
     return locor_values_to_project_tensor(values)
-
-
-def _landmarks_from_displacement(reference_landmarks, displacement):
-    return landmarks_from_locor_displacement(reference_landmarks, displacement)
 
 
 def _build_parameters(solver_cfg, reference, moving):
