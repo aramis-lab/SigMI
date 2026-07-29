@@ -1,0 +1,14 @@
+# @package _global_
+
+defaults:
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: locor
+
+eval:
+  registration:
+    metric:
+      loss_mode: sliding_window
+      embedding_score: cosine
+      sliding_window:
+        stride: [24, 24, 24]
+        sampling_mode: jitter
