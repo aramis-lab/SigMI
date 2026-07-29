@@ -152,6 +152,7 @@ extensive_validation:
 
     evaluation:
       format: ${train.extensive_validation.registration.data.registration_integration.evaluation_format}
+      skip_missing_annotations: ${train.extensive_validation.registration.data.registration_integration.skip_missing_annotations}
 
     exports:
       lumir_learn2reg_2025:

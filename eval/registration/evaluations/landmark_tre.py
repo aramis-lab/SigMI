@@ -5,6 +5,11 @@ from data.registration_transforms import (
     tre_mm,
 )
 
+REQUIRED_SAMPLE_KEYS = (
+    "reference_landmarks",
+    "target_landmarks",
+)
+
 
 def _tre_metrics(sample, displacement):
     assert "reference_landmarks" in sample, (

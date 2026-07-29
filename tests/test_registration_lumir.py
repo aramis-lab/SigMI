@@ -100,6 +100,7 @@ def test_lumir_config_uses_fixed_test_pairs_metrics_and_export():
     assert registration_cfg.dataset.synthesize_moving_image is False
     assert registration_cfg.dataset.split == "test"
     assert registration_cfg.evaluation.format == "lumir_learn2reg_2025"
+    assert registration_cfg.evaluation.skip_missing_annotations is True
     assert registration_cfg.exports.lumir_learn2reg_2025.enabled is True
     assert "registration" not in registration_cfg.data
 

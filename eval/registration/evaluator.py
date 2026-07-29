@@ -9,6 +9,7 @@ from eval.registration.datasets import RegistrationDataset
 from eval.registration.evaluations import (
     aggregate_registration_metrics,
     evaluate_registration,
+    missing_registration_annotations,
 )
 from eval.registration.exports import export_registration_solution
 from eval.registration.metrics import build_metric
@@ -73,6 +74,38 @@ def _aggregate_runtime(rows):
         "registration_runtime_total_seconds": sum(registration_runtimes),
         "macro_mean_original_resolution_patch_count": (
             sum(patch_counts) / len(patch_counts)
+        ),
+    }
+
+
+def _evaluate_registration_metrics(evaluation_cfg, sample, displacement):
+    missing_annotations = missing_registration_annotations(
+        evaluation_format=evaluation_cfg.format,
+        sample=sample,
+    )
+    if len(missing_annotations) > 0:
+        assert evaluation_cfg.skip_missing_annotations, (
+            f"registration evaluation is missing required annotations: "
+            f"format={evaluation_cfg.format}, "
+            f"sample_id={sample['sample_id']}, "
+            f"missing={missing_annotations}"
+        )
+        logger.info(
+            f"Skipping local registration metrics sample={sample['sample_id']} "
+            f"format={evaluation_cfg.format} "
+            f"missing_annotations={missing_annotations}"
+        )
+        return {
+            "local_metrics_computed": False,
+            "missing_evaluation_annotations": missing_annotations,
+        }
+    return {
+        "local_metrics_computed": True,
+        "missing_evaluation_annotations": [],
+        **evaluate_registration(
+            evaluation_format=evaluation_cfg.format,
+            sample=sample,
+            displacement=displacement,
         ),
     }
 
@@ -176,8 +209,8 @@ def _run_registration_eval(
             ],
         }
         row.update(
-            evaluate_registration(
-                evaluation_format=registration_cfg.evaluation.format,
+            _evaluate_registration_metrics(
+                evaluation_cfg=registration_cfg.evaluation,
                 sample=sample,
                 displacement=solution["displacement"],
             )
@@ -210,13 +243,22 @@ def _run_registration_eval(
             )
             write_json(visualization_dir / "history.json", solution["history"])
 
+    evaluated_rows = [
+        row for row in rows
+        if row["local_metrics_computed"]
+    ]
     results = {
         **_aggregate_runtime(rows),
-        **aggregate_registration_metrics(
-            evaluation_format=registration_cfg.evaluation.format,
-            rows=rows,
-        ),
+        "num_local_metric_samples": len(evaluated_rows),
+        "num_skipped_local_metric_samples": len(rows) - len(evaluated_rows),
     }
+    if len(evaluated_rows) > 0:
+        results.update(
+            aggregate_registration_metrics(
+                evaluation_format=registration_cfg.evaluation.format,
+                rows=evaluated_rows,
+            )
+        )
     logger.info(f"Registration summary: {results}")
     if local_dir is not None:
         write_json(local_dir / "results.json", results)
@@ -224,7 +266,14 @@ def _run_registration_eval(
             local_dir / "scalars.json",
             {f"eval_registration/{k}": v for k, v in results.items()},
         )
-        write_csv(local_dir / "sample_metrics.csv", rows, columns=list(rows[0].keys()))
+        columns = list(
+            dict.fromkeys(
+                key
+                for row in rows
+                for key in row
+            )
+        )
+        write_csv(local_dir / "sample_metrics.csv", rows, columns=columns)
     _restore_registration_model(model, model_state)
     return results
 

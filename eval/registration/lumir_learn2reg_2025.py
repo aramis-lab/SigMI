@@ -11,6 +11,11 @@ from eval.registration.lumir_learn2reg_2025_upstream.surface_distance import (
     compute_surface_distances,
 )
 
+REQUIRED_SAMPLE_KEYS = (
+    "fixed_label_map",
+    "moving_label_map",
+)
+
 
 def _label_map_xyz(label_map):
     assert label_map.ndim == 5 and label_map.shape[:2] == (1, 1), (

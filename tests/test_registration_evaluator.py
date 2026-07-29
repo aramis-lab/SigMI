@@ -35,6 +35,7 @@ def test_registration_eval_defaults_to_upenn():
     assert cfg.eval.registration.data.registration.output_dir.endswith(
         "/ds/registration/upenn-gbm"
     )
+    assert cfg.eval.registration.evaluation.skip_missing_annotations is False
     assert (
         cfg.eval.registration.data.preprocessing.foreground_mask.apply_to_images
         is False
@@ -132,6 +133,8 @@ class _Dataset:
                 "category": "test",
                 "transform_type": "deformable",
                 "fixed": torch.zeros((1, 1, 2, 2, 2)),
+                "reference_landmarks": torch.zeros((1, 3)),
+                "target_landmarks": torch.zeros((1, 3)),
                 "initial_affine": "initial",
             },
             {
@@ -174,7 +177,10 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         metric=SimpleNamespace(name="test_metric"),
         solver=SimpleNamespace(name="test_solver"),
         visualization=SimpleNamespace(max_samples=1),
-        evaluation=SimpleNamespace(format="landmark_tre"),
+        evaluation=SimpleNamespace(
+            format="landmark_tre",
+            skip_missing_annotations=True,
+        ),
         exports=OmegaConf.create(
             {
                 "lumir_learn2reg_2025": {
@@ -236,6 +242,14 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     monkeypatch.setattr(evaluator, "save_registration_slice", save_marker)
     monkeypatch.setattr(evaluator, "save_loss_curve", save_marker)
     monkeypatch.setattr(evaluator, "save_step_slices", save_step_marker)
+    exported_sample_ids = []
+    monkeypatch.setattr(
+        evaluator,
+        "export_registration_solution",
+        lambda exports_cfg, artifact_dir, sample, solution: (
+            exported_sample_ids.append(sample["sample_id"])
+        ),
+    )
 
     results = evaluator.run_registration_eval(
         registration_cfg=registration_cfg,
@@ -254,6 +268,17 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
             metrics = json.load(f)
         assert metrics["registration_runtime_seconds"] == runtime
         assert metrics["mean_original_resolution_patch_count"] == 12.0
+    assert json.loads(
+        (registration_dir / "metrics" / "sample_0.json").read_text()
+    )["local_metrics_computed"] is True
+    skipped_metrics = json.loads(
+        (registration_dir / "metrics" / "sample_1.json").read_text()
+    )
+    assert skipped_metrics["local_metrics_computed"] is False
+    assert skipped_metrics["missing_evaluation_annotations"] == [
+        "reference_landmarks",
+        "target_landmarks",
+    ]
     visualization_dir = registration_dir / "visualizations" / "sample_0"
     assert json.loads((visualization_dir / "metrics.json").read_text()) == json.loads(
         (registration_dir / "metrics" / "sample_0.json").read_text()
@@ -266,5 +291,23 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
     assert results["macro_mean_original_resolution_patch_count"] == 12.0
+    assert results["num_local_metric_samples"] == 1
+    assert results["num_skipped_local_metric_samples"] == 1
+    assert exported_sample_ids == ["sample_0", "sample_1"]
     assert model.training
     assert all(parameter.requires_grad for parameter in model.parameters())
+
+
+def test_registration_eval_rejects_missing_annotations_by_default():
+    with pytest.raises(
+        AssertionError,
+        match="missing required annotations",
+    ):
+        evaluator._evaluate_registration_metrics(
+            evaluation_cfg=SimpleNamespace(
+                format="lumir_learn2reg_2025",
+                skip_missing_annotations=False,
+            ),
+            sample={"sample_id": "missing_labels"},
+            displacement=torch.zeros((3, 2, 2, 2)),
+        )

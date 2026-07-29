@@ -18,6 +18,7 @@ dataset:
 
 evaluation:
   format: ${eval.registration.data.registration_integration.evaluation_format}
+  skip_missing_annotations: ${eval.registration.data.registration_integration.skip_missing_annotations}
 
 exports:
   lumir_learn2reg_2025:

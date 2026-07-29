@@ -15,6 +15,7 @@ metadata:
 registration_integration:
   synthesize_moving_image: false
   evaluation_format: lumir_learn2reg_2025
+  skip_missing_annotations: true
   default_split: test
   exports:
     lumir_learn2reg_2025: true
