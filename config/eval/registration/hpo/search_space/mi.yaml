@@ -5,6 +5,7 @@ method:
   supported: false
   reason: MI registration metric is not implemented
 
+# taken from locor repository
 search_space:
   regularization_weight:
     path: eval.registration.solver.regularization_base_weight
@@ -36,5 +37,3 @@ search_space:
     low: 0.0
     high: 0.05
     log: false
-
-fixed_parameters: {}

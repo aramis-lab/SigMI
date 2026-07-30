@@ -5,6 +5,7 @@ method:
   supported: false
   reason: MIND-SSC registration metric is not implemented
 
+# taken from locor repository
 search_space:
   regularization_weight:
     path: eval.registration.solver.regularization_base_weight
@@ -24,5 +25,3 @@ search_space:
     low: 1.0e-3
     high: 1.0e-1
     log: true
-
-fixed_parameters: {}

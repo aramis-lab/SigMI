@@ -207,6 +207,35 @@ def test_deepmi_hpo_profile_is_jittered_sliding_window_only():
     assert decoded["sliding_window_stride"] == [24, 24, 24]
 
 
+def test_hpo_preserves_resolved_values_outside_search_space():
+    cfg = _compose_profile("deepmi")
+    hpo_cfg = cfg.eval.registration.hpo
+    cfg.eval.registration.metric.embedding_score = "p_joint"
+    cfg.eval.registration.metric.loss_mode = "random_patches"
+    cfg.eval.registration.metric.sliding_window.sampling_mode = "cyclic_offset"
+    cfg.eval.registration.metric.sliding_window.include_edge_patches = False
+    parameters = {
+        "regularization_weight": 12.0,
+        "affine_learning_rate": 0.02,
+        "base_dense_learning_rate": 0.03,
+        "sliding_window_stride": [16, 16, 16],
+    }
+
+    configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
+
+    assert "fixed_parameters" not in hpo_cfg
+    assert configured.eval.registration.metric.embedding_score == "p_joint"
+    assert configured.eval.registration.metric.loss_mode == "random_patches"
+    assert (
+        configured.eval.registration.metric.sliding_window.sampling_mode
+        == "cyclic_offset"
+    )
+    assert (
+        configured.eval.registration.metric.sliding_window.include_edge_patches
+        is False
+    )
+
+
 def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
     search_space = {
         "continuous": FloatDistribution(1.0e-3, 1.0e-1, log=True),

@@ -87,14 +87,8 @@ def _set_existing_path(cfg, path, value):
 
 
 def apply_hpo_parameters(cfg, hpo_cfg, parameters):
-    """apply one sampled method configuration through explicit Hydra paths."""
+    """apply sampled values over the resolved Hydra configuration."""
     configured = _copy_config(cfg)
-    for parameter_cfg in hpo_cfg.fixed_parameters.values():
-        _set_existing_path(
-            configured,
-            str(parameter_cfg.path),
-            parameter_cfg.value,
-        )
     assert set(parameters) == set(hpo_cfg.search_space), (
         f"sampled parameters do not match the configured search space: "
         f"sampled={sorted(parameters)}, configured={sorted(hpo_cfg.search_space)}"
@@ -311,8 +305,6 @@ def _selected_overrides(hpo_cfg, selected):
     overrides = {}
     for name, value in selected["parameters"].items():
         overrides[str(hpo_cfg.search_space[name].path)] = value
-    for parameter_cfg in hpo_cfg.fixed_parameters.values():
-        overrides[str(parameter_cfg.path)] = parameter_cfg.value
     return overrides
 
 

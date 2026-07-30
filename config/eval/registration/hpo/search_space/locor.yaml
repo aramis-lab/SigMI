@@ -5,6 +5,7 @@ method:
   supported: true
   reason: null
 
+# taken from locor repository
 search_space:
   regularization_weight:
     path: eval.registration.solver.regularization_base_weight
@@ -42,5 +43,3 @@ search_space:
     low: 1
     high: 5
     log: false
-
-fixed_parameters: {}

@@ -5,6 +5,7 @@ method:
   supported: true
   reason: null
 
+# solver hparam spaces taken from locor repository
 search_space:
   regularization_weight:
     path: eval.registration.solver.regularization_base_weight
@@ -31,17 +32,3 @@ search_space:
       - [16, 16, 16]
       - [24, 24, 24]
       - [32, 32, 32]
-
-fixed_parameters:
-  embedding_score:
-    path: eval.registration.metric.embedding_score
-    value: cosine
-  loss_mode:
-    path: eval.registration.metric.loss_mode
-    value: sliding_window
-  sampling_mode:
-    path: eval.registration.metric.sliding_window.sampling_mode
-    value: jitter
-  include_edge_patches:
-    path: eval.registration.metric.sliding_window.include_edge_patches
-    value: true
