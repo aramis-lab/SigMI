@@ -15,6 +15,7 @@ dataset:
   split: ${oc.select:eval.registration.data.registration_integration.default_split,${eval.split}}
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
+  sample_ids: null
 
 evaluation:
   format: ${eval.registration.data.registration_integration.evaluation_format}

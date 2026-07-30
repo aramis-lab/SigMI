@@ -1,0 +1,34 @@
+# @package eval.registration.hpo
+
+method:
+  name: srwcr
+  supported: false
+  reason: SRWCR registration metric is not implemented
+
+search_space:
+  regularization_weight:
+    path: eval.registration.solver.regularization_base_weight
+    distribution: float
+    low: 1.0e-1
+    high: 1.0e4
+    log: true
+  sliding_window_stride:
+    path: eval.registration.solver.similarity_sliding_window_stride
+    distribution: int
+    low: 3
+    high: 5
+    log: false
+  affine_learning_rate:
+    path: eval.registration.solver.affine.transformation_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+  base_dense_learning_rate:
+    path: eval.registration.solver.base_dense_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+
+fixed_parameters: {}

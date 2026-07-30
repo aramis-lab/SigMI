@@ -1,0 +1,22 @@
+defaults:
+  - _self_
+  - search_space: locor
+
+artifact_dir: registration_hpo
+
+objective:
+  metric: tre_mean_mm
+  direction: minimize
+
+sampler:
+  name: hebo
+  seed: 42
+
+search:
+  n_trials: 100
+  seed: 1001
+
+selection:
+  n_candidates: 5
+  posterior_repeats: 50
+  repeat_seeds: [1001, 1002, 1003, 1004, 1005]

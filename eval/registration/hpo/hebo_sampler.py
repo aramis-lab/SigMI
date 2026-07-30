@@ -1,0 +1,180 @@
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+import optuna
+from hebo.design_space.design_space import DesignSpace
+from hebo.optimizers.hebo import HEBO
+from optuna.distributions import (
+    BaseDistribution,
+    CategoricalDistribution,
+    FloatDistribution,
+    IntDistribution,
+)
+from optuna.samplers import BaseSampler
+from optuna.study import Study
+from optuna.study._study_direction import StudyDirection
+from optuna.trial import FrozenTrial, TrialState
+import pandas as pd
+from torch.quasirandom import SobolEngine
+
+
+class HEBOSampler(BaseSampler):
+    """adapt HEBO to a fixed single-objective Optuna search space.
+
+    this is the sequential subset of OptunaHub's HEBO sampler needed by the
+    registration study and can restore its state from completed trials.
+    """
+
+    def __init__(
+        self,
+        search_space: dict[str, BaseDistribution],
+        seed: int,
+    ):
+        self.search_space = search_space
+        self.seed = seed
+        self._hebo = HEBO(self._convert_to_hebo_design_space(search_space))
+        self._hebo.sobol = SobolEngine(
+            self._hebo.space.num_paras,
+            scramble=True,
+            seed=seed,
+        )
+        self._observed_trial_numbers: set[int] = set()
+
+    @staticmethod
+    def _convert_to_hebo_design_space(
+        search_space: dict[str, BaseDistribution],
+    ) -> DesignSpace:
+        design_space = []
+        for name, distribution in search_space.items():
+            parameter: dict[str, Any] = {"name": name}
+            if isinstance(distribution, (FloatDistribution, IntDistribution)):
+                if not distribution.log and distribution.step is not None:
+                    parameter["type"] = "int"
+                    n_steps = int(
+                        np.round(
+                            (distribution.high - distribution.low)
+                            / distribution.step
+                            + 1
+                        )
+                    )
+                    parameter["lb"] = 0
+                    parameter["ub"] = n_steps - 1
+                else:
+                    parameter["lb"] = distribution.low
+                    parameter["ub"] = distribution.high
+                    if distribution.log:
+                        parameter["type"] = (
+                            "pow_int"
+                            if isinstance(distribution, IntDistribution)
+                            else "pow"
+                        )
+                    else:
+                        assert isinstance(distribution, FloatDistribution)
+                        parameter["type"] = "num"
+            elif isinstance(distribution, CategoricalDistribution):
+                parameter["type"] = "cat"
+                parameter["categories"] = distribution.choices
+            else:
+                raise NotImplementedError(
+                    f"unsupported HEBO distribution: {distribution}"
+                )
+            design_space.append(parameter)
+        return DesignSpace().parse(design_space)
+
+    def _hebo_parameters(self, parameters):
+        transformed = dict(parameters)
+        for name, distribution in self.search_space.items():
+            assert name in transformed, f"completed trial is missing parameter={name}"
+            if (
+                isinstance(distribution, (FloatDistribution, IntDistribution))
+                and not distribution.log
+                and distribution.step is not None
+            ):
+                transformed[name] = (
+                    transformed[name] - distribution.low
+                ) / distribution.step
+        return transformed
+
+    def _observe(self, study, trial_number, parameters, value):
+        direction_sign = (
+            1.0 if study.direction == StudyDirection.MINIMIZE else -1.0
+        )
+        observation = pd.DataFrame([self._hebo_parameters(parameters)])
+        objective = np.asarray(
+            [[direction_sign * float(value)]],
+            dtype=float,
+        )
+        self._hebo.X = pd.concat(
+            [self._hebo.X, observation],
+            ignore_index=True,
+        )
+        self._hebo.y = np.vstack([self._hebo.y, objective])
+        self._observed_trial_numbers.add(int(trial_number))
+
+    def synchronize(self, study):
+        """restore backend observations from persistent completed trials."""
+        completed_trials = study.get_trials(
+            deepcopy=False,
+            states=(TrialState.COMPLETE,),
+        )
+        for trial in completed_trials:
+            if trial.number in self._observed_trial_numbers:
+                continue
+            assert trial.value is not None
+            self._observe(
+                study=study,
+                trial_number=trial.number,
+                parameters=trial.params,
+                value=trial.value,
+            )
+
+    def infer_relative_search_space(self, study, trial):
+        return self.search_space
+
+    def sample_relative(self, study, trial, search_space):
+        assert search_space == self.search_space
+        self.synchronize(study)
+        parameters = {}
+        suggestion = self._hebo.suggest()
+        for name, row in suggestion.items():
+            distribution = search_space[name]
+            value = row.iloc[0]
+            if (
+                isinstance(distribution, (FloatDistribution, IntDistribution))
+                and not distribution.log
+                and distribution.step is not None
+            ):
+                value = distribution.low + value * distribution.step
+            if isinstance(value, np.generic):
+                value = value.item()
+            parameters[name] = value
+        return parameters
+
+    def sample_independent(
+        self,
+        study: Study,
+        trial: FrozenTrial,
+        param_name: str,
+        param_distribution: BaseDistribution,
+    ) -> Any:
+        raise AssertionError(
+            f"HEBO search parameter was sampled independently: {param_name}"
+        )
+
+    def after_trial(
+        self,
+        study: Study,
+        trial: FrozenTrial,
+        state: TrialState,
+        values: Sequence[float] | None,
+    ) -> None:
+        if state != TrialState.COMPLETE:
+            return
+        assert values is not None and len(values) == 1
+        self._observe(
+            study=study,
+            trial_number=trial.number,
+            parameters=trial.params,
+            value=values[0],
+        )

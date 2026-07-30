@@ -5,8 +5,8 @@ import hydra
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import OmegaConf
 
+from eval.model import load_evaluation_model
 from eval.registration.evaluator import run_registration_eval
-from utils.checkpoint import load_discriminator_from_snapshot
 from utils.determinism import seed_everything
 from utils.runtime import log_traceback_and_finish_wandb
 
@@ -14,29 +14,6 @@ from utils.runtime import log_traceback_and_finish_wandb
 logger = logging.getLogger(__name__)
 
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
-
-
-def _get_model(cfg):
-    if not cfg.eval.registration.metric.requires_checkpoint:
-        return None
-    checkpoint_root = Path(cfg.eval.target.checkpoint_dir)
-    checkpoint_paths = sorted(checkpoint_root.glob(cfg.eval.target.checkpoint_glob))
-    assert len(checkpoint_paths) == 1, (
-        f"checkpoint glob should result in one match; "
-        f"checkpoint_dir={checkpoint_root}, "
-        f"checkpoint_glob={cfg.eval.target.checkpoint_glob}, "
-        f"matches={checkpoint_paths}"
-    )
-    checkpoint_path = checkpoint_paths[0]
-    logger.info(f"Using checkpoint: {checkpoint_path}")
-    model = load_discriminator_from_snapshot(
-        snapshot_path=Path(cfg.eval.target.snapshot_dir),
-        checkpoint_path=checkpoint_path,
-        config_path=Path(cfg.eval.target.hydra_run_dir) / ".hydra" / "config.yaml",
-    )
-    model = model.to(cfg.device)
-    model.eval()
-    return model
 
 
 @hydra.main(
@@ -53,7 +30,10 @@ def main(cfg):
         seed_everything(cfg)
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
-        model = _get_model(cfg)
+        model = load_evaluation_model(
+            cfg,
+            requires_checkpoint=cfg.eval.registration.metric.requires_checkpoint,
+        )
         run_registration_eval(
             registration_cfg=cfg.eval.registration,
             data_cfg=cfg.eval.registration.data,

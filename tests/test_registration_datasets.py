@@ -43,6 +43,7 @@ def test_registration_dataset_loads_selected_synthetic_pair(
         synthesize_moving_image=True,
         transform_types=["deformable"],
         n_samples=None,
+        sample_ids=None,
     )
     data_cfg = SimpleNamespace()
     monkeypatch.setattr(
@@ -57,3 +58,31 @@ def test_registration_dataset_loads_selected_synthetic_pair(
     assert sample["moving"].shape == (1, 1, 3, 3, 3)
     assert sample["fixed"].sum() == 1.0
     assert sample["moving"].sum() == 1.0
+
+
+def test_registration_dataset_selects_explicit_ids_in_configured_order(
+    monkeypatch,
+):
+    rows = [
+        {"sample_id": "case_a"},
+        {"sample_id": "case_b"},
+        {"sample_id": "case_c"},
+    ]
+    monkeypatch.setattr(
+        datasets,
+        "_fixed_registration_rows",
+        lambda data_cfg, selection_cfg, seed: rows,
+    )
+    selection_cfg = SimpleNamespace(
+        synthesize_moving_image=False,
+        n_samples=None,
+        sample_ids=["case_c", "case_a"],
+    )
+
+    dataset = RegistrationDataset(
+        data_cfg=SimpleNamespace(),
+        selection_cfg=selection_cfg,
+        seed=42,
+    )
+
+    assert [row["sample_id"] for row in dataset.rows] == ["case_c", "case_a"]

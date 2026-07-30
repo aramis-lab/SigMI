@@ -162,6 +162,7 @@ def test_lumir_dataset_loads_one_fixed_pair_without_materialization(tmp_path):
         synthesize_moving_image=False,
         transform_types=["rigid", "affine", "deformable"],
         n_samples=None,
+        sample_ids=None,
     )
 
     sample = RegistrationDataset(data_cfg, selection_cfg, seed=42)[0]

@@ -1,0 +1,40 @@
+# @package eval.registration.hpo
+
+method:
+  name: mi
+  supported: false
+  reason: MI registration metric is not implemented
+
+search_space:
+  regularization_weight:
+    path: eval.registration.solver.regularization_base_weight
+    distribution: float
+    low: 1.0e-1
+    high: 1.0e4
+    log: true
+  affine_learning_rate:
+    path: eval.registration.solver.affine.transformation_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+  base_dense_learning_rate:
+    path: eval.registration.solver.base_dense_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+  mi_bins:
+    path: eval.registration.metric.n_bins
+    distribution: int
+    low: 10
+    high: 24
+    log: false
+  mi_quantile:
+    path: eval.registration.metric.windowing_quantile
+    distribution: float
+    low: 0.0
+    high: 0.05
+    log: false
+
+fixed_parameters: {}

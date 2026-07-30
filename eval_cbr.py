@@ -9,7 +9,7 @@ from omegaconf import OmegaConf
 from eval.cbr import (
     run_cbr_eval,
 )
-from utils.checkpoint import load_discriminator_from_snapshot
+from eval.model import load_evaluation_model
 from utils.determinism import seed_everything
 from utils.runtime import log_traceback_and_finish_wandb
 
@@ -39,25 +39,6 @@ def _get_wandb_run(cfg):
     )
 
 
-def _get_model(cfg):
-    """
-    instantiate discriminator using code snapshot and config from training run
-    """
-    checkpoint_root = Path(cfg.eval.target.checkpoint_dir)
-    checkpoint_paths = list(checkpoint_root.glob(cfg.eval.target.checkpoint_glob))
-    assert len(checkpoint_paths) == 1, "checkpoint glob should result in one match"
-    checkpoint_path = checkpoint_paths[0]
-    logger.info(f"Using checkpoint: {checkpoint_path}")
-    model = load_discriminator_from_snapshot(
-        snapshot_path=Path(cfg.eval.target.snapshot_dir),
-        checkpoint_path=checkpoint_path,
-        config_path=Path(cfg.eval.target.hydra_run_dir) / ".hydra" / "config.yaml",
-    )
-    model = model.to(cfg.device)
-    model.eval()
-    return model
-
-
 @hydra.main(version_base="1.3", config_path=str(Path(__file__).parent / "config"), config_name="pipeline")
 def main(cfg):
     with log_traceback_and_finish_wandb(
@@ -70,7 +51,7 @@ def main(cfg):
         output_dir.mkdir(parents=True, exist_ok=True)
 
         wandb_run = _get_wandb_run(cfg) if cfg.wandb.enabled else None
-        model = _get_model(cfg)
+        model = load_evaluation_model(cfg, requires_checkpoint=True)
 
         run_cbr_eval(
             cfg=cfg,

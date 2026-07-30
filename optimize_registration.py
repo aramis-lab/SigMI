@@ -1,0 +1,48 @@
+import logging
+from pathlib import Path
+
+import hydra
+from hydra.core.hydra_config import HydraConfig
+from omegaconf import OmegaConf
+
+from eval.model import load_evaluation_model
+from eval.registration.hpo import run_registration_hpo
+from utils.determinism import seed_everything
+from utils.runtime import log_traceback_and_finish_wandb
+
+
+logger = logging.getLogger(__name__)
+
+OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
+
+
+@hydra.main(
+    version_base="1.3",
+    config_path=str(Path(__file__).parent / "config"),
+    config_name="pipeline",
+)
+def main(cfg):
+    with log_traceback_and_finish_wandb(
+        logger=logger,
+        error_message=f"registration HPO job failed | run_id={cfg.run.id}",
+        finish_wandb=False,
+    ):
+        assert OmegaConf.select(cfg, "eval.registration.hpo") is not None, (
+            "registration HPO requires +ablations/registration_hpo=locor"
+        )
+        seed_everything(cfg)
+        output_dir = Path(HydraConfig.get().runtime.output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+        model = load_evaluation_model(
+            cfg,
+            requires_checkpoint=cfg.eval.registration.metric.requires_checkpoint,
+        )
+        run_registration_hpo(
+            cfg=cfg,
+            model=model,
+            output_dir=output_dir / cfg.eval.registration.hpo.artifact_dir,
+        )
+
+
+if __name__ == "__main__":
+    main()

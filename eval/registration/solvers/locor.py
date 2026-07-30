@@ -593,6 +593,7 @@ def _locor_values_to_tensor(values):
 
 def _build_parameters(solver_cfg, reference, moving):
     learning_rate_multiplier = float(solver_cfg.learning_rate_multiplier)
+    base_dense_learning_rate = float(solver_cfg.base_dense_learning_rate)
     n_dims = len(reference.coordinate_system.spatial_shape)
     reference_spacing = reference.coordinate_system.grid_spacing_cpu()
     moving_spacing = moving.coordinate_system.grid_spacing_cpu()
@@ -634,7 +635,8 @@ def _build_parameters(solver_cfg, reference, moving):
                 feature_learning_rate=float(solver_cfg.feature_learning_rate),
                 deformation_learning_rate=(
                     learning_rate_multiplier
-                    * float(dense_cfg.deformation_learning_rate)
+                    * base_dense_learning_rate
+                    * float(dense_cfg.deformation_learning_rate_multiplier)
                 ),
                 deformation_sampling_spacing=(
                     float(dense_cfg.deformation_sampling_spacing_multiplier)

@@ -87,6 +87,19 @@ class RegistrationDataset:
                 selection_cfg,
                 seed,
             )
+        if selection_cfg.sample_ids is not None:
+            assert selection_cfg.n_samples is None, (
+                "registration dataset selection cannot set both sample_ids and n_samples"
+            )
+            rows_by_id = {str(row["sample_id"]): row for row in self.rows}
+            sample_ids = [str(sample_id) for sample_id in selection_cfg.sample_ids]
+            missing_ids = [
+                sample_id for sample_id in sample_ids if sample_id not in rows_by_id
+            ]
+            assert len(missing_ids) == 0, (
+                f"registration sample_ids matched no rows: {missing_ids}"
+            )
+            self.rows = [rows_by_id[sample_id] for sample_id in sample_ids]
         if selection_cfg.n_samples is not None:
             self.rows = self.rows[: int(selection_cfg.n_samples)]
 
