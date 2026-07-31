@@ -1,4 +1,5 @@
-from collections.abc import Sequence
+import collections
+from collections.abc import MutableMapping, Sequence
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,10 @@ from optuna.study._study_direction import StudyDirection
 from optuna.trial import FrozenTrial, TrialState
 import pandas as pd
 from torch.quasirandom import SobolEngine
+
+
+# pymoo 0.5 pins cma 2.7, which still imports this pre-Python-3.10 alias.
+collections.MutableMapping = MutableMapping
 
 
 class HEBOSampler(BaseSampler):

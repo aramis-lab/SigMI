@@ -276,6 +276,14 @@ def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
     assert set(candidates).issubset({0, 1, 2})
 
 
+def test_hebo_evolutionary_optimizer_dependencies_load():
+    from pymoo.factory import get_algorithm
+
+    algorithm = get_algorithm("nsga2", pop_size=4)
+
+    assert algorithm is not None
+
+
 def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     tmp_path,
     monkeypatch,
