@@ -276,12 +276,38 @@ def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
     assert set(candidates).issubset({0, 1, 2})
 
 
-def test_hebo_evolutionary_optimizer_dependencies_load():
-    from pymoo.factory import get_algorithm
+@pytest.mark.parametrize("profile", ["locor", "deepmi"])
+def test_hebo_sampler_runs_first_model_based_suggestion(profile, monkeypatch):
+    from hebo.acq_optimizers.evolution_optimizer import EvolutionOpt
+    from hebo.optimizers import hebo as hebo_module
 
-    algorithm = get_algorithm("nsga2", pop_size=4)
+    class FastEvolutionOpt(EvolutionOpt):
+        def __init__(self, design_space, acq, es=None, **conf):
+            super().__init__(
+                design_space,
+                acq,
+                es=es,
+                pop=12,
+                iters=2,
+                verbose=False,
+            )
 
-    assert algorithm is not None
+    monkeypatch.setattr(hebo_module, "EvolutionOpt", FastEvolutionOpt)
+    cfg = _compose_profile(profile)
+    hpo_cfg = cfg.eval.registration.hpo
+    search_space = build_search_distributions(hpo_cfg.search_space)
+    sampler = HEBOSampler(search_space=search_space, seed=42)
+    study = optuna.create_study(direction="minimize", sampler=sampler)
+
+    def objective(trial):
+        study_module._suggest_parameters(trial, hpo_cfg.search_space)
+        return float(trial.number)
+
+    n_trials = len(search_space) + 2
+    study.optimize(objective, n_trials=n_trials)
+
+    assert len(study.trials) == n_trials
+    assert sampler._hebo.y.shape == (n_trials, 1)
 
 
 def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(

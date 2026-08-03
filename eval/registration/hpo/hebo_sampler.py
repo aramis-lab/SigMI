@@ -20,8 +20,12 @@ import pandas as pd
 from torch.quasirandom import SobolEngine
 
 
-# pymoo 0.5 pins cma 2.7, which still imports this pre-Python-3.10 alias.
+# HEBO's pymoo 0.5 stack still uses aliases removed by Python 3.10 and NumPy 1.24.
 collections.MutableMapping = MutableMapping
+np.bool = bool
+np.float = float
+np.int = int
+np.object = object
 
 
 class HEBOSampler(BaseSampler):
