@@ -1,0 +1,19 @@
+# @package _global_
+
+# Full LUMIR evaluation using the selected LoCoR HPO trial 94.
+defaults:
+  - override /eval/registration/metric: locor
+  - override /eval/registration/solver: locor
+
+eval:
+  registration:
+    visualization:
+      max_samples: 0
+    solver:
+      regularization_base_weight: 24.894006236045705
+      affine:
+        transformation_learning_rate: 0.05582330851408335
+      base_dense_learning_rate: 0.024126958789997495
+      feature_learning_rate: 0.054508238899546466
+      similarity_sliding_window_std_multiplier: 3.4947139592249177
+      n_features: 3

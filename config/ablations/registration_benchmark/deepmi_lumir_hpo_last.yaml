@@ -1,0 +1,19 @@
+# @package _global_
+
+# Full LUMIR evaluation using the selected DeepMI HPO trial 75.
+defaults:
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: locor
+
+eval:
+  registration:
+    visualization:
+      max_samples: 0
+    solver:
+      regularization_base_weight: 5.256098706503922
+      affine:
+        transformation_learning_rate: 0.06422334773825514
+      base_dense_learning_rate: 0.0493641202219993
+    metric:
+      sliding_window:
+        stride: [16, 16, 16]
