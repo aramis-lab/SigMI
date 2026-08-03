@@ -1,0 +1,10 @@
+# @package _global_
+
+defaults:
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: convex_adam
+
+eval:
+  registration:
+    dataset:
+      transform_types: ["deformable"]

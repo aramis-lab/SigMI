@@ -7,8 +7,9 @@ from data.dataset import ensure_metadata
 from data.registration import ensure_registration_dataset
 from data.registration_transforms import (
     identity_affine,
+    load_foreground_mask,
     load_native_label_map,
-    load_native_nifti_tensor,
+    load_native_nifti_tensor_raw,
     transform_points,
     upsample_displacement,
     warp_image,
@@ -45,8 +46,9 @@ def _fixed_registration_rows(data_cfg, selection_cfg, seed):
     assert len(rows) > 0, (
         f"registration split has no fixed pairs: {selection_cfg.split}"
     )
-    return [
-        {
+    resolved_rows = []
+    for row in rows:
+        resolved = {
             **row,
             "fixed_path": str(root / row["fixed_relfile"]),
             "moving_path": str(root / row["moving_relfile"]),
@@ -63,8 +65,12 @@ def _fixed_registration_rows(data_cfg, selection_cfg, seed):
                 else {}
             ),
         }
-        for row in rows
-    ]
+        if "fixed_mask_relfile" in row:
+            assert "moving_mask_relfile" in row
+            resolved["fixed_mask_path"] = str(root / row["fixed_mask_relfile"])
+            resolved["moving_mask_path"] = str(root / row["moving_mask_relfile"])
+        resolved_rows.append(resolved)
+    return resolved_rows
 
 
 class RegistrationDataset:
@@ -110,10 +116,10 @@ class RegistrationDataset:
         row = self.rows[index]
         fixed_path = Path(row["fixed_path"])
         moving_path = Path(row["moving_path"])
-        fixed, spacing_xyz, fixed_nifti_affine = load_native_nifti_tensor(
+        fixed, spacing_xyz, fixed_nifti_affine = load_native_nifti_tensor_raw(
             fixed_path
         )
-        aligned_moving, _, _ = load_native_nifti_tensor(moving_path)
+        aligned_moving, _, _ = load_native_nifti_tensor_raw(moving_path)
         assert fixed.shape == aligned_moving.shape, (
             "registration expects paired native shapes"
         )
@@ -134,6 +140,20 @@ class RegistrationDataset:
         else:
             moving = aligned_moving
 
+        if self.synthesize_moving_image:
+            fixed_mask = load_foreground_mask(row["mask_path"])
+            moving_mask = warp_image(
+                fixed_mask.float(),
+                moving_affine,
+                moving_displacement,
+            ) > 0.5
+        elif "fixed_mask_path" in row:
+            fixed_mask = load_foreground_mask(row["fixed_mask_path"])
+            moving_mask = load_foreground_mask(row["moving_mask_path"])
+        else:
+            fixed_mask = None
+            moving_mask = None
+
         sample = {
             "sample_id": row["sample_id"],
             "orig_id": row["orig_id"],
@@ -141,6 +161,8 @@ class RegistrationDataset:
             "transform_type": row["transform_type"],
             "fixed": fixed,
             "moving": moving,
+            "fixed_mask": fixed_mask,
+            "moving_mask": moving_mask,
             "aligned_moving": aligned_moving,
             "spacing_xyz": spacing_xyz,
             "fixed_nifti_affine": fixed_nifti_affine,

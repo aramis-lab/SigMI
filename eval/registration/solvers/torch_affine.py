@@ -1,7 +1,15 @@
 import torch
 from tqdm import tqdm
 
-from eval.registration.solvers.interface import RegistrationSolver
+from eval.registration.metrics.interface import (
+    mapping_from_values,
+    mapping_values,
+    mapping_values_and_mask,
+)
+from eval.registration.solvers.interface import (
+    RegistrationSolver,
+    preprocess_metric_inputs,
+)
 from data.registration_transforms import (
     affine_to_voxel_displacement,
     warp_image,
@@ -18,12 +26,23 @@ class TorchAffineSolver(RegistrationSolver):
     def register(self, metric, sample, sample_dir):
         solver_cfg = self.registration_cfg.solver
         device = self.device
-        fixed = sample["fixed"].to(device)
-        moving = sample["moving"].to(device)
+        fixed, moving = preprocess_metric_inputs(
+            metric=metric,
+            sample=sample,
+            device=device,
+        )
+        fixed_values = mapping_values(fixed)
+        moving_values, moving_mask = mapping_values_and_mask(moving)
+        moving_output = sample["moving"].to(device)
         metric.init_fixed(fixed)
 
-        delta = torch.zeros((3, 4), device=device, dtype=fixed.dtype, requires_grad=True)
-        identity = torch.eye(4, device=device, dtype=fixed.dtype)
+        delta = torch.zeros(
+            (3, 4),
+            device=device,
+            dtype=fixed_values.dtype,
+            requires_grad=True,
+        )
+        identity = torch.eye(4, device=device, dtype=fixed_values.dtype)
         optimizer_params = [
             {"params": [delta], "lr": float(solver_cfg.learning_rate)},
         ]
@@ -51,7 +70,9 @@ class TorchAffineSolver(RegistrationSolver):
             optimizer.zero_grad()
             affine = identity.clone()
             affine[:3] = affine[:3] + delta
-            warped = warp_image(moving, affine)
+            warped_values = warp_image(moving_values, affine)
+            warped_mask = warp_image(moving_mask.float(), affine) > 0.999
+            warped = mapping_from_values(warped_values, fixed, warped_mask)
             loss, patch_count = metric.loss_and_backward(fixed, warped)
             patch_counts.append(patch_count)
             reg_loss = solver_cfg.affine_regularization * delta.square().mean()
@@ -74,7 +95,10 @@ class TorchAffineSolver(RegistrationSolver):
                 debug_warped.append(
                     {
                         "step": int(step),
-                        "warped_moving": warped.detach().cpu(),
+                        "warped_moving": warp_image(
+                            moving_output,
+                            affine.detach(),
+                        ).detach().cpu(),
                     }
                 )
             progress.set_postfix(loss=f"{row['loss']:.4f}")
@@ -82,9 +106,16 @@ class TorchAffineSolver(RegistrationSolver):
         mean_patch_count = sum(patch_counts) / len(patch_counts)
         affine = identity.clone()
         affine[:3] = affine[:3] + delta.detach()
-        warped = warp_image(moving, affine)
+        warped_metric_values = warp_image(moving_values, affine)
+        warped_metric_mask = warp_image(moving_mask.float(), affine) > 0.999
+        warped_metric = mapping_from_values(
+            warped_metric_values,
+            fixed,
+            warped_metric_mask,
+        )
+        warped = warp_image(moving_output, affine)
         with torch.no_grad():
-            final_loss, _ = metric.loss(fixed, warped)
+            final_loss, _ = metric.loss(fixed, warped_metric)
             final_reg_loss = (
                 solver_cfg.affine_regularization * delta.detach().square().mean()
             )

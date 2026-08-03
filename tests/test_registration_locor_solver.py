@@ -1,0 +1,98 @@
+from omegaconf import OmegaConf
+import torch
+
+from data.registration_transforms import identity_affine
+from eval.registration.metrics.locor import LocorMetric
+from eval.registration.solvers.locor import LocorSolver
+
+
+def _metric_cfg():
+    return OmegaConf.create(
+        {
+            "name": "locor",
+            "requires_checkpoint": False,
+            "channel_mode": "all",
+            "feature_extractor": {
+                "n_features": 2,
+                "n_hidden_features": [2],
+                "learning_rate": 0.01,
+            },
+            "local_least_squares": {
+                "window_std": 0.8,
+                "window_stride": 3,
+                "window_truncate": 3.0,
+                "matrix_solve_epsilon": 1.0e-4,
+                "logarithm_epsilon": 1.0e-4,
+            },
+            "preprocessing": {
+                "smoothing_std": 2.0 / 3.0,
+                "smoothing_truncate": 4.0,
+            },
+            "static_feature_extractor_fit": {
+                "enabled": True,
+                "n_iterations": 1,
+                "learning_rate": 0.01,
+                "downsample_factor": 2,
+                "window_stride": 3,
+            },
+        }
+    )
+
+
+def _registration_cfg():
+    return OmegaConf.create(
+        {
+            "solver": {
+                "name": "locor",
+                "learning_rate_multiplier": 1.0,
+                "bidirectional_for_symmetric_metrics": False,
+                "base_dense_learning_rate": 0.04,
+                "similarity_sliding_window_stride": 3,
+                "similarity_sliding_window_std_multiplier": 0.8,
+                "matrix_solve_epsilon": 1.0e-4,
+                "similarity_logarithm_epsilon": 1.0e-4,
+                "truncate_sliding_window_at_n_stds": 3.0,
+                "truncate_image_smoothing_at_n_stds": 4.0,
+                "regularization_base_weight": 400.0,
+                "affine": {
+                    "enabled": True,
+                    "n_iterations": 1,
+                    "transformation_learning_rate": 0.005,
+                    "image_sampling_spacing_multiplier": 2.0,
+                    "sampling_coordinates_padding": None,
+                },
+                "dense_stages": [],
+            },
+            "visualization": {"step_indices": [0]},
+        }
+    )
+
+
+def test_locor_solver_uses_the_mapping_metric_boundary():
+    fixed = torch.rand(
+        (1, 1, 12, 12, 12),
+        generator=torch.Generator().manual_seed(21),
+    )
+    sample = {
+        "sample_id": "locor-mapping",
+        "fixed": fixed,
+        "moving": torch.roll(fixed, shifts=1, dims=4),
+        "fixed_mask": None,
+        "moving_mask": None,
+        "spacing_xyz": torch.ones(3),
+        "initial_affine": identity_affine(),
+    }
+
+    solution = LocorSolver(
+        registration_cfg=_registration_cfg(),
+        device="cpu",
+    ).register(
+        metric=LocorMetric(_metric_cfg()),
+        sample=sample,
+        sample_dir=None,
+    )
+
+    assert solution["displacement"].shape == (3, 12, 12, 12)
+    assert solution["warped_moving"].shape == fixed.shape
+    assert torch.isfinite(solution["displacement"]).all()
+    assert torch.isfinite(solution["warped_moving"]).all()

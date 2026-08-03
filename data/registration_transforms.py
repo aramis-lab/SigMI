@@ -25,6 +25,12 @@ def load_native_nifti_tensor(path):
     return _scale_to_unit_range(tensor).float(), spacing_xyz, nifti_affine
 
 
+def load_native_nifti_tensor_raw(path):
+    """load one 3d nifti without metric-specific intensity preprocessing."""
+    tensor, spacing_xyz, nifti_affine = _load_native_nifti(path)
+    return tensor.float(), spacing_xyz, nifti_affine
+
+
 def load_native_label_map(path):
     """load one native label map without changing its integer labels."""
     tensor, _, _ = _load_native_nifti(path)

@@ -1,0 +1,416 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from tqdm import tqdm
+
+from eval.registration.convex_adam_upstream.convex_adam_utils import (
+    coupled_convex,
+    inverse_consistency,
+)
+from eval.registration.metrics.interface import (
+    cast_mapping,
+    downsample_mapping,
+    mapping_from_values,
+    mapping_values,
+    mapping_values_and_mask,
+)
+from eval.registration.solvers.interface import (
+    RegistrationSolver,
+    preprocess_metric_inputs,
+)
+
+
+def _solver_dtype(name):
+    return {"float16": torch.float16, "float32": torch.float32}[str(name)]
+
+
+def _disp_mesh(disp_hw, device, dtype):
+    return F.affine_grid(
+        disp_hw * torch.eye(3, 4, device=device, dtype=dtype).unsqueeze(0),
+        (1, 1, 2 * disp_hw + 1, 2 * disp_hw + 1, 2 * disp_hw + 1),
+        align_corners=True,
+    ).permute(0, 4, 1, 2, 3).reshape(3, -1, 1)
+
+
+def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
+    grid_sp = int(solver_cfg.grid_spacing)
+    disp_hw = int(solver_cfg.displacement_half_width)
+    fixed_values = mapping_values(fixed)
+    spatial_shape = tuple(int(value) for value in fixed_values.shape[2:])
+    for size in spatial_shape:
+        assert size % grid_sp == 0, (
+            "ConvexAdam spatial sizes must be divisible by grid_spacing: "
+            f"shape={spatial_shape}, grid_spacing={grid_sp}"
+        )
+
+    fixed_stage = cast_mapping(fixed, dtype)
+    moving_stage = cast_mapping(moving, dtype)
+    mesh = _disp_mesh(disp_hw, fixed_values.device, dtype)
+    cost_volume = _cost_volume(
+        metric=metric,
+        direction_index=0,
+        fixed=fixed_stage,
+        moving=moving_stage,
+        displacement_mesh=mesh,
+        sampling_spacing=grid_sp,
+    )
+    cost_argmin = cost_volume.argmin(dim=0)
+    disp_soft = coupled_convex(
+        cost_volume,
+        cost_argmin,
+        mesh,
+        grid_sp,
+        spatial_shape,
+    )
+
+    if bool(solver_cfg.inverse_consistency):
+        reverse_cost_volume = _cost_volume(
+            metric=metric,
+            direction_index=1,
+            fixed=moving_stage,
+            moving=fixed_stage,
+            displacement_mesh=mesh,
+            sampling_spacing=grid_sp,
+        )
+        reverse_argmin = reverse_cost_volume.argmin(dim=0)
+        reverse_soft = coupled_convex(
+            reverse_cost_volume,
+            reverse_argmin,
+            mesh,
+            grid_sp,
+            spatial_shape,
+        )
+        scale = torch.tensor(
+            [value // grid_sp - 1 for value in spatial_shape],
+            device=fixed_values.device,
+            dtype=dtype,
+        ).view(1, 3, 1, 1, 1) / 2
+        disp_consistent, _ = inverse_consistency(
+            (disp_soft / scale).flip(1),
+            (reverse_soft / scale).flip(1),
+            iter=int(solver_cfg.inverse_consistency_iterations),
+        )
+        displacement = F.interpolate(
+            disp_consistent.flip(1) * scale * grid_sp,
+            size=spatial_shape,
+            mode="trilinear",
+            align_corners=False,
+        )
+    else:
+        displacement = F.interpolate(
+            disp_soft * grid_sp,
+            size=spatial_shape,
+            mode="trilinear",
+            align_corners=False,
+        )
+    return displacement.float()
+
+
+def _cost_volume(
+    metric,
+    direction_index,
+    fixed,
+    moving,
+    displacement_mesh,
+    sampling_spacing,
+):
+    """ask the metric to construct one regular candidate cost volume."""
+    cost_volume = metric.cost_volume(
+        direction_index=direction_index,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=displacement_mesh,
+        sampling_spacing=sampling_spacing,
+    )
+    assert cost_volume.ndim == 4
+    return cost_volume
+
+
+def _smooth_displacement(displacement, kernel_size, n_passes):
+    assert kernel_size % 2 == 1, "displacement smoothing kernels must be odd"
+    for _ in range(n_passes):
+        displacement = F.avg_pool3d(
+            displacement,
+            kernel_size,
+            stride=1,
+            padding=kernel_size // 2,
+        )
+    return displacement
+
+
+def _diffusion_regularizer(displacement, weight):
+    return float(weight) * (
+        (displacement[0, :, 1:, :] - displacement[0, :, :-1, :]).square().mean()
+        + (displacement[0, 1:, :, :] - displacement[0, :-1, :, :]).square().mean()
+        + (displacement[0, :, :, 1:] - displacement[0, :, :, :-1]).square().mean()
+    )
+
+
+def _warp_with_displacement(image, displacement):
+    spatial_shape = tuple(int(value) for value in image.shape[2:])
+    identity = F.affine_grid(
+        torch.eye(3, 4, device=image.device, dtype=torch.float32).unsqueeze(0),
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    scale = image.new_tensor(
+        [(value - 1) / 2 for value in spatial_shape]
+    ).view(1, 1, 1, 1, 3)
+    normalized = (displacement.permute(0, 2, 3, 4, 1) / scale).flip(-1)
+    return F.grid_sample(
+        image.float(),
+        identity + normalized.float(),
+        align_corners=False,
+        mode="bilinear",
+    )
+
+
+def _warp_mapping(image, displacement, use_mask):
+    """warp one mapping's values and mask on its current tensor grid."""
+    values, mask = mapping_values_and_mask(image)
+    warped_values = _warp_with_displacement(values, displacement)
+    warped_mask = (
+        _warp_with_displacement(mask.float(), displacement) > 0.999
+        if use_mask
+        else torch.ones_like(warped_values[:, :1], dtype=torch.bool)
+    )
+    return mapping_from_values(warped_values, image, warped_mask)
+
+
+def _project_displacement(displacement):
+    """convert the internal zyx field to the evaluator's xyz convention."""
+    return displacement[0].flip(0).permute(0, 3, 2, 1).contiguous().cpu().float()
+
+
+class ConvexAdamSolver(RegistrationSolver):
+    name = "convex_adam"
+
+    def __init__(self, registration_cfg, device, convex_stage_metric):
+        self.registration_cfg = registration_cfg
+        self.device = torch.device(device)
+        self.convex_stage_metric = convex_stage_metric
+
+    def register(self, metric, sample, sample_dir):
+        _ = sample_dir
+        solver_cfg = self.registration_cfg.solver
+        use_mask = sample["fixed_mask"] is not None
+        assert use_mask == (sample["moving_mask"] is not None)
+        fixed, moving = preprocess_metric_inputs(
+            metric=metric,
+            sample=sample,
+            device=self.device,
+        )
+        fixed_values = mapping_values(fixed)
+        moving_values = mapping_values(moving)
+        assert fixed_values.shape == moving_values.shape, (
+            "ConvexAdam metric inputs must match"
+        )
+        assert fixed_values.ndim == 5 and fixed_values.shape[0] == 1
+        dtype = _solver_dtype(solver_cfg.dtype)
+        convex_metric = (
+            metric if self.convex_stage_metric is None else self.convex_stage_metric
+        )
+        convex_fixed, convex_moving = (
+            (fixed, moving)
+            if convex_metric is metric
+            else preprocess_metric_inputs(
+                metric=convex_metric,
+                sample=sample,
+                device=self.device,
+            )
+        )
+        assert mapping_values(convex_fixed).shape[2:] == fixed_values.shape[2:]
+        assert mapping_values(convex_moving).shape[2:] == moving_values.shape[2:]
+        convex_metric.initialize(
+            fixed=convex_fixed,
+            moving=convex_moving,
+            trainable=False,
+        )
+        displacement = _initial_displacement(
+            metric=convex_metric,
+            fixed=convex_fixed,
+            moving=convex_moving,
+            solver_cfg=solver_cfg,
+            dtype=dtype,
+        )
+
+        history = []
+        patch_counts = []
+        debug_warped = []
+        debug_steps = {
+            int(value) for value in self.registration_cfg.visualization.step_indices
+        }
+        moving_output = sample["moving"].to(self.device)
+        grid_sp_adam = int(solver_cfg.adam_grid_spacing)
+        spatial_shape = tuple(int(value) for value in fixed_values.shape[2:])
+        for size in spatial_shape:
+            assert size % grid_sp_adam == 0, (
+                "ConvexAdam spatial sizes must be divisible by adam_grid_spacing"
+            )
+        adam_shape = tuple(value // grid_sp_adam for value in spatial_shape)
+        with torch.no_grad():
+            fixed_adam = downsample_mapping(fixed, grid_sp_adam)
+            moving_adam = downsample_mapping(moving, grid_sp_adam)
+        metric.initialize(
+            fixed=fixed_adam,
+            moving=moving_adam,
+            trainable=True,
+        )
+        metric_optimizers = metric.optimizers()
+        initial_warped = _warp_mapping(moving, displacement, use_mask=use_mask)
+        metric.init_fixed(fixed)
+        with torch.no_grad():
+            initial_loss, initial_patch_count = metric.loss(fixed, initial_warped)
+        patch_counts.append(float(initial_patch_count))
+        history.append({"step": 0, "stage": "convex", "loss": float(initial_loss)})
+        if 0 in debug_steps:
+            debug_warped.append(
+                {
+                    "step": 0,
+                    "warped_moving": _warp_with_displacement(
+                        moving_output,
+                        displacement,
+                    ).detach().cpu(),
+                }
+            )
+
+        n_iterations = int(solver_cfg.n_iterations)
+        if n_iterations > 0:
+            metric.init_fixed(fixed_adam)
+            displacement_low = F.interpolate(
+                displacement,
+                size=adam_shape,
+                mode="trilinear",
+                align_corners=False,
+            )
+            net = nn.Sequential(
+                nn.Conv3d(3, 1, adam_shape, bias=False)
+            ).to(self.device)
+            net[0].weight.data[:] = displacement_low / grid_sp_adam
+            optimizer = torch.optim.Adam(
+                net.parameters(),
+                lr=float(solver_cfg.learning_rate),
+                betas=tuple(float(value) for value in solver_cfg.adam_betas),
+                eps=float(solver_cfg.adam_epsilon),
+                weight_decay=float(solver_cfg.adam_weight_decay),
+            )
+            identity = F.affine_grid(
+                torch.eye(3, 4, device=self.device).unsqueeze(0),
+                (1, 1, *adam_shape),
+                align_corners=False,
+            )
+            scale = torch.tensor(
+                [(value - 1) / 2 for value in adam_shape],
+                device=self.device,
+            ).unsqueeze(0)
+            progress = tqdm(
+                range(n_iterations),
+                desc=f"{sample['sample_id']} | convex-adam",
+                leave=False,
+            )
+            for iteration in progress:
+                optimizer.zero_grad()
+                for metric_optimizer in metric_optimizers:
+                    metric_optimizer.zero_grad()
+                disp_sample = _smooth_displacement(
+                    net[0].weight,
+                    int(solver_cfg.adam_smoothing_kernel),
+                    int(solver_cfg.adam_smoothing_passes),
+                ).permute(0, 2, 3, 4, 1)
+                regularization = _diffusion_regularizer(
+                    disp_sample,
+                    solver_cfg.lambda_weight,
+                )
+                sampling_grid = identity.view(-1, 3) + (
+                    disp_sample.reshape(-1, 3) / scale
+                ).flip(1)
+                moving_adam_values = mapping_values(moving_adam)
+                moving_adam_mask = mapping_values_and_mask(moving_adam)[1]
+                warped_moving_values = F.grid_sample(
+                    moving_adam_values.float(),
+                    sampling_grid.view(1, *adam_shape, 3).float(),
+                    align_corners=False,
+                    mode="bilinear",
+                )
+                warped_moving_mask = (
+                    F.grid_sample(
+                        moving_adam_mask.float(),
+                        sampling_grid.view(1, *adam_shape, 3).float(),
+                        align_corners=False,
+                        mode="bilinear",
+                    )
+                    > 0.999
+                    if use_mask
+                    else torch.ones_like(
+                        warped_moving_values[:, :1],
+                        dtype=torch.bool,
+                    )
+                )
+                warped_moving = mapping_from_values(
+                    warped_moving_values,
+                    moving_adam,
+                    warped_moving_mask,
+                )
+                loss, patch_count = metric.loss_and_backward(
+                    fixed=fixed_adam,
+                    warped_moving=warped_moving,
+                    retain_graph=True,
+                )
+                regularization.backward()
+                optimizer.step()
+                for metric_optimizer in metric_optimizers:
+                    metric_optimizer.step()
+                patch_counts.append(float(patch_count))
+                row = {
+                    "step": iteration + 1,
+                    "stage": "adam",
+                    "stage_step": iteration,
+                    "loss": float(loss.cpu()),
+                    "total_loss": float((loss + regularization.detach()).cpu()),
+                }
+                history.append(row)
+                displacement = F.interpolate(
+                    disp_sample.detach().permute(0, 4, 1, 2, 3) * grid_sp_adam,
+                    size=spatial_shape,
+                    mode="trilinear",
+                    align_corners=False,
+                )
+                if row["step"] in debug_steps:
+                    debug_warped.append(
+                        {
+                            "step": row["step"],
+                            "warped_moving": _warp_with_displacement(
+                                moving_output,
+                                displacement,
+                            ).detach().cpu(),
+                        }
+                    )
+                progress.set_postfix(loss=f"{row['loss']:.4f}")
+
+        smoothing = int(solver_cfg.final_smoothing)
+        if smoothing > 0:
+            displacement = _smooth_displacement(
+                displacement,
+                smoothing,
+                int(solver_cfg.final_smoothing_passes),
+            )
+        warped_metric = _warp_mapping(moving, displacement, use_mask=use_mask)
+        metric.init_fixed(fixed)
+        with torch.no_grad():
+            final_loss, final_patch_count = metric.loss(fixed, warped_metric)
+        history.append(
+            {
+                "step": len(history),
+                "stage": "adam" if n_iterations > 0 else "convex",
+                "loss": float(final_loss.cpu()),
+            }
+        )
+        warped_output = _warp_with_displacement(moving_output, displacement)
+        return {
+            "affine": sample["initial_affine"].clone(),
+            "displacement": _project_displacement(displacement),
+            "warped_moving": warped_output.detach().cpu(),
+            "history": history,
+            "debug_warped": debug_warped,
+            "mean_original_resolution_patch_count": float(final_patch_count),
+        }

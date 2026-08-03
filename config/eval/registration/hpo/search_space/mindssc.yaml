@@ -3,7 +3,7 @@
 method:
   name: mindssc
   supported: false
-  reason: MIND-SSC registration metric is not implemented
+  reason: LoCoR search profile; for anatomix use ablations/registration_hpo=convex_adam_mindssc
 
 # taken from locor repository
 search_space:

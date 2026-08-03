@@ -1,7 +1,7 @@
 from omegaconf import OmegaConf
 import torch
 
-from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.interface import RegistrationMetric, mapping_values
 from eval.registration.solvers.torch_affine import TorchAffineSolver
 
 
@@ -11,8 +11,9 @@ class MeanIntensityMetric(RegistrationMetric):
     def __init__(self):
         self.scale = 1.0
 
-    def loss(self, fixed, warped_moving):
-        return -self.scale * warped_moving.mean(), 1
+    def loss(self, fixed, warped_moving, cache_key=0):
+        _ = fixed, cache_key
+        return -self.scale * mapping_values(warped_moving).mean(), 1
 
 
 def test_torch_affine_clamps_delta_updates():
@@ -30,8 +31,11 @@ def test_torch_affine_clamps_delta_updates():
     moving = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
     sample = {
         "sample_id": "clamp_test",
-        "fixed": torch.zeros_like(moving),
+        "fixed": moving.clone(),
         "moving": moving,
+        "fixed_mask": None,
+        "moving_mask": None,
+        "spacing_xyz": torch.ones(3),
     }
 
     solution = TorchAffineSolver(registration_cfg=cfg, device="cpu").register(

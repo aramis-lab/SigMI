@@ -213,7 +213,7 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     monkeypatch.setattr(
         evaluator,
         "build_solver",
-        lambda registration_cfg, device: _Solver(),
+        lambda registration_cfg, device, model: _Solver(),
     )
     monkeypatch.setattr(evaluator, "perf_counter", lambda: next(times))
     monkeypatch.setattr(

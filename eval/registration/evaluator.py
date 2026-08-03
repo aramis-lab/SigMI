@@ -152,7 +152,11 @@ def _run_registration_eval(
     )
     model_state = _prepare_registration_model(model)
     metric = build_metric(registration_cfg.metric, model=model)
-    solver = build_solver(registration_cfg=registration_cfg, device=device)
+    solver = build_solver(
+        registration_cfg=registration_cfg,
+        device=device,
+        model=model,
+    )
     local_dir = output_dir
 
     rows = []

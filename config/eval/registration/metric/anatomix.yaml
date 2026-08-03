@@ -1,0 +1,47 @@
+name: anatomix
+requires_checkpoint: false
+channel_mode: all
+# source: checkpoint path in the cloned upstream Anatomix repository.
+checkpoint_path: ${project_root}/third_party/anatomix/model-weights/anatomix.pth
+
+# source: Anatomix paper Appendix B.4.4 clips CT to [-450, 450] HU;
+# upstream registration leaves MRI clipping disabled by default.
+fixed_clip: [-450.0, 450.0]
+moving_clip: null
+# source: Anatomix paper Appendix B.4.2 and upstream downscale_feat_scalar.
+feature_scale: 0.1
+# source: upstream Anatomix instance_optimization.py multiplies channel-mean SSD by 12.
+loss_scale: 12.0
+# source: upstream Anatomix uses ConvexAdam correlate, which applies a
+# 3-control-point box filter twice to aggregate descriptor SSD locally.
+local_cost:
+  kernel_size: 3
+  aggregation_passes: 2
+
+# source: upstream Anatomix instance_optimization.py MIND-SSC arguments.
+mind:
+  radius: 1
+  dilation: 2
+  # source: literal masked-feature constants in upstream ConvexAdam/Anatomix.
+  mask:
+    erosion_kernel_size: 3
+    erosion_threshold: 0.9
+    downsample_factor: 2
+
+# source: Anatomix paper Table 10 and upstream registration load_model defaults.
+model:
+  num_downs: 4
+  channel_multiplier: 16
+  output_channels: 16
+  norm: batch
+  interpolation: nearest
+  pooling: Max
+
+# source: upstream Anatomix registration extract_features implementation;
+# the paper Appendix B.4 independently specifies ROI 128^3 and overlap 0.8.
+sliding_window:
+  roi_size: [128, 128, 128]
+  batch_size: 2
+  overlap: 0.8
+  sigma_scale: 0.25
+  mode: gaussian

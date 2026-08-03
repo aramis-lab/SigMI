@@ -1,12 +1,14 @@
 name: locor
 learning_rate_multiplier: 1.0
 bidirectional_for_symmetric_metrics: false # if false the effective influence of the regularization term is doubled for symmetric metrics
-feature_learning_rate: 0.01
 base_dense_learning_rate: 0.04
-n_features: 5
-n_hidden_features: [16, 16]
 similarity_sliding_window_stride: 3
 similarity_sliding_window_std_multiplier: 0.8
+# source: upstream LoCoR ImageParameters defaults.
+matrix_solve_epsilon: 1.0e-4
+similarity_logarithm_epsilon: 1.0e-4
+truncate_sliding_window_at_n_stds: 3.0
+truncate_image_smoothing_at_n_stds: 4.0
 regularization_base_weight: 400.0
 
 affine:

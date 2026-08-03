@@ -1,35 +1,28 @@
 from itertools import product
 from weakref import ref
 
+from composable_mapping import CoordinateSystem, samplable_volume
 from omegaconf import OmegaConf
+import pytest
 import torch
 import torch.nn as nn
 
-from eval.registration.metrics import (
-    DeepMIMetric,
-    GlobalMutualInformationMetric,
-    build_metric,
+from eval.registration.metrics import DeepMIMetric
+from eval.registration.metrics.interface import (
+    RegistrationMetric,
+    mapping_from_values,
+    mapping_values,
+    mapping_values_and_mask,
+    tensor_to_mapping,
+    shift_with_zeros,
 )
-from eval.registration.metrics.gmi import _clamp_unit_range
-from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.ssd import SSDMetric
+from eval.registration.locor_upstream.registration import (
+    _normalize,
+    _smoothed_mapping,
+)
 from eval.registration.solvers.locor import _active_direction_items
-
-
-def _gmi_cfg(channel_mode="first"):
-    return OmegaConf.create(
-        {
-            "name": "gmi",
-            "requires_checkpoint": False,
-            "channel_mode": channel_mode,
-            "kernel_type": "gaussian",
-            "num_bins": 23,
-            "sigma_ratio": 0.5,
-            "smooth_nr": 1e-7,
-            "smooth_dr": 1e-7,
-        }
-    )
 
 
 def _deepmi_sliding_window_cfg(
@@ -71,6 +64,40 @@ def _ssd_cfg(channel_mode="first"):
             "name": "ssd",
             "requires_checkpoint": False,
             "channel_mode": channel_mode,
+            "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
+        }
+    )
+
+
+def _locor_cfg():
+    return OmegaConf.create(
+        {
+            "name": "locor",
+            "requires_checkpoint": False,
+            "channel_mode": "all",
+            "feature_extractor": {
+                "n_features": 2,
+                "n_hidden_features": [2],
+                "learning_rate": 0.01,
+            },
+            "local_least_squares": {
+                "window_std": 0.8,
+                "window_stride": 2,
+                "window_truncate": 3.0,
+                "matrix_solve_epsilon": 1.0e-4,
+                "logarithm_epsilon": 1.0e-4,
+            },
+            "preprocessing": {
+                "smoothing_std": 2.0 / 3.0,
+                "smoothing_truncate": 4.0,
+            },
+            "static_feature_extractor_fit": {
+                "enabled": True,
+                "n_iterations": 1,
+                "learning_rate": 0.01,
+                "downsample_factor": 2,
+                "window_stride": 2,
+            },
         }
     )
 
@@ -118,6 +145,10 @@ class GradModeRecordingEmbeddingModel(CountingEmbeddingModel):
 class PairedChannelModel(nn.Module):
     architecture = "paired_channel"
 
+    def discriminate(self, fixed, moving):
+        difference = (fixed - moving).abs().flatten(1).mean(dim=1, keepdim=True)
+        return torch.exp(-difference)
+
 
 class MLPHeadModel(CountingEmbeddingModel):
     architecture = "mlp_head"
@@ -136,31 +167,104 @@ class CalibratedSiglipModel(CountingEmbeddingModel):
         return torch.sigmoid(4.0 * cosine - 1.25)
 
 
-class SampledMapping:
-    def __init__(self, values, mask):
-        self.values = values
-        self.mask = mask
-
-    def sample(self):
-        return self
-
-    def generate(self):
-        return self.values, self.mask
+def _mapping(values, mask=None):
+    return tensor_to_mapping(
+        image=values,
+        mask=mask,
+        spacing_xyz=torch.ones(3),
+    )
 
 
 class RecordingMetric(RegistrationMetric):
     def __init__(self):
         self.input_shape = None
 
-    def loss(self, fixed, warped_moving):
-        self.input_shape = fixed.shape
-        return (warped_moving - fixed).square().mean(), 1
+    def loss(self, fixed, warped_moving, cache_key=0):
+        _ = cache_key
+        fixed_values, moving_values, _ = self._sample_image_pair_and_valid_mask(
+            fixed,
+            warped_moving,
+        )
+        self.input_shape = fixed_values.shape
+        return (moving_values - fixed_values).square().mean(), 1
 
 
-def test_registration_metric_factory_builds_gmi():
-    metric = build_metric(_gmi_cfg(), model=None)
-    assert isinstance(metric, GlobalMutualInformationMetric)
-    assert metric.name == "gmi"
+def test_default_preprocessing_normalizes_and_smooths_without_adding_channels():
+    values = torch.rand(
+        (1, 1, 10, 10, 10),
+        generator=torch.Generator().manual_seed(14),
+    ) * 8.0 - 3.0
+    coordinates = CoordinateSystem.voxel(
+        spatial_shape=values.shape[2:],
+        voxel_size=[1.0, 1.0, 1.0],
+    )
+    mapping = samplable_volume(values, coordinate_system=coordinates)
+    metric = SSDMetric(_ssd_cfg())
+
+    expected_normalized = _normalize(mapping)
+    actual_normalized = metric.preprocess(mapping, role="fixed")
+    torch.testing.assert_close(
+        actual_normalized.sample().generate_values(),
+        expected_normalized.sample().generate_values(),
+    )
+
+    sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
+    truncate_at_n_stds = 4.0
+    expected_stage = _smoothed_mapping(
+        expected_normalized,
+        sampling_spacing=sampling_spacing,
+        truncate_at_n_stds=truncate_at_n_stds,
+    )
+    actual_stage = metric.preprocess_stage(
+        actual_normalized,
+        role="fixed",
+        sampling_spacing=sampling_spacing,
+        truncate_at_n_stds=truncate_at_n_stds,
+    )
+    actual_values = actual_stage.sample().generate_values()
+    expected_values = expected_stage.sample().generate_values()
+    assert actual_values.shape[1] == values.shape[1]
+    torch.testing.assert_close(actual_values, expected_values[:, :1])
+
+
+def test_locor_mapping_preprocessing_delegates_to_upstream_smoothing():
+    values = torch.rand(
+        (1, 1, 10, 10, 10),
+        generator=torch.Generator().manual_seed(25),
+    )
+    coordinates = CoordinateSystem.voxel(
+        spatial_shape=values.shape[2:],
+        voxel_size=[1.0, 1.0, 1.0],
+    )
+    mapping = samplable_volume(values, coordinate_system=coordinates)
+    metric = LocorMetric(_locor_cfg())
+    sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
+    truncate_at_n_stds = 4.0
+
+    normalized_mapping = metric.preprocess(mapping, role="fixed")
+    native_stage = metric.preprocess_stage(
+        mapping,
+        role="fixed",
+        sampling_spacing=sampling_spacing,
+        truncate_at_n_stds=truncate_at_n_stds,
+    )
+    assert normalized_mapping.sample().generate_values().shape[1] == 2
+    assert native_stage.sample().generate_values().shape[1] == 2
+    native_normalized = metric.normalize(mapping, role="fixed")
+    normalized_values, normalized_mask = mapping_values_and_mask(native_normalized)
+    expected_native_stage = _smoothed_mapping(
+        mapping_from_values(
+            normalized_values[:, :1],
+            native_normalized,
+            normalized_mask,
+        ),
+        sampling_spacing=sampling_spacing,
+        truncate_at_n_stds=truncate_at_n_stds,
+    )
+    torch.testing.assert_close(
+        native_stage.sample().generate_values(),
+        expected_native_stage.sample().generate_values(),
+    )
 
 
 def test_registration_metric_symmetry_contract():
@@ -172,7 +276,6 @@ def test_registration_metric_symmetry_contract():
     assert not paired_deepmi.is_symmetric
     assert not mlp_deepmi.is_symmetric
     assert SSDMetric.is_symmetric
-    assert GlobalMutualInformationMetric.is_symmetric
     assert not LocorMetric.is_symmetric
 
 
@@ -204,76 +307,12 @@ def test_locor_direction_selection_respects_symmetry_override():
     assert [direction_index for direction_index, _ in asymmetric_items] == [0, 1]
 
 
-def test_gmi_loss_prefers_identical_images():
-    metric = GlobalMutualInformationMetric(_gmi_cfg())
-    fixed = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
-    identical_loss, patch_count = metric.loss(fixed=fixed, warped_moving=fixed)
-    shifted_loss, _ = metric.loss(
-        fixed=fixed,
-        warped_moving=torch.roll(fixed, shifts=1, dims=2),
-    )
-    assert identical_loss < shifted_loss
-    assert patch_count == 1
-
-
-def test_gmi_loss_backpropagates_to_warped_image():
-    metric = GlobalMutualInformationMetric(_gmi_cfg())
-    fixed = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
-    warped = torch.roll(fixed, shifts=1, dims=2).clone().requires_grad_(True)
-    loss, patch_count = metric.loss(fixed=fixed, warped_moving=warped)
-    loss.backward()
-    assert patch_count == 1
-    assert warped.grad is not None
-    assert torch.isfinite(warped.grad).all()
-
-
-def test_gmi_masked_loss_uses_valid_voxels_only():
-    metric = GlobalMutualInformationMetric(_gmi_cfg())
-    fixed = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
-    warped = torch.roll(fixed, shifts=1, dims=2)
-    valid_mask = torch.zeros_like(fixed, dtype=torch.bool)
-    valid_mask[:, :, :2] = True
-    masked_loss, patch_count = metric._masked_loss(
-        fixed=fixed,
-        warped_moving=warped,
-        valid_mask=valid_mask,
-    )
-    expected_loss, _ = metric.loss(
-        fixed=fixed[valid_mask].reshape(1, 1, -1),
-        warped_moving=warped[valid_mask].reshape(1, 1, -1),
-    )
-    assert torch.allclose(masked_loss, expected_loss)
-    assert patch_count == 1
-
-
-def test_gmi_clamps_small_unit_range_overshoot():
-    image = torch.tensor([[[[[-1e-6, 0.5, 1.000001]]]]], dtype=torch.float32)
-    clamped = _clamp_unit_range(image)
-    assert float(clamped.min()) == 0.0
-    assert float(clamped.max()) == 1.0
-
-
-def test_gmi_rejects_large_images_outside_unit_range():
-    image = torch.tensor([[[[[-0.1, 0.5, 1.1]]]]], dtype=torch.float32)
-    try:
-        _clamp_unit_range(image)
-    except AssertionError:
-        return
-    raise AssertionError("GMI should reject inputs outside [0, 1]")
-
-
 def test_registration_metric_uses_full_stage_grid_not_locor_similarity_grid():
     metric = RecordingMetric()
     values = torch.ones((1, 1, 5, 6, 7), dtype=torch.float32)
-    mapping = SampledMapping(values=values, mask=torch.ones_like(values, dtype=torch.bool))
+    mapping = _mapping(values, torch.ones_like(values, dtype=torch.bool))
 
-    metric.sampled_masked_loss(
-        direction_index=0,
-        reference_initialized=mapping,
-        registered_moving=mapping,
-        reference_image_parameters=None,
-        similarity_coordinates=object(),
-    )
+    metric.loss(mapping, mapping)
 
     assert metric.input_shape == (1, 1, 5, 6, 7)
 
@@ -287,38 +326,10 @@ def test_ssd_multichannel_mode_averages_channels():
     )
     mask = torch.ones((1, 1, 2, 2, 2), dtype=torch.bool)
 
-    loss, patch_count = metric.sampled_masked_loss(
-        direction_index=0,
-        reference_initialized=SampledMapping(fixed, mask),
-        registered_moving=SampledMapping(warped, mask),
-        reference_image_parameters=None,
-        similarity_coordinates=None,
-    )
+    loss, patch_count = metric.loss(_mapping(fixed, mask), _mapping(warped, mask))
 
     assert torch.allclose(loss, torch.tensor(5.0))
     assert patch_count == 1
-
-
-def test_gmi_multichannel_mode_averages_channels():
-    metric = GlobalMutualInformationMetric(_gmi_cfg(channel_mode="all"))
-    first_channel = torch.linspace(0.0, 1.0, 27).reshape(1, 1, 3, 3, 3)
-    second_channel = torch.linspace(0.0, 2.0, 27).reshape(1, 1, 3, 3, 3)
-    fixed = torch.cat([first_channel, second_channel], dim=1)
-    warped = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
-    mask = torch.ones((1, 1, 3, 3, 3), dtype=torch.bool)
-
-    loss, patch_count = metric.sampled_masked_loss(
-        direction_index=0,
-        reference_initialized=SampledMapping(fixed, mask),
-        registered_moving=SampledMapping(warped, mask),
-        reference_image_parameters=None,
-        similarity_coordinates=None,
-    )
-    loss.backward()
-
-    assert torch.isfinite(loss)
-    assert patch_count == 1
-    assert torch.isfinite(warped.grad).all()
 
 
 def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad():
@@ -326,9 +337,14 @@ def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad()
     metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
     moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
 
-    metric.init_fixed(fixed)
-    loss, patch_count = metric.loss_and_backward(fixed=fixed, warped_moving=moving)
+    metric.init_fixed(fixed_mapping)
+    loss, patch_count = metric.loss_and_backward(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+    )
 
     assert len(metric._patch_grid_slices((3, 3, 3), (2, 2, 2))) == 8
     assert model.encode_batch_sizes == [4, 4, 4, 4]
@@ -337,15 +353,110 @@ def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad()
     assert torch.isfinite(moving.grad).all()
 
 
+def test_deepmi_local_costs_prefer_the_known_patch_displacement():
+    fixed = torch.rand(
+        (1, 1, 8, 8, 8),
+        generator=torch.Generator().manual_seed(31),
+    )
+    moving = shift_with_zeros(fixed, (0, 0, 2))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(),
+        model=CountingEmbeddingModel(),
+    )
+    metric.initialize(fixed_mapping, moving_mapping, trainable=False)
+
+    identity_costs = metric.local_costs(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=moving_mapping,
+        displacement=(0, 0, 0),
+        sampling_spacing=2,
+    )
+    aligned_costs = metric.local_costs(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=moving_mapping,
+        displacement=(0, 0, -2),
+        sampling_spacing=2,
+    )
+
+    assert aligned_costs.shape == (4, 4, 4)
+    assert aligned_costs[:, :, :-1].mean() < identity_costs[:, :, :-1].mean()
+
+
+def test_deepmi_local_costs_cache_fixed_embeddings_and_batch_candidates():
+    model = CountingEmbeddingModel()
+    metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
+    fixed = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(32),
+    )
+    fixed_mapping = _mapping(fixed)
+    metric.initialize(fixed_mapping, fixed_mapping, trainable=False)
+
+    first = metric.local_costs(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=fixed_mapping,
+        displacement=(0, 0, 0),
+        sampling_spacing=2,
+    )
+    second = metric.local_costs(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=fixed_mapping,
+        displacement=(0, 0, 2),
+        sampling_spacing=2,
+    )
+    repeated_first = metric.local_costs(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=fixed_mapping,
+        displacement=(0, 0, 0),
+        sampling_spacing=2,
+    )
+
+    assert first.shape == second.shape == (2, 2, 2)
+    torch.testing.assert_close(repeated_first, first)
+    assert model.encode_batch_sizes == [4, 4, 4, 4, 4]
+
+
+def test_paired_channel_deepmi_returns_one_local_cost_per_control_point():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(),
+        model=PairedChannelModel(),
+    )
+    fixed = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(33),
+    )
+    fixed_mapping = _mapping(fixed)
+    metric.initialize(fixed_mapping, fixed_mapping, trainable=False)
+
+    costs = metric.local_costs(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=fixed_mapping,
+        displacement=(0, 0, 0),
+        sampling_spacing=2,
+    )
+
+    torch.testing.assert_close(costs, -torch.ones_like(costs))
+
+
 def test_deepmi_sliding_window_reuses_fixed_embeddings_for_repeated_loss_calls():
     model = CountingEmbeddingModel()
     metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
     moving = torch.flip(fixed, dims=(2,))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
 
-    metric.init_fixed(fixed)
-    metric.loss(fixed=fixed, warped_moving=moving)
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.init_fixed(fixed_mapping)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
 
     assert model.encode_batch_sizes == [4, 4, 4, 4, 4, 4]
 
@@ -359,10 +470,18 @@ def test_deepmi_loss_reports_patch_count():
         1, 1, 3, 3, 3
     )
     moving = torch.flip(fixed, dims=(2,))
-    metric.init_fixed(fixed)
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
+    metric.init_fixed(fixed_mapping)
 
-    _, first_patch_count = metric.loss(fixed=fixed, warped_moving=moving)
-    _, second_patch_count = metric.loss(fixed=fixed, warped_moving=moving)
+    _, first_patch_count = metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+    )
+    _, second_patch_count = metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+    )
 
     assert first_patch_count == 8
     assert second_patch_count == 8
@@ -406,6 +525,8 @@ def test_deepmi_cyclic_offset_cycle_averages_to_dense_objective():
         1, 1, 6, 6, 6
     )
     moving = torch.flip(fixed, dims=(2,))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
     full_metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(stride=(1, 1, 1)),
         model=CountingEmbeddingModel(),
@@ -419,13 +540,16 @@ def test_deepmi_cyclic_offset_cycle_averages_to_dense_objective():
         ),
         model=cyclic_model,
     )
-    full_metric.init_fixed(fixed)
-    cyclic_metric.init_fixed(fixed)
+    full_metric.init_fixed(fixed_mapping)
+    cyclic_metric.init_fixed(fixed_mapping)
 
-    full_loss, _ = full_metric.loss(fixed=fixed, warped_moving=moving)
+    full_loss, _ = full_metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+    )
     encode_calls_after_fixed_cache = len(cyclic_model.encode_batch_sizes)
     cyclic_losses = [
-        cyclic_metric.loss(fixed=fixed, warped_moving=moving)[0]
+        cyclic_metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)[0]
         for _ in range(8)
     ]
 
@@ -534,6 +658,8 @@ def test_deepmi_jitter_resamples_and_lazily_caches_fixed_embeddings(
         1, 1, 6, 6, 6
     )
     moving = torch.flip(fixed, dims=(2,))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
     model = CountingEmbeddingModel()
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
@@ -564,14 +690,14 @@ def test_deepmi_jitter_resamples_and_lazily_caches_fixed_embeddings(
         record_jitter_patch_grid_slices,
     )
 
-    metric.init_fixed(fixed)
+    metric.init_fixed(fixed_mapping)
     assert model.encode_batch_sizes == []
     assert metric.fixed_cache[0]["fixed_embeddings_by_center"] == {}
     assert "patch_phases" not in metric.fixed_cache[0]
 
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
     assert metric.fixed_cache[0]["fixed_embeddings_by_center"]
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
 
     assert len(sampled_starts) == 2
     assert sampled_starts[0] != sampled_starts[1]
@@ -582,6 +708,8 @@ def test_deepmi_jitter_reuses_cached_fixed_embeddings(monkeypatch):
         1, 1, 6, 6, 6
     )
     moving = torch.flip(fixed, dims=(2,))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
     model = CountingEmbeddingModel()
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
@@ -600,10 +728,10 @@ def test_deepmi_jitter_reuses_cached_fixed_embeddings(monkeypatch):
         lambda base_patch_slices, random_seed=None: base_patch_slices,
     )
 
-    metric.init_fixed(fixed)
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.init_fixed(fixed_mapping)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
     n_encode_calls_after_first_loss = len(model.encode_batch_sizes)
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
 
     assert len(metric.fixed_cache[0]["fixed_embeddings_by_center"]) == len(
         base_patch_slices
@@ -659,6 +787,8 @@ def test_deepmi_random_sampling_resamples_without_caching_iteration_phases(
         1, 1, 6, 6, 6
     )
     moving = torch.flip(fixed, dims=(2,))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             loss_mode="random_patches",
@@ -693,10 +823,10 @@ def test_deepmi_random_sampling_resamples_without_caching_iteration_phases(
         record_random_patch_grid_slices,
     )
 
-    metric.init_fixed(fixed)
+    metric.init_fixed(fixed_mapping)
     assert "patch_phases" not in metric.fixed_cache[0]
-    metric.loss(fixed=fixed, warped_moving=moving)
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
 
     assert len(sampled_starts) == 2
     assert sampled_starts[0] != sampled_starts[1]
@@ -709,6 +839,8 @@ def test_deepmi_random_sampling_caches_fixed_embeddings_by_voxel_center(
         1, 1, 6, 6, 6
     )
     moving = torch.flip(fixed, dims=(2,))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
     model = CountingEmbeddingModel()
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
@@ -728,10 +860,10 @@ def test_deepmi_random_sampling_caches_fixed_embeddings_by_voxel_center(
         lambda spatial_shape, patch_size, random_seed=None: patch_slices,
     )
 
-    metric.init_fixed(fixed)
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.init_fixed(fixed_mapping)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
     n_encode_calls_after_first_loss = len(model.encode_batch_sizes)
-    metric.loss(fixed=fixed, warped_moving=moving)
+    metric.loss(fixed=fixed_mapping, warped_moving=moving_mapping)
 
     assert len(metric.fixed_cache[0]["fixed_embeddings_by_center"]) == 27
     assert n_encode_calls_after_first_loss == 14
@@ -743,6 +875,8 @@ def test_deepmi_random_sampling_encodes_fixed_before_differentiable_moving_batch
         1, 1, 6, 6, 6
     )
     moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
     model = GradModeRecordingEmbeddingModel()
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
@@ -752,8 +886,11 @@ def test_deepmi_random_sampling_encodes_fixed_before_differentiable_moving_batch
         model=model,
     )
 
-    metric.init_fixed(fixed)
-    loss, patch_count = metric.loss(fixed=fixed, warped_moving=moving)
+    metric.init_fixed(fixed_mapping)
+    loss, patch_count = metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+    )
     loss.backward()
 
     assert patch_count == 27
@@ -784,7 +921,9 @@ def test_deepmi_sliding_window_backpropagates_before_encoding_next_chunk():
     metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
     moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
-    metric.init_fixed(fixed)
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
+    metric.init_fixed(fixed_mapping)
 
     grad_ready_before_encode = []
     original_encode = model.encode
@@ -794,7 +933,10 @@ def test_deepmi_sliding_window_backpropagates_before_encoding_next_chunk():
         return original_encode(imgs)
 
     model.encode = encode_and_record
-    metric.loss_and_backward(fixed=fixed, warped_moving=moving)
+    metric.loss_and_backward(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+    )
 
     assert grad_ready_before_encode == [False, True]
 
@@ -806,22 +948,25 @@ def test_deepmi_streamed_backward_matches_full_loss_backward():
     streamed_scale = torch.tensor(0.9, requires_grad=True)
     full_moving = moving * full_scale
     streamed_moving = moving * streamed_scale
+    fixed_mapping = _mapping(fixed)
+    full_moving_mapping = _mapping(full_moving)
+    streamed_moving_mapping = _mapping(streamed_moving)
     full_metric = DeepMIMetric(_deepmi_sliding_window_cfg(), CountingEmbeddingModel())
     streamed_metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(),
         CountingEmbeddingModel(),
     )
-    full_metric.init_fixed(fixed)
-    streamed_metric.init_fixed(fixed)
+    full_metric.init_fixed(fixed_mapping)
+    streamed_metric.init_fixed(fixed_mapping)
 
     full_loss, full_patch_count = full_metric.loss(
-        fixed=fixed,
-        warped_moving=full_moving,
+        fixed=fixed_mapping,
+        warped_moving=full_moving_mapping,
     )
     full_loss.backward()
     streamed_loss, streamed_patch_count = streamed_metric.loss_and_backward(
-        fixed=fixed,
-        warped_moving=streamed_moving,
+        fixed=fixed_mapping,
+        warped_moving=streamed_moving_mapping,
     )
 
     assert torch.allclose(streamed_loss, full_loss.detach())
@@ -834,21 +979,16 @@ def test_deepmi_reuses_explicit_fixed_mapping_cache():
     metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
     fixed = torch.linspace(0.0, 1.0, 27, dtype=torch.float32).reshape(1, 1, 3, 3, 3)
     mask = torch.ones_like(fixed, dtype=torch.bool)
-    fixed_mapping = SampledMapping(values=fixed, mask=mask)
-    metric.init_fixed_from_mapping(
-        direction_index=1,
-        reference_initialized=fixed_mapping,
-    )
+    fixed_mapping = _mapping(fixed, mask)
+    metric.init_fixed(fixed_mapping, cache_key=1)
 
     for _ in range(2):
         moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
-        moving_mapping = SampledMapping(values=moving, mask=mask)
-        metric.sampled_masked_loss_and_backward(
-            direction_index=1,
-            reference_initialized=fixed_mapping,
-            registered_moving=moving_mapping,
-            reference_image_parameters=None,
-            similarity_coordinates=None,
+        moving_mapping = _mapping(moving, mask)
+        metric.loss_and_backward(
+            fixed=fixed_mapping,
+            warped_moving=moving_mapping,
+            cache_key=1,
             weight=1.0,
             retain_graph=False,
         )
@@ -867,19 +1007,14 @@ def test_deepmi_multichannel_mode_scores_channels_as_single_channel_images():
     fixed = torch.cat([first_channel, second_channel], dim=1)
     moving = torch.flip(fixed, dims=(2,)).clone().requires_grad_(True)
     mask = torch.ones((1, 1, 3, 3, 3), dtype=torch.bool)
-    fixed_mapping = SampledMapping(values=fixed, mask=mask)
-    moving_mapping = SampledMapping(values=moving, mask=mask)
+    fixed_mapping = _mapping(fixed, mask)
+    moving_mapping = _mapping(moving, mask)
 
-    metric.init_fixed_from_mapping(
-        direction_index=0,
-        reference_initialized=fixed_mapping,
-    )
-    metric.sampled_masked_loss_and_backward(
-        direction_index=0,
-        reference_initialized=fixed_mapping,
-        registered_moving=moving_mapping,
-        reference_image_parameters=None,
-        similarity_coordinates=None,
+    metric.init_fixed(fixed_mapping, cache_key=0)
+    metric.loss_and_backward(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+        cache_key=0,
         weight=1.0,
         retain_graph=False,
     )

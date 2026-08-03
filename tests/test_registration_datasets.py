@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import nibabel as nib
 import numpy as np
+import torch
 
 from eval.registration import datasets
 from eval.registration.datasets import RegistrationDataset
@@ -58,6 +59,10 @@ def test_registration_dataset_loads_selected_synthetic_pair(
     assert sample["moving"].shape == (1, 1, 3, 3, 3)
     assert sample["fixed"].sum() == 1.0
     assert sample["moving"].sum() == 1.0
+    assert sample["fixed_mask"].dtype == torch.bool
+    assert sample["moving_mask"].dtype == torch.bool
+    assert sample["fixed_mask"].sum() == 1
+    assert sample["moving_mask"].sum() == 1
 
 
 def test_registration_dataset_selects_explicit_ids_in_configured_order(

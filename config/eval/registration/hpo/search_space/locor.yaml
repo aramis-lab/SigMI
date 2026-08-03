@@ -26,7 +26,7 @@ search_space:
     high: 1.0e-1
     log: true
   feature_learning_rate:
-    path: eval.registration.solver.feature_learning_rate
+    path: eval.registration.metric.feature_extractor.learning_rate
     distribution: float
     low: 1.0e-3
     high: 1.0e-1
@@ -38,7 +38,7 @@ search_space:
     high: 4.0
     log: false
   n_features:
-    path: eval.registration.solver.n_features
+    path: eval.registration.metric.feature_extractor.n_features
     distribution: int
     low: 1
     high: 5

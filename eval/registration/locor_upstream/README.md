@@ -7,5 +7,4 @@ source files and remain covered by the included MIT license.
 
 Only the dependency closure used by the DeepMI metric and LoCoR solver is
 included. DeepMI integration and behavioral changes belong outside this
-directory, under `eval/registration/metrics`, `eval/registration/solvers`, and
-`eval/registration/locor_adapter.py`.
+directory, under `eval/registration/metrics` and `eval/registration/solvers`.

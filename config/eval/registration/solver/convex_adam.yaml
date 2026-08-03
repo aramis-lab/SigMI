@@ -1,0 +1,27 @@
+name: convex_adam
+# null keeps the primary metric for the convex stage.
+convex_stage_metric: null
+# source: upstream ConvexAdam convex_adam_MIND.py defaults at commit b229e52.
+lambda_weight: 1.25
+grid_spacing: 6
+displacement_half_width: 4
+n_iterations: 80
+final_smoothing: 0
+# source: upstream Anatomix instance_optimization.py applies final smoothing 3 times.
+final_smoothing_passes: 3
+# source: upstream ConvexAdam convex_adam_MIND.py default at commit b229e52.
+adam_grid_spacing: 2
+# source: upstream Anatomix instance_optimization.py uses kernel 3 for 3 passes.
+adam_smoothing_kernel: 3
+adam_smoothing_passes: 3
+# source: upstream Anatomix instance_optimization.py run_instance_opt default.
+learning_rate: 1.0
+# source: PyTorch Adam defaults, which upstream Anatomix leaves unchanged.
+adam_betas: [0.9, 0.999]
+adam_epsilon: 1.0e-8
+adam_weight_decay: 0.0
+# source: upstream ConvexAdam defaults; the implementation uses 15 IC iterations.
+inverse_consistency: true
+inverse_consistency_iterations: 15
+# source: upstream ConvexAdam convex_adam_MIND.py default at commit b229e52.
+dtype: float16 # float16 | float32

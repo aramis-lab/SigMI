@@ -6,10 +6,48 @@ from monai.data.utils import dense_patch_slices, iter_patch_slices
 import torch
 import torch.nn.functional as F
 
-from eval.registration.metrics.interface import RegistrationMetric, metric_channel_mode
+from eval.registration.metrics.interface import (
+    RegistrationMetric,
+    mapping_values,
+    mapping_values_and_mask,
+    metric_channel_mode,
+)
 
 EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
 SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
+
+
+def _control_grid_patch_slices(spatial_shape, patch_size, sampling_spacing):
+    """center one patch on every regular deformation control point."""
+    control_shape = tuple(size // sampling_spacing for size in spatial_shape)
+    centers = product(*(range(size) for size in control_shape))
+    patch_slices = []
+    for control_index in centers:
+        patch_center = tuple(
+            index * sampling_spacing + sampling_spacing // 2
+            for index in control_index
+        )
+        patch_slices.append(
+            tuple(
+                slice(
+                    center - patch_size_value // 2,
+                    center - patch_size_value // 2 + patch_size_value,
+                )
+                for center, patch_size_value in zip(patch_center, patch_size)
+            )
+        )
+    return control_shape, patch_slices
+
+
+def _displaced_patch_slices(patch_slices, displacement):
+    """move patch sampling centers opposite a zero-padded tensor translation."""
+    return [
+        tuple(
+            slice(axis_slice.start - offset, axis_slice.stop - offset)
+            for axis_slice, offset in zip(patch, displacement)
+        )
+        for patch in patch_slices
+    ]
 
 
 class DeepMIMetric(RegistrationMetric):
@@ -28,9 +66,137 @@ class DeepMIMetric(RegistrationMetric):
         self.model.eval()
         self.is_symmetric = self.model.architecture in SYMMETRIC_ARCHITECTURES
         self.fixed_cache = {}
-        self.fixed_mapping_masks = {}
+        self.local_cost_grid_cache = {}
+        self.local_cost_embedding_cache = {}
+        self.local_cost_moving_embeddings_by_center = {}
+        self.local_cost_images = ()
 
-    def init_fixed(self, fixed, cache_key=0, random_seed=None):
+    def initialize(self, fixed, moving, trainable):
+        _ = trainable
+        self.local_cost_grid_cache = {}
+        self.local_cost_embedding_cache = {}
+        self.local_cost_moving_embeddings_by_center = {}
+        fixed = mapping_values(fixed).float()
+        moving = mapping_values(moving).float()
+        self.local_cost_images = ((fixed, moving), (moving, fixed))
+
+    def local_costs(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement,
+        sampling_spacing,
+    ):
+        """score DeepMI patch pairs on a regular displaced control grid."""
+        fixed_values = mapping_values(fixed)
+        moving_values = mapping_values(moving)
+        assert fixed_values.shape == moving_values.shape
+        assert fixed_values.ndim == 5 and fixed_values.shape[0] == 1
+        assert len(displacement) == 3
+        assert sampling_spacing > 0
+        fixed_model, moving_model = self.local_cost_images[direction_index]
+        assert fixed_model.shape == fixed_values.shape
+        assert moving_model.shape == moving_values.shape
+        spatial_shape = tuple(int(value) for value in fixed_values.shape[2:])
+        assert all(size % sampling_spacing == 0 for size in spatial_shape)
+        assert all(value % sampling_spacing == 0 for value in displacement)
+        patch_size = tuple(int(value) for value in self.metric_cfg.patch_size)
+        assert len(patch_size) == 3
+        batch_size = int(self.metric_cfg.patch_batch_size)
+        assert batch_size > 0
+        grid_key = (spatial_shape, sampling_spacing)
+        if grid_key not in self.local_cost_grid_cache:
+            self.local_cost_grid_cache[grid_key] = _control_grid_patch_slices(
+                spatial_shape=spatial_shape,
+                patch_size=patch_size,
+                sampling_spacing=sampling_spacing,
+            )
+        control_shape, fixed_slices = self.local_cost_grid_cache[grid_key]
+        moving_slices = _displaced_patch_slices(fixed_slices, displacement)
+
+        fixed_embeddings = None
+        embedding_cache_key = (direction_index, grid_key)
+        if self.model.architecture in EMBEDDING_ARCHITECTURES:
+            if embedding_cache_key not in self.local_cost_embedding_cache:
+                embeddings = []
+                with torch.no_grad():
+                    for start in range(0, len(fixed_slices), batch_size):
+                        fixed_batch = self._patch_grid_from_slices(
+                            image=fixed_model,
+                            patch_slices=fixed_slices[start : start + batch_size],
+                            patch_size=patch_size,
+                        )
+                        embeddings.append(self._embedding(fixed_batch).detach())
+                self.local_cost_embedding_cache[embedding_cache_key] = torch.cat(
+                    embeddings,
+                    dim=0,
+                )
+            fixed_embeddings = self.local_cost_embedding_cache[embedding_cache_key]
+
+            moving_center_keys = [
+                tuple(axis_slice.start for axis_slice in patch)
+                for patch in moving_slices
+            ]
+            moving_cache_key = (direction_index, grid_key)
+            if moving_cache_key not in self.local_cost_moving_embeddings_by_center:
+                self.local_cost_moving_embeddings_by_center[moving_cache_key] = {}
+            moving_embeddings_by_center = (
+                self.local_cost_moving_embeddings_by_center[moving_cache_key]
+            )
+            missing_centers = [
+                (center_key, patch)
+                for center_key, patch in zip(moving_center_keys, moving_slices)
+                if center_key not in moving_embeddings_by_center
+            ]
+            with torch.no_grad():
+                for start in range(0, len(missing_centers), batch_size):
+                    missing_batch = missing_centers[start : start + batch_size]
+                    moving_batch = self._patch_grid_from_slices(
+                        image=moving_model,
+                        patch_slices=[patch for _, patch in missing_batch],
+                        patch_size=patch_size,
+                    )
+                    missing_embeddings = self._embedding(moving_batch).detach()
+                    for (center_key, _), embedding in zip(
+                        missing_batch,
+                        missing_embeddings,
+                    ):
+                        moving_embeddings_by_center[center_key] = embedding.unsqueeze(0)
+            moving_embeddings = torch.cat(
+                [moving_embeddings_by_center[key] for key in moving_center_keys],
+                dim=0,
+            )
+            return self._embedding_costs(
+                fixed_emb=fixed_embeddings,
+                moving_emb=moving_embeddings,
+            ).reshape(control_shape)
+
+        costs = []
+        with torch.no_grad():
+            for start in range(0, len(moving_slices), batch_size):
+                batch_moving_slices = moving_slices[start : start + batch_size]
+                moving_batch = self._patch_grid_from_slices(
+                    image=moving_model,
+                    patch_slices=batch_moving_slices,
+                    patch_size=patch_size,
+                )
+                fixed_batch = self._patch_grid_from_slices(
+                    image=fixed_model,
+                    patch_slices=fixed_slices[
+                        start : start + len(batch_moving_slices)
+                    ],
+                    patch_size=patch_size,
+                )
+                costs.append(
+                    self._patch_costs(
+                        fixed_patch=fixed_batch,
+                        moving_patch=moving_batch,
+                    )
+                )
+        return torch.cat(costs).reshape(control_shape)
+
+    def _init_fixed_values(self, fixed, cache_key, random_seed):
         patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
         spatial_shape = tuple(int(v) for v in fixed.shape[2:])
         loss_mode = self.metric_cfg.loss_mode
@@ -92,16 +258,9 @@ class DeepMIMetric(RegistrationMetric):
                 )
         self.fixed_cache[cache_key] = cache
 
-    def init_fixed_from_mapping(
-        self,
-        direction_index,
-        reference_initialized,
-    ):
-        reference_values, reference_mask = reference_initialized.sample().generate()
-        assert reference_mask is not None, "sampled metric mappings must carry a mask"
-        reference_mask = reference_mask[:, :1]
+    def init_fixed(self, fixed, cache_key=0):
+        reference_values, reference_mask = mapping_values_and_mask(fixed)
         reference_values = self._selected_mapping_channels(reference_values)
-        self.fixed_mapping_masks[direction_index] = reference_mask
         random_seed = None
         loss_mode = self.metric_cfg.loss_mode
         sampling_mode = self.metric_cfg.sliding_window.sampling_mode
@@ -112,29 +271,34 @@ class DeepMIMetric(RegistrationMetric):
         for channel_index in range(reference_values.shape[1]):
             fixed = reference_values[:, channel_index : channel_index + 1]
             fixed = fixed * reference_mask.to(reference_values.dtype)
-            self.init_fixed(
+            channel_cache_key = (
+                cache_key
+                if reference_values.shape[1] == 1
+                else (cache_key, channel_index)
+            )
+            self._init_fixed_values(
                 fixed=fixed,
-                cache_key=(direction_index, channel_index),
+                cache_key=channel_cache_key,
                 random_seed=random_seed,
             )
 
-    def loss(self, fixed, warped_moving):
+    def _loss_values(self, fixed, warped_moving, cache_key):
         loss_mode = self.metric_cfg.loss_mode
         if loss_mode == "resize":
             return self._resize_loss(
                 fixed=fixed,
                 warped_moving=warped_moving,
-                cache_key=0,
+                cache_key=cache_key,
             )
         if loss_mode in ("sliding_window", "random_patches"):
             return self._patch_aggregate_loss(
                 fixed=fixed,
                 warped_moving=warped_moving,
-                cache_key=0,
+                cache_key=cache_key,
             )
         raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
 
-    def loss_and_backward(
+    def _loss_values_and_backward(
         self,
         fixed,
         warped_moving,
@@ -159,23 +323,18 @@ class DeepMIMetric(RegistrationMetric):
         (weight * loss).backward(retain_graph=retain_graph)
         return loss.detach(), patch_count
 
-    def sampled_masked_loss_and_backward(
+    def _mapping_loss(
         self,
-        direction_index,
-        reference_initialized,
-        registered_moving,
-        reference_image_parameters,
-        similarity_coordinates,
+        fixed,
+        warped_moving,
+        cache_key,
+        backward,
         weight,
         retain_graph,
     ):
-        _ = reference_image_parameters, similarity_coordinates
-        reference_values, _ = reference_initialized.sample().generate()
-        registered_values, registered_mask = registered_moving.sample().generate()
-        assert registered_mask is not None, "sampled metric mappings must carry a mask"
-        valid_mask = self.fixed_mapping_masks[direction_index] & registered_mask[:, :1]
-        reference_values = self._selected_mapping_channels(reference_values)
-        registered_values = self._selected_mapping_channels(registered_values)
+        reference_values, registered_values, valid_mask = (
+            self._sample_image_pair_and_valid_mask(fixed, warped_moving)
+        )
         channel_losses = []
         channel_patch_counts = []
         n_channels = reference_values.shape[1]
@@ -186,18 +345,55 @@ class DeepMIMetric(RegistrationMetric):
                 fixed = fixed * valid_mask.to(reference_values.dtype)
             warped_moving = registered_values[:, channel_index : channel_index + 1]
             warped_moving = warped_moving * valid_mask.to(registered_values.dtype)
-            channel_loss, patch_count = self.loss_and_backward(
-                fixed=fixed,
-                warped_moving=warped_moving,
-                weight=weight / n_channels,
-                cache_key=(direction_index, channel_index),
-                retain_graph=retain_graph or channel_index + 1 < n_channels,
+            channel_cache_key = (
+                cache_key if n_channels == 1 else (cache_key, channel_index)
             )
+            if backward:
+                channel_loss, patch_count = self._loss_values_and_backward(
+                    fixed=fixed,
+                    warped_moving=warped_moving,
+                    weight=weight / n_channels,
+                    cache_key=channel_cache_key,
+                    retain_graph=retain_graph or channel_index + 1 < n_channels,
+                )
+            else:
+                channel_loss, patch_count = self._loss_values(
+                    fixed=fixed,
+                    warped_moving=warped_moving,
+                    cache_key=channel_cache_key,
+                )
             channel_losses.append(channel_loss)
             channel_patch_counts.append(patch_count)
         return (
             torch.stack(channel_losses).mean(),
             sum(channel_patch_counts) / len(channel_patch_counts),
+        )
+
+    def loss(self, fixed, warped_moving, cache_key=0):
+        return self._mapping_loss(
+            fixed=fixed,
+            warped_moving=warped_moving,
+            cache_key=cache_key,
+            backward=False,
+            weight=1.0,
+            retain_graph=False,
+        )
+
+    def loss_and_backward(
+        self,
+        fixed,
+        warped_moving,
+        weight=1.0,
+        cache_key=0,
+        retain_graph=False,
+    ):
+        return self._mapping_loss(
+            fixed=fixed,
+            warped_moving=warped_moving,
+            cache_key=cache_key,
+            backward=True,
+            weight=weight,
+            retain_graph=retain_graph,
         )
 
     def _resize_loss(self, fixed, warped_moving, cache_key):
@@ -366,23 +562,36 @@ class DeepMIMetric(RegistrationMetric):
             )
 
     def _patch_loss(self, fixed_patch, moving_patch):
+        return self._patch_costs(
+            fixed_patch=fixed_patch,
+            moving_patch=moving_patch,
+        ).mean()
+
+    def _patch_costs(self, fixed_patch, moving_patch):
         architecture = self.model.architecture
         if architecture in EMBEDDING_ARCHITECTURES:
             fixed_emb, moving_emb = self.model.encode_multiple([fixed_patch, moving_patch])
-            return self._embedding_loss(fixed_emb=fixed_emb, moving_emb=moving_emb)
+            return self._embedding_costs(fixed_emb=fixed_emb, moving_emb=moving_emb)
         if architecture == "paired_channel":
-            return -self.model.discriminate(fixed_patch, moving_patch).mean()
+            probabilities = self.model.discriminate(fixed_patch, moving_patch)
+            assert probabilities.numel() == fixed_patch.shape[0]
+            return -probabilities.reshape(fixed_patch.shape[0])
         raise ValueError(f"Unsupported discriminator architecture: {architecture}")
 
     def _embedding(self, patch):
         return self.model.encode(patch)
 
     def _embedding_loss(self, fixed_emb, moving_emb):
+        return self._embedding_costs(fixed_emb=fixed_emb, moving_emb=moving_emb).mean()
+
+    def _embedding_costs(self, fixed_emb, moving_emb):
         if self.embedding_score == "cosine":
             fixed_emb = F.normalize(fixed_emb, dim=1)
             moving_emb = F.normalize(moving_emb, dim=1)
-            return -(fixed_emb * moving_emb).sum(dim=1).mean()
-        return -self.model.discriminate(fixed_emb, moving_emb).mean()
+            return -(fixed_emb * moving_emb).sum(dim=1)
+        probabilities = self.model.discriminate(fixed_emb, moving_emb)
+        assert probabilities.numel() == fixed_emb.shape[0]
+        return -probabilities.reshape(fixed_emb.shape[0])
 
     def _validate_fixed_cache(self, spatial_shape, cache_key):
         assert cache_key in self.fixed_cache, "DeepMI fixed cache must be initialized"
@@ -611,7 +820,10 @@ class DeepMIMetric(RegistrationMetric):
         ):
             crop_start = max(patch_slice.start, 0)
             crop_stop = min(patch_slice.stop, spatial_size)
-            assert crop_start < crop_stop, "patch must intersect the image grid"
+            if crop_start >= crop_stop:
+                return image.new_zeros(
+                    (image.shape[0], image.shape[1], *patch_size),
+                )
             crop_slices.append(slice(crop_start, crop_stop))
             pad_before = crop_start - patch_slice.start
             pad_after = patch_size_value - (crop_stop - crop_start) - pad_before

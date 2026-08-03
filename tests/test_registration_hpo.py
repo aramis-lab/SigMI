@@ -151,12 +151,12 @@ def test_locor_parameters_apply_to_explicit_registration_owned_paths():
         == 0.02
     )
     assert configured.eval.registration.solver.base_dense_learning_rate == 0.03
-    assert configured.eval.registration.solver.feature_learning_rate == 0.04
+    assert configured.eval.registration.metric.feature_extractor.learning_rate == 0.04
     assert (
         configured.eval.registration.solver.similarity_sliding_window_std_multiplier
         == 1.5
     )
-    assert configured.eval.registration.solver.n_features == 3
+    assert configured.eval.registration.metric.feature_extractor.n_features == 3
     assert set(distributions) == set(parameters)
 
 

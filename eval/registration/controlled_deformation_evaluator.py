@@ -26,6 +26,7 @@ from eval.registration.controlled_deformations import (
     sample_single_control_point_directions,
 )
 from eval.registration.metrics import build_metric
+from eval.registration.metrics.interface import tensor_to_mapping
 from utils.offline_logging import write_csv, write_json
 
 
@@ -42,8 +43,14 @@ def _strictly_increasing(values, name):
     return values
 
 
-def _score(metric, fixed, moving):
-    loss, patch_count = metric.loss(fixed=fixed, warped_moving=moving)
+def _score(metric, fixed, moving, spacing_xyz):
+    moving_mapping = tensor_to_mapping(
+        image=moving,
+        mask=None,
+        spacing_xyz=spacing_xyz,
+    )
+    moving_mapping = metric.preprocess(moving_mapping, role="moving")
+    loss, patch_count = metric.loss(fixed=fixed, warped_moving=moving_mapping)
     return float(loss.detach().cpu().item()), float(patch_count)
 
 
@@ -96,7 +103,7 @@ def _curve_summary(rows, monotonic_tolerance):
     monotonic_step_fraction = float(np.mean(monotonic_steps))
     monotonically_increasing = bool(np.all(monotonic_steps))
     mean_excess_score = float(
-        np.trapezoid(scores - scores[0], x_values)
+        np.trapz(scores - scores[0], x_values)
         / (x_values[-1] - x_values[0])
     )
     return {
@@ -163,7 +170,6 @@ def _evaluate_translation(
     cfg,
     rng,
 ):
-    _ = spacing_xyz
     offsets = _strictly_increasing(cfg.offsets_voxels, "translation")
     axis = axis_index(cfg.axis, rng)
     sign = direction_sign(cfg.direction, rng)
@@ -186,7 +192,7 @@ def _evaluate_translation(
             )
         )
         deformed = deformed_patch.unsqueeze(0).to(fixed.device)
-        score, patch_count = _score(metric, fixed, deformed)
+        score, patch_count = _score(metric, fixed, deformed, spacing_xyz)
         rows.append(
             {
                 "step_index": step_index,
@@ -213,7 +219,6 @@ def _evaluate_rotation(
     cfg,
     rng,
 ):
-    _ = spacing_xyz
     angles = _strictly_increasing(cfg.angles_degrees, "rotation")
     axis = axis_index(cfg.axis, rng)
     sign = direction_sign(cfg.direction, rng)
@@ -236,7 +241,7 @@ def _evaluate_rotation(
             )
         )
         deformed = deformed_patch.unsqueeze(0).to(fixed.device)
-        score, patch_count = _score(metric, fixed, deformed)
+        score, patch_count = _score(metric, fixed, deformed, spacing_xyz)
         rows.append(
             {
                 "step_index": step_index,
@@ -311,7 +316,7 @@ def _evaluate_nonlinear_curve(
             .cpu()
             .item()
         )
-        score, patch_count = _score(metric, fixed, deformed)
+        score, patch_count = _score(metric, fixed, deformed, spacing_xyz)
         rows.append(
             {
                 "step_index": step_index,
@@ -435,7 +440,7 @@ def evaluate_controlled_deformations(
     metric = build_metric(controlled_cfg.metric, model=model)
     assert metric.name != "locor", (
         "LoCoR learns its metric inside a registration solve and cannot score "
-        "standalone patch pairs; select ssd, gmi, or deepmi"
+        "standalone patch pairs; select ssd or deepmi"
     )
     evaluators = _enabled_evaluators(controlled_cfg)
     device = torch.device(device)
@@ -470,6 +475,14 @@ def evaluate_controlled_deformations(
             )
             fixed = fixed_patch.unsqueeze(0).to(device)
             baseline_moving = moving_patch.unsqueeze(0).to(device)
+            fixed = metric.preprocess(
+                tensor_to_mapping(
+                    image=fixed,
+                    mask=None,
+                    spacing_xyz=sample["spacing_xyz"],
+                ),
+                role="fixed",
+            )
             metric.init_fixed(fixed)
             sample_rows = []
             deformation_sequences = {}

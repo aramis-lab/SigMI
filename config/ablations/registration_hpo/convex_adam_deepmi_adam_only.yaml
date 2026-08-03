@@ -1,0 +1,16 @@
+# @package _global_
+
+defaults:
+  - /eval/registration/hpo: default
+  - _self_
+  - override /eval/registration/hpo/search_space: convex_adam
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: convex_adam_mindssc
+
+eval:
+  registration:
+    dataset:
+      n_samples: 3
+      sample_ids: null
+    visualization:
+      max_samples: 0
