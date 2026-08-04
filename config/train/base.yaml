@@ -1,6 +1,6 @@
 defaults:
   - /data@data: synthetic
-  - /data@extensive_validation.registration.data: upenn-gbm-skullstripped
+  - /data@extensive_validation.registration.data: synthetic
   - /train/data@data_pipeline: default
   - /eval/registration/metric@extensive_validation.registration.metric: deepmi
   - /eval/registration/solver@extensive_validation.registration.solver: locor
@@ -37,7 +37,7 @@ val_loader_kwargs:
   drop_last: true
 
 trainer_kwargs:
-  max_steps: 200000
+  max_steps: 100000
   check_val_every_n_epoch: null # step based instead of epoch based
   accumulate_grad_batches: ${oc.eval:${train.effective_train_batch_size} // ${train.micro_batch_size}}
   # approximate target; integer division and the final step can add one validation epoch
@@ -137,7 +137,7 @@ checkpoint:
       auto_insert_metric_name: false
 
 extensive_validation:
-  every_n_validation_epochs: 10
+  every_n_validation_epochs: 5
   artifact_dir: ${local_logging.extensive_validation.dir}
 
   registration:

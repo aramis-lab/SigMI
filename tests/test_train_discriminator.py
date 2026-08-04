@@ -24,7 +24,8 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.data_pipeline.spacing.val.pixdim_max == [5.0, 5.0, 5.0]
     assert cfg.train.data_pipeline.spacing.val.num_spacings == 8
     assert cfg.train.val_patches_per_volume == 8
-    assert cfg.train.num_validation_epochs == 100
+    assert cfg.train.num_validation_epochs == 50
+    assert cfg.train.trainer_kwargs.max_steps == 100000
     assert cfg.train.trainer_kwargs.val_check_interval == (
         cfg.train.checkpoint.every_n_train_steps
         * cfg.train.trainer_kwargs.accumulate_grad_batches
@@ -33,7 +34,12 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         cfg.train.trainer_kwargs.max_steps // cfg.train.num_validation_epochs
     )
     extensive_cfg = cfg.train.extensive_validation
-    assert extensive_cfg.every_n_validation_epochs == 20
+    assert extensive_cfg.every_n_validation_epochs == 5
+    assert (
+        cfg.train.num_validation_epochs
+        // extensive_cfg.every_n_validation_epochs
+        == 10
+    )
     registration_cfg = extensive_cfg.registration
     assert registration_cfg.enabled is True
     registration_selection = registration_cfg.dataset
@@ -71,7 +77,50 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     )
     assert cfg.discriminator.encoder.type == "resnet10"
     assert cfg.train.lr_scheduler.type == "cosine_annealing"
+    assert cfg.train.lr_scheduler.kwargs.T_max == 100000
     assert "data" not in cfg
+
+
+@pytest.mark.parametrize(
+    ("ablation", "disabled_augmentation"),
+    [
+        ("baseline", None),
+        ("no_smoothing", "gaussian_smooth"),
+        ("no_noise", "gaussian_noise"),
+        ("no_bias_field", "bias_field"),
+        ("no_contrast", "adjust_contrast"),
+        ("no_affine", "affine"),
+    ],
+)
+def test_train_augmentation_ablations_disable_one_augmentation(
+    ablation,
+    disabled_augmentation,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/train_aug={ablation}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    expected_probabilities = {
+        "gaussian_smooth": 0.5,
+        "gaussian_noise": 0.5,
+        "bias_field": 0.5,
+        "adjust_contrast": 0.5,
+        "affine": 0.5,
+    }
+    if disabled_augmentation is not None:
+        expected_probabilities[disabled_augmentation] = 0.0
+
+    for augmentation, expected_probability in expected_probabilities.items():
+        assert cfg.train.data_pipeline.train_aug[augmentation].prob == (
+            expected_probability
+        )
 
 
 def test_siglip_pair_normalization_preserves_full_batch_loss_scale():

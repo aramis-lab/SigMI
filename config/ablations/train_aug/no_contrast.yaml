@@ -1,0 +1,7 @@
+# @package _global_
+
+train:
+  data_pipeline:
+    train_aug:
+      adjust_contrast:
+        prob: 0.0
