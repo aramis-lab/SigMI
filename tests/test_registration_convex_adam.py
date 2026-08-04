@@ -171,6 +171,7 @@ def _deepmi_cfg():
             "channel_mode": "first",
             "patch_size": [2, 2, 2],
             "patch_batch_size": 4,
+            "minimum_mask_fraction": 0.0,
             "loss_mode": "sliding_window",
             "embedding_score": "cosine",
             "sliding_window": {

@@ -33,6 +33,7 @@ def _deepmi_sliding_window_cfg(
     effective_stride=(1, 1, 1),
     loss_mode="sliding_window",
     random_patch_count_coefficient=8.0,
+    minimum_mask_fraction=0.0,
 ):
     return OmegaConf.create(
         {
@@ -41,6 +42,7 @@ def _deepmi_sliding_window_cfg(
             "channel_mode": channel_mode,
             "patch_size": [2, 2, 2],
             "patch_batch_size": 4,
+            "minimum_mask_fraction": minimum_mask_fraction,
             "loss_mode": loss_mode,
             "embedding_score": embedding_score,
             "sliding_window": {
@@ -353,6 +355,31 @@ def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad()
     assert torch.isfinite(moving.grad).all()
 
 
+def test_deepmi_sliding_window_filters_patches_outside_the_fixed_mask():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            minimum_mask_fraction=0.5,
+        ),
+        model=CountingEmbeddingModel(),
+    )
+    fixed = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(35),
+    )
+    mask = torch.zeros((1, 1, 4, 4, 4), dtype=torch.bool)
+    mask[:, :, :2] = True
+    fixed_mapping = _mapping(fixed, mask)
+
+    metric.init_fixed(fixed_mapping)
+    _, patch_count = metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=fixed_mapping,
+    )
+
+    assert patch_count == 4
+
+
 def test_deepmi_local_costs_prefer_the_known_patch_displacement():
     fixed = torch.rand(
         (1, 1, 8, 8, 8),
@@ -384,6 +411,39 @@ def test_deepmi_local_costs_prefer_the_known_patch_displacement():
 
     assert aligned_costs.shape == (4, 4, 4)
     assert aligned_costs[:, :, :-1].mean() < identity_costs[:, :, :-1].mean()
+
+
+def test_deepmi_cost_volume_matches_upstream_candidate_axis_order():
+    fixed = torch.rand(
+        (1, 1, 8, 8, 8),
+        generator=torch.Generator().manual_seed(34),
+    )
+    moving = shift_with_zeros(fixed, (0, 0, 2))
+    fixed_mapping = _mapping(fixed)
+    moving_mapping = _mapping(moving)
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(),
+        model=CountingEmbeddingModel(),
+    )
+    metric.initialize(fixed_mapping, moving_mapping, trainable=False)
+    displacement_mesh = torch.tensor(
+        [
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 1.0],
+        ]
+    )
+
+    costs = metric.cost_volume(
+        direction_index=0,
+        fixed=fixed_mapping,
+        moving=moving_mapping,
+        displacement_mesh=displacement_mesh,
+        sampling_spacing=2,
+    )
+
+    assert costs.shape == (2, 4, 4, 4)
+    assert costs[1, :, :, :-1].mean() < costs[0, :, :, :-1].mean()
 
 
 def test_deepmi_local_costs_cache_fixed_embeddings_and_batch_candidates():

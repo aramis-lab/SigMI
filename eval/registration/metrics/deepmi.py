@@ -196,7 +196,7 @@ class DeepMIMetric(RegistrationMetric):
                 )
         return torch.cat(costs).reshape(control_shape)
 
-    def _init_fixed_values(self, fixed, cache_key, random_seed):
+    def _init_fixed_values(self, fixed, fixed_mask, cache_key, random_seed):
         patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
         spatial_shape = tuple(int(v) for v in fixed.shape[2:])
         loss_mode = self.metric_cfg.loss_mode
@@ -218,6 +218,14 @@ class DeepMIMetric(RegistrationMetric):
                     spatial_shape=spatial_shape,
                     patch_size=patch_size,
                 )
+                patch_phases = [
+                    self._filter_patch_slices(
+                        patch_slices=patch_slices,
+                        fixed_mask=fixed_mask,
+                        patch_size=patch_size,
+                    )
+                    for patch_slices in patch_phases
+                ]
                 cache["patch_phases"] = self._build_patch_phases(
                     patch_phases=patch_phases,
                     batch_size=int(self.metric_cfg.patch_batch_size),
@@ -232,6 +240,7 @@ class DeepMIMetric(RegistrationMetric):
                 random_seed = int(torch.randint(0, 2**31, ()).item())
             cache["random_seed"] = random_seed
             cache["fixed"] = fixed.detach()
+            cache["fixed_mask"] = fixed_mask.detach()
             cache["fixed_embeddings_by_center"] = {}
         if self.model.architecture in EMBEDDING_ARCHITECTURES:
             if loss_mode == "resize":
@@ -278,6 +287,7 @@ class DeepMIMetric(RegistrationMetric):
             )
             self._init_fixed_values(
                 fixed=fixed,
+                fixed_mask=reference_mask,
                 cache_key=channel_cache_key,
                 random_seed=random_seed,
             )
@@ -468,6 +478,11 @@ class DeepMIMetric(RegistrationMetric):
                 patch_size=patch_size,
                 random_seed=cache["random_seed"] + cache["next_phase_index"],
             )
+            patch_slices = self._filter_patch_slices(
+                patch_slices=patch_slices,
+                fixed_mask=cache["fixed_mask"],
+                patch_size=patch_size,
+            )
             phase = self._build_patch_phases(
                 patch_phases=[patch_slices],
                 batch_size=int(self.metric_cfg.patch_batch_size),
@@ -476,6 +491,11 @@ class DeepMIMetric(RegistrationMetric):
             patch_slices = self._jitter_patch_grid_slices(
                 base_patch_slices=cache["base_patch_slices"],
                 random_seed=cache["random_seed"] + cache["next_phase_index"],
+            )
+            patch_slices = self._filter_patch_slices(
+                patch_slices=patch_slices,
+                fixed_mask=cache["fixed_mask"],
+                patch_size=patch_size,
             )
             phase = self._build_patch_phases(
                 patch_phases=[patch_slices],
@@ -758,6 +778,7 @@ class DeepMIMetric(RegistrationMetric):
 
     def _build_patch_phases(self, patch_phases, batch_size):
         n_patches = sum(len(patch_slices) for patch_slices in patch_phases)
+        assert n_patches > 0, "DeepMI mask filtering must retain at least one patch"
         phases = []
         for patch_slices in patch_phases:
             patch_batches = []
@@ -781,6 +802,29 @@ class DeepMIMetric(RegistrationMetric):
                 }
             )
         return phases
+
+    def _filter_patch_slices(self, patch_slices, fixed_mask, patch_size):
+        """keep patches with enough fixed-image valid-region support."""
+        minimum_fraction = float(self.metric_cfg.minimum_mask_fraction)
+        assert 0.0 <= minimum_fraction <= 1.0
+        if minimum_fraction == 0.0:
+            return patch_slices
+        batch_size = int(self.metric_cfg.patch_batch_size)
+        kept_slices = []
+        for start in range(0, len(patch_slices), batch_size):
+            batch_slices = patch_slices[start : start + batch_size]
+            mask_patches = self._patch_grid_from_slices(
+                image=fixed_mask.float(),
+                patch_slices=batch_slices,
+                patch_size=patch_size,
+            )
+            fractions = mask_patches.mean(dim=(1, 2, 3, 4))
+            kept_slices.extend(
+                patch
+                for patch, fraction in zip(batch_slices, fractions)
+                if float(fraction) >= minimum_fraction
+            )
+        return kept_slices
 
     def _patch_grid_slices_at_stride(self, spatial_shape, patch_size, stride):
         assert len(stride) == len(patch_size), "sliding window stride must match patch size"

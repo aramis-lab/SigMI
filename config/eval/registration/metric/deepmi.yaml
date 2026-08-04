@@ -3,6 +3,8 @@ requires_checkpoint: true
 channel_mode: first # first | all
 patch_size: [32, 32, 32]
 patch_batch_size: 1024
+# Skip masked-background patches that were not represented by training positives.
+minimum_mask_fraction: 0.0
 loss_mode: sliding_window # resize | sliding_window | random_patches
 embedding_score: cosine # cosine | p_joint
 
