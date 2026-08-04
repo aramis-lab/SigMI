@@ -25,7 +25,7 @@ def test_torch_affine_clamps_delta_updates():
                 "affine_regularization": 0.0,
                 "delta_clamp_abs": 0.01,
             },
-            "visualization": {"step_indices": []},
+            "visualization": {"step_indices": [0]},
         }
     )
     moving = torch.linspace(0.0, 1.0, 64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
@@ -47,3 +47,4 @@ def test_torch_affine_clamps_delta_updates():
     delta = solution["affine"][:3] - torch.eye(4, dtype=torch.float32)[:3]
     assert torch.all(delta.abs() <= 0.010001)
     assert solution["mean_original_resolution_patch_count"] == 1.0
+    assert solution["debug_warped"][0]["displacement"].shape == (3, 4, 4, 4)

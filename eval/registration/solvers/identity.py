@@ -17,6 +17,10 @@ class IdentitySolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         affine = sample["initial_affine"].clone()
+        displacement = affine_to_voxel_displacement(
+            affine,
+            sample["moving"].shape[2:],
+        ).detach().cpu()
         warped = warp_image(sample["moving"], affine)
         fixed_metric, moving_metric = preprocess_metric_inputs(
             metric=metric,
@@ -33,14 +37,15 @@ class IdentitySolver(RegistrationSolver):
         loss, patch_count = metric.loss(fixed_metric, warped_metric)
         solution = {
             "affine": affine.detach().cpu(),
-            "displacement": affine_to_voxel_displacement(
-                affine,
-                sample["moving"].shape[2:],
-            ).detach().cpu(),
+            "displacement": displacement,
             "warped_moving": warped.detach().cpu(),
             "history": [{"step": 0, "loss": float(loss.detach().cpu())}],
             "debug_warped": [
-                {"step": 0, "warped_moving": warped.detach().cpu()},
+                {
+                    "step": 0,
+                    "warped_moving": warped.detach().cpu(),
+                    "displacement": displacement,
+                },
             ],
             "mean_original_resolution_patch_count": patch_count,
         }

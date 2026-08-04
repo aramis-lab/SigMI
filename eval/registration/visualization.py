@@ -2,7 +2,9 @@ import matplotlib.pyplot as plt
 import nibabel as nib
 import numpy as np
 import torch
+from matplotlib.lines import Line2D
 
+from data.registration_transforms import warp_label_map_with_voxel_displacement
 from utils.offline_logging import save_figure
 
 
@@ -30,38 +32,142 @@ def _viewer_mid_slices(image_xyz):
     ]
 
 
-def save_registration_slice(path, sample, warped_moving):
-    """save fixed, generated moving, warped moving, and aligned moving mid-slices."""
+def _foreground_contours(ax, label_slice, color, linestyle):
+    for label in np.unique(label_slice):
+        if label == 0:
+            continue
+        mask = label_slice == label
+        if mask.any() and not mask.all():
+            ax.contour(
+                mask.astype(np.float32),
+                levels=[0.5],
+                colors=[color],
+                linewidths=1.2,
+                linestyles=linestyle,
+                origin="lower",
+            )
+
+
+def _segmentation_overlays(sample, displacement, nifti_affine):
+    has_fixed = "fixed_label_map" in sample
+    has_moving = "moving_label_map" in sample
+    assert has_fixed == has_moving, (
+        "registration visualization needs both fixed and moving label maps"
+    )
+    if not has_fixed:
+        return None
+    assert displacement is not None, (
+        "segmentation visualization needs the corresponding displacement"
+    )
+    fixed = _reorient_to_ras(
+        sample["fixed_label_map"][0, 0].detach().cpu(),
+        nifti_affine,
+    )
+    moving = _reorient_to_ras(
+        sample["moving_label_map"][0, 0].detach().cpu(),
+        nifti_affine,
+    )
+    warped_moving = warp_label_map_with_voxel_displacement(
+        sample["moving_label_map"].detach().cpu(),
+        displacement.detach().cpu().float(),
+    )
+    warped_moving = _reorient_to_ras(
+        warped_moving[0, 0],
+        nifti_affine,
+    )
+    return {
+        "fixed": fixed,
+        "moving": moving,
+        "warped": warped_moving,
+    }
+
+
+def save_registration_slice(path, sample, warped_moving, displacement=None):
+    """save registration mid-slices with optional GT and label overlays."""
     nifti_affine = sample["fixed_nifti_affine"]
     fixed = _reorient_to_ras(sample["fixed"][0, 0].detach().cpu(), nifti_affine)
     moving = _reorient_to_ras(sample["moving"][0, 0].detach().cpu(), nifti_affine)
     warped = _reorient_to_ras(warped_moving[0, 0].detach().cpu(), nifti_affine)
-    aligned = _reorient_to_ras(
-        sample["aligned_moving"][0, 0].detach().cpu(),
-        nifti_affine,
-    )
 
     images = [
         ("fixed", fixed),
         ("moving", moving),
         ("warped", warped),
-        ("aligned moving", aligned),
     ]
+    ground_truth_moving = sample.get("ground_truth_moving")
+    if ground_truth_moving is not None:
+        ground_truth = _reorient_to_ras(
+            ground_truth_moving[0, 0].detach().cpu(),
+            nifti_affine,
+        )
+        images.append(("GT moving", ground_truth))
     viewer_slices = [_viewer_mid_slices(image) for _, image in images]
+    segmentations = _segmentation_overlays(
+        sample=sample,
+        displacement=displacement,
+        nifti_affine=nifti_affine,
+    )
+    segmentation_slices = (
+        None
+        if segmentations is None
+        else {
+            name: _viewer_mid_slices(label_map)
+            for name, label_map in segmentations.items()
+        }
+    )
 
-    fig, axes = plt.subplots(3, 4, figsize=(12, 9))
+    n_columns = len(images)
+    fig, axes = plt.subplots(
+        3,
+        n_columns,
+        figsize=(3 * n_columns, 9),
+        squeeze=False,
+    )
     for row_idx, axis_name in enumerate(("axial", "coronal", "sagittal")):
         for col_idx, (image_name, _) in enumerate(images):
             ax = axes[row_idx, col_idx]
             slice_name, image_slice = viewer_slices[col_idx][row_idx]
             assert slice_name == axis_name
             ax.imshow(image_slice, cmap="gray", origin="lower")
+            if segmentation_slices is not None:
+                _, fixed_labels = segmentation_slices["fixed"][row_idx]
+                moving_label_key = "warped" if image_name == "warped" else "moving"
+                _, moving_labels = segmentation_slices[moving_label_key][row_idx]
+                _foreground_contours(
+                    ax,
+                    fixed_labels,
+                    color="#00e5ff",
+                    linestyle="solid",
+                )
+                _foreground_contours(
+                    ax,
+                    moving_labels,
+                    color="#ff2bd6",
+                    linestyle="dashed",
+                )
             if row_idx == 0:
                 ax.set_title(image_name)
             if col_idx == 0:
                 ax.set_ylabel(axis_name)
             ax.axis("off")
-    fig.tight_layout()
+    if segmentation_slices is not None:
+        fig.legend(
+            handles=[
+                Line2D([0], [0], color="#00e5ff", lw=1.5, label="fixed segmentation"),
+                Line2D(
+                    [0],
+                    [0],
+                    color="#ff2bd6",
+                    lw=1.5,
+                    linestyle="dashed",
+                    label="moving segmentation",
+                ),
+            ],
+            loc="lower center",
+            ncol=2,
+            frameon=False,
+        )
+    fig.tight_layout(rect=(0, 0.05, 1, 1) if segmentation_slices is not None else None)
     save_figure(fig, path)
     plt.close(fig)
 
@@ -89,6 +195,7 @@ def save_step_slices(sample_dir, sample, debug_warped):
             sample_dir / "optimization_steps" / f"step_{step:04d}.png",
             sample=sample,
             warped_moving=snapshot["warped_moving"],
+            displacement=snapshot.get("displacement"),
         )
 
 

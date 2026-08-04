@@ -119,8 +119,8 @@ class RegistrationDataset:
         fixed, spacing_xyz, fixed_nifti_affine = load_native_nifti_tensor_raw(
             fixed_path
         )
-        aligned_moving, _, _ = load_native_nifti_tensor_raw(moving_path)
-        assert fixed.shape == aligned_moving.shape, (
+        source_moving, _, _ = load_native_nifti_tensor_raw(moving_path)
+        assert fixed.shape == source_moving.shape, (
             "registration expects paired native shapes"
         )
         if self.synthesize_moving_image:
@@ -133,12 +133,12 @@ class RegistrationDataset:
                 fixed.shape[2:],
             )
             moving = warp_image(
-                aligned_moving,
+                source_moving,
                 moving_affine,
                 moving_displacement,
             )
         else:
-            moving = aligned_moving
+            moving = source_moving
 
         if self.synthesize_moving_image:
             fixed_mask = load_foreground_mask(row["mask_path"])
@@ -163,7 +163,6 @@ class RegistrationDataset:
             "moving": moving,
             "fixed_mask": fixed_mask,
             "moving_mask": moving_mask,
-            "aligned_moving": aligned_moving,
             "spacing_xyz": spacing_xyz,
             "fixed_nifti_affine": fixed_nifti_affine,
             "fixed_path": fixed_path,
@@ -171,6 +170,8 @@ class RegistrationDataset:
             "initial_affine": identity_affine(),
             "metadata": row,
         }
+        if self.synthesize_moving_image:
+            sample["ground_truth_moving"] = source_moving
 
         if "reference_landmarks" in row:
             assert "target_landmarks" in row

@@ -63,6 +63,46 @@ def test_registration_dataset_loads_selected_synthetic_pair(
     assert sample["moving_mask"].dtype == torch.bool
     assert sample["fixed_mask"].sum() == 1
     assert sample["moving_mask"].sum() == 1
+    assert torch.equal(sample["ground_truth_moving"], sample["fixed"])
+
+
+def test_fixed_registration_pair_has_no_ground_truth_moving_image(
+    tmp_path,
+    monkeypatch,
+):
+    image = np.arange(27, dtype=np.float32).reshape(3, 3, 3)
+    fixed_path = tmp_path / "fixed.nii.gz"
+    moving_path = tmp_path / "moving.nii.gz"
+    nib.save(nib.Nifti1Image(image, np.eye(4)), fixed_path)
+    nib.save(nib.Nifti1Image(image[::-1].copy(), np.eye(4)), moving_path)
+    monkeypatch.setattr(
+        datasets,
+        "_fixed_registration_rows",
+        lambda data_cfg, selection_cfg, seed: [
+            {
+                "sample_id": "fixed-pair",
+                "orig_id": "fixed-pair",
+                "category": "test",
+                "transform_type": "fixed",
+                "fixed_path": str(fixed_path),
+                "moving_path": str(moving_path),
+            }
+        ],
+    )
+    selection_cfg = SimpleNamespace(
+        synthesize_moving_image=False,
+        n_samples=None,
+        sample_ids=None,
+    )
+
+    sample = RegistrationDataset(
+        data_cfg=SimpleNamespace(),
+        selection_cfg=selection_cfg,
+        seed=42,
+    )[0]
+
+    assert "ground_truth_moving" not in sample
+    assert sample["moving"].shape == (1, 1, 3, 3, 3)
 
 
 def test_registration_dataset_selects_explicit_ids_in_configured_order(

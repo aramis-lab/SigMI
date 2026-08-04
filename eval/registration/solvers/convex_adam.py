@@ -372,6 +372,9 @@ class ConvexAdamSolver(RegistrationSolver):
                         _warp_with_displacement(moving_output, displacement),
                         padding,
                     ).detach().cpu(),
+                    "displacement": _project_displacement(
+                        _crop_spatial(displacement, padding)
+                    ),
                 }
             )
 
@@ -484,6 +487,9 @@ class ConvexAdamSolver(RegistrationSolver):
                                 _warp_with_displacement(moving_output, displacement),
                                 padding,
                             ).detach().cpu(),
+                            "displacement": _project_displacement(
+                                _crop_spatial(displacement, padding)
+                            ),
                         }
                     )
                 progress.set_postfix(loss=f"{row['loss']:.4f}")

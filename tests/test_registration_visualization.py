@@ -1,7 +1,13 @@
 import numpy as np
 import torch
 
-from eval.registration.visualization import _reorient_to_ras, _viewer_mid_slices
+from data.registration_transforms import warp_label_map_with_voxel_displacement
+from eval.registration import visualization
+from eval.registration.visualization import (
+    _reorient_to_ras,
+    _viewer_mid_slices,
+    save_registration_slice,
+)
 
 
 def test_reorient_to_ras_corrects_native_superior_inferior_flip():
@@ -30,3 +36,114 @@ def test_viewer_slices_use_anatomical_axes():
     np.testing.assert_array_equal(slices["axial"], image_xyz[:, :, 3].T)
     np.testing.assert_array_equal(slices["coronal"], image_xyz[:, 2, :].T)
     np.testing.assert_array_equal(slices["sagittal"], image_xyz[1, :, :].T)
+
+
+def test_voxel_displacement_warps_label_map_with_nearest_neighbor():
+    label_map = torch.zeros((1, 1, 5, 5, 5), dtype=torch.int16)
+    label_map[0, 0, 2, 2, 3] = 7
+    displacement = torch.zeros((3, 5, 5, 5), dtype=torch.float32)
+    displacement[0] = 1.0
+
+    warped = warp_label_map_with_voxel_displacement(label_map, displacement)
+
+    assert warped.dtype == torch.int16
+    assert warped[0, 0, 2, 2, 2] == 7
+    assert warped.count_nonzero() == 1
+
+
+def _visualization_sample(include_ground_truth=False, include_labels=False):
+    image = torch.arange(5**3, dtype=torch.float32).reshape(1, 1, 5, 5, 5)
+    sample = {
+        "fixed": image,
+        "moving": image.flip(-1),
+        "fixed_nifti_affine": torch.eye(4, dtype=torch.float64),
+    }
+    if include_ground_truth:
+        sample["ground_truth_moving"] = image.clone()
+    if include_labels:
+        fixed_labels = torch.zeros((1, 1, 5, 5, 5), dtype=torch.int16)
+        fixed_labels[0, 0, 1:4, 1:4, 1:4] = 1
+        moving_labels = torch.zeros_like(fixed_labels)
+        moving_labels[0, 0, 1:4, 1:4, 2:5] = 1
+        sample["fixed_label_map"] = fixed_labels
+        sample["moving_label_map"] = moving_labels
+    return sample
+
+
+def test_registration_slice_omits_gt_column_when_gt_is_unavailable(
+    tmp_path,
+    monkeypatch,
+):
+    figures = []
+    monkeypatch.setattr(
+        visualization,
+        "save_figure",
+        lambda figure, path: figures.append((figure, path)),
+    )
+    sample = _visualization_sample()
+
+    save_registration_slice(
+        tmp_path / "registration.png",
+        sample=sample,
+        warped_moving=sample["moving"],
+    )
+
+    figure, _ = figures[0]
+    assert len(figure.axes) == 9
+    assert [axis.get_title() for axis in figure.axes[:3]] == [
+        "fixed",
+        "moving",
+        "warped",
+    ]
+
+
+def test_registration_slice_shows_gt_column_when_gt_is_available(
+    tmp_path,
+    monkeypatch,
+):
+    figures = []
+    monkeypatch.setattr(
+        visualization,
+        "save_figure",
+        lambda figure, path: figures.append((figure, path)),
+    )
+    sample = _visualization_sample(include_ground_truth=True)
+
+    save_registration_slice(
+        tmp_path / "registration.png",
+        sample=sample,
+        warped_moving=sample["moving"],
+    )
+
+    figure, _ = figures[0]
+    assert len(figure.axes) == 12
+    assert [axis.get_title() for axis in figure.axes[:4]] == [
+        "fixed",
+        "moving",
+        "warped",
+        "GT moving",
+    ]
+
+
+def test_registration_slice_overlays_fixed_and_moving_segmentations_on_all_images(
+    tmp_path,
+    monkeypatch,
+):
+    figures = []
+    monkeypatch.setattr(
+        visualization,
+        "save_figure",
+        lambda figure, path: figures.append((figure, path)),
+    )
+    sample = _visualization_sample(include_labels=True)
+
+    save_registration_slice(
+        tmp_path / "registration.png",
+        sample=sample,
+        warped_moving=sample["moving"],
+        displacement=torch.zeros((3, 5, 5, 5), dtype=torch.float32),
+    )
+
+    figure, _ = figures[0]
+    assert len(figure.legends) == 1
+    assert all(len(axis.collections) >= 2 for axis in figure.axes)

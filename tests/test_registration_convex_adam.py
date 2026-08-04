@@ -323,6 +323,10 @@ def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
         row["warped_moving"].shape == fixed.shape
         for row in solution["debug_warped"]
     )
+    assert all(
+        row["displacement"].shape == (3, 11, 10, 8)
+        for row in solution["debug_warped"]
+    )
     assert torch.isfinite(solution["displacement"]).all()
 
 

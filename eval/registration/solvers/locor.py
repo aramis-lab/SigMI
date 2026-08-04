@@ -382,7 +382,7 @@ def _register_affine(
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.zero_grad()
             similarity_losses = []
-            debug_registered_moving = None
+            debug_deformation = None
             n_directions = len(direction_items)
             for direction_position, direction_item in enumerate(direction_items):
                 direction_index, (
@@ -399,7 +399,7 @@ def _register_affine(
                     moving_initialized @ updated_deformation.affine
                 ).resample_to(reference_initialized)
                 if direction_index == 0:
-                    debug_registered_moving = registered_moving
+                    debug_deformation = updated_deformation
                 similarity_loss, patch_count = metric.loss_and_backward(
                     fixed=reference_initialized,
                     warped_moving=registered_moving,
@@ -425,7 +425,9 @@ def _register_affine(
                 debug_warped=debug_warped,
                 debug_steps=debug_steps,
                 step=history[-1]["step"],
-                registered_moving=debug_registered_moving,
+                deformation=debug_deformation,
+                reference=reference,
+                moving=moving,
             )
             progress_bar.set_description(f"Loss{process_rank_postfix}: {loss.item():.4e}")
     clear_sampling_cache()
@@ -513,7 +515,7 @@ def _register_dense(
             )
             similarity_losses = []
             regularization_losses = []
-            debug_registered_moving = None
+            debug_deformation = None
             n_directions = len(direction_items)
             for direction_index, (
                 (reference_initialized, moving_initialized),
@@ -536,7 +538,7 @@ def _register_dense(
                     moving_initialized @ deformation_to_moving
                 ).resample_to(reference_initialized)
                 if direction_index == 0:
-                    debug_registered_moving = registered_moving
+                    debug_deformation = updated_deformation
                 similarity, patch_count = metric.loss_and_backward(
                     fixed=reference_initialized,
                     warped_moving=registered_moving,
@@ -582,7 +584,9 @@ def _register_dense(
                 debug_warped=debug_warped,
                 debug_steps=debug_steps,
                 step=history[-1]["step"],
-                registered_moving=debug_registered_moving,
+                deformation=debug_deformation,
+                reference=reference,
+                moving=moving,
             )
             progress_bar.set_description(
                 f"Loss{process_rank_postfix}: {loss.item():.4e} "
@@ -608,15 +612,38 @@ def _register_dense(
     return deformations, patch_counts
 
 
-def _append_debug_warped(debug_warped, debug_steps, step, registered_moving):
+def _append_debug_warped(
+    debug_warped,
+    debug_steps,
+    step,
+    deformation,
+    reference,
+    moving,
+):
     if step not in debug_steps:
         return
-    assert registered_moving is not None, "LoCoR debug snapshot needs reference direction"
+    assert deformation is not None, (
+        "LoCoR debug snapshot needs reference-direction deformation model"
+    )
+    deformation_to_moving, _ = deformation.build_full_deformation(
+        reference.coordinate_system.cast(device=moving.device)
+    )
+    registered_moving = (moving @ deformation_to_moving).resample_to(reference)
     values = registered_moving.sample().generate_values()
+    displacement = deformation_to_moving.sample(
+        data_format=DataFormat.voxel_displacements()
+    ).generate_values()
     debug_warped.append(
         {
             "step": int(step),
             "warped_moving": values.detach().cpu().float(),
+            "displacement": displacement[0]
+            .flip(0)
+            .permute(0, 3, 2, 1)
+            .contiguous()
+            .detach()
+            .cpu()
+            .float(),
         }
     )
 

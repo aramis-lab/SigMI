@@ -153,6 +153,46 @@ def warp_image(image, affine, displacement=None):
     )
 
 
+def warp_label_map_with_voxel_displacement(label_map, displacement):
+    """warp an integer label map with an evaluator-style xyz voxel field."""
+    assert label_map.ndim == 5 and label_map.shape[:2] == (1, 1), (
+        "registration label maps must be shaped (1,1,z,y,x)"
+    )
+    assert displacement.ndim == 4 and displacement.shape[0] == 3, (
+        "registration displacement must be shaped (3,x,y,z)"
+    )
+    expected_shape = tuple(int(value) for value in label_map.shape[2:][::-1])
+    assert tuple(displacement.shape[1:]) == expected_shape, (
+        "registration displacement must match the label-map grid"
+    )
+    spatial_size = label_map.shape[2:]
+    grid = base_grid(
+        spatial_size,
+        device=displacement.device,
+        dtype=displacement.dtype,
+    )
+    half_fov_xyz = displacement.new_tensor(
+        [
+            (spatial_size[2] - 1.0) / 2.0,
+            (spatial_size[1] - 1.0) / 2.0,
+            (spatial_size[0] - 1.0) / 2.0,
+        ]
+    )
+    assert torch.all(half_fov_xyz > 0), (
+        "registration label-map dimensions must all exceed one voxel"
+    )
+    displacement_zyx_xyz = displacement.permute(3, 2, 1, 0)
+    grid = grid + displacement_zyx_xyz / half_fov_xyz
+    warped = F.grid_sample(
+        label_map.to(device=grid.device, dtype=grid.dtype),
+        grid[None],
+        mode="nearest",
+        padding_mode="zeros",
+        align_corners=True,
+    )
+    return warped.to(dtype=label_map.dtype)
+
+
 def transform_points(points, affine):
     points = torch.as_tensor(points, dtype=affine.dtype, device=affine.device)
     flat = torch.cat([points, torch.ones_like(points[:, :1])], dim=1)

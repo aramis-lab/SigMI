@@ -99,6 +99,10 @@ class TorchAffineSolver(RegistrationSolver):
                             moving_output,
                             affine.detach(),
                         ).detach().cpu(),
+                        "displacement": affine_to_voxel_displacement(
+                            affine.detach(),
+                            sample["moving"].shape[2:],
+                        ).detach().cpu(),
                     }
                 )
             progress.set_postfix(loss=f"{row['loss']:.4f}")

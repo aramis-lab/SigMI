@@ -36,6 +36,10 @@ def _validate_debug_warped(debug_warped):
     for row in debug_warped:
         assert "step" in row, "registration debug rows must include step"
         assert "warped_moving" in row, "registration debug rows must include warped_moving"
+        if "displacement" in row:
+            assert isinstance(row["displacement"], torch.Tensor), (
+                "registration debug displacement must be a tensor"
+            )
 
 
 def _validate_displacement(displacement, fixed_spatial_size):
@@ -235,6 +239,7 @@ def _run_registration_eval(
                 visualization_dir / "registration_slices.png",
                 sample=sample,
                 warped_moving=solution["warped_moving"],
+                displacement=solution["displacement"],
             )
             save_loss_curve(
                 visualization_dir / "loss_curve.png",
