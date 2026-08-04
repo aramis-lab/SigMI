@@ -31,23 +31,13 @@ REGISTRATION_SETTING_KEYS = [
     "+ablations/registration_solver",
     "eval.registration.metric.name",
     "eval.registration.solver.name",
+    "eval.registration.evaluation.format",
+    "data.name",
+    "eval.registration.dataset.synthesize_moving_image",
     "eval.registration.dataset.transform_types",
     "eval.registration.dataset.n_samples",
-    "eval.registration.data.registration.output_dir",
     "eval.split",
 ]
-REGISTRATION_METRIC_COLUMNS = [
-    "initial_tre_mean_mm",
-    "initial_tre_median_mm",
-    "tre_mean_mm",
-    "tre_median_mm",
-    "tre_mean_improvement_mm",
-    "tre_median_improvement_mm",
-]
-REGISTRATION_HIGHER_IS_BETTER_COLUMNS = {
-    "tre_mean_improvement_mm",
-    "tre_median_improvement_mm",
-}
 LEGACY_REGISTRATION_CONFIG_KEYS = {
     "eval.registration.data.registration.output_dir": (
         "eval.registration.data.registration_synthetic.output_dir"
@@ -188,14 +178,10 @@ def _load_config(run_dir):
 
 
 def _normalize_registration_config(config):
-    """map the pre-data-refactor registration fields to the current analysis schema."""
+    """map historical synthetic-registration fields when they are present."""
     normalized = dict(config)
     for current_key, legacy_key in LEGACY_REGISTRATION_CONFIG_KEYS.items():
-        if current_key not in normalized:
-            assert legacy_key in normalized, (
-                f"registration config has neither current nor legacy key: "
-                f"current={current_key}, legacy={legacy_key}"
-            )
+        if current_key not in normalized and legacy_key in normalized:
             normalized[current_key] = normalized[legacy_key]
     return normalized
 
@@ -364,10 +350,8 @@ def _setting_name(eval_overrides, eval_config):
         else eval_config["eval.registration.solver.name"]
     )
     metric = eval_config["eval.registration.metric.name"]
-    sample_dir = eval_overrides.get(
-        "eval.registration.data.registration.output_dir",
-        eval_config["eval.registration.data.registration.output_dir"],
-    )
+    evaluation_format = eval_config["eval.registration.evaluation.format"]
+    data_name = eval_config["data.name"]
     transform_types = eval_overrides.get(
         "eval.registration.dataset.transform_types",
         eval_config["eval.registration.dataset.transform_types"],
@@ -377,8 +361,8 @@ def _setting_name(eval_overrides, eval_config):
         eval_config["eval.registration.dataset.n_samples"],
     )
     return (
-        f"metric={metric}, solver={solver}, "
-        f"transforms={transform_types}, n={n_samples}, samples={sample_dir}"
+        f"metric={metric}, solver={solver}, format={evaluation_format}, "
+        f"data={data_name}, transforms={transform_types}, n={n_samples}"
     )
 
 
@@ -484,24 +468,12 @@ def _analyze_runs(eval_run_dirs):
 
 
 def _summary_metrics(summary):
-    metrics = {
-        "num_samples": summary["num_samples"],
-        "tre_mean_mm": summary["tre_mean_mm"],
-        "tre_median_mm": summary["tre_median_mm"],
+    """retain every scalar registration summary emitted by an evaluator."""
+    return {
+        key: value
+        for key, value in summary.items()
+        if isinstance(value, int | float) and not isinstance(value, bool)
     }
-    for column in [
-        "initial_tre_mean_mm",
-        "initial_tre_median_mm",
-        "tre_mean_improvement_mm",
-        "tre_median_improvement_mm",
-        "registration_runtime_mean_seconds",
-        "registration_runtime_median_seconds",
-        "registration_runtime_total_seconds",
-        "macro_mean_original_resolution_patch_count",
-    ]:
-        if column in summary:
-            metrics[column] = summary[column]
-    return metrics
 
 
 def _sample_stats(sample_metrics):
@@ -509,8 +481,10 @@ def _sample_stats(sample_metrics):
         return {}
 
     stats = {}
-    for column in REGISTRATION_METRIC_COLUMNS:
-        if column in sample_metrics.columns:
+    for column in sample_metrics.columns:
+        if pd.api.types.is_numeric_dtype(sample_metrics[column]) and not pd.api.types.is_bool_dtype(
+            sample_metrics[column]
+        ):
             stats[f"{column}_std"] = float(sample_metrics[column].std(ddof=0))
     if "n_landmarks" in sample_metrics.columns:
         stats["mean_n_landmarks"] = float(sample_metrics["n_landmarks"].mean())
@@ -587,66 +561,78 @@ def _markdown_table(df):
     return display_df.to_markdown(index=False)
 
 
+def _comparison_metric_columns(analyses):
+    """select scalar evaluator outputs that describe registration quality."""
+    excluded = {
+        "num_samples",
+        "registration_runtime_mean_seconds",
+        "registration_runtime_median_seconds",
+        "registration_runtime_total_seconds",
+        "macro_mean_original_resolution_patch_count",
+    }
+    metric_columns = set()
+    for analysis in analyses:
+        if analysis.status != "ok":
+            continue
+        for key, value in _summary_metrics(analysis.summary).items():
+            if key in excluded or key.startswith("num_") or key.endswith("_num_samples"):
+                continue
+            if key.endswith("_std"):
+                continue
+            metric_columns.add(key)
+    return sorted(metric_columns)
+
+
+def _higher_is_better(metric):
+    return "dice" in metric or "improvement" in metric
+
+
+def _metric_std(metric, summary_metrics, sample_stats):
+    summary_std_key = f"{metric}_std"
+    if summary_std_key in summary_metrics:
+        return summary_metrics[summary_std_key]
+    if metric.endswith("_mean"):
+        sample_std_key = f"{metric.removesuffix('_mean')}_std"
+        if sample_std_key in summary_metrics:
+            return summary_metrics[sample_std_key]
+        if sample_std_key in sample_stats:
+            return sample_stats[sample_std_key]
+    return sample_stats.get(summary_std_key, "")
+
+
 def _comparison_table(analyses):
+    metric_columns = _comparison_metric_columns(analyses)
     rows = []
     for analysis in analyses:
-        row = {
-            "label": analysis.label,
-        }
+        row = {"label": analysis.label}
         if analysis.status == "ok":
             metrics = _summary_metrics(analysis.summary)
             sample_stats = _sample_stats(analysis.sample_metrics)
-            row.update(
-                {
-                    "num_samples": metrics["num_samples"],
-                    "initial_tre_mean_mm": metrics.get("initial_tre_mean_mm", ""),
-                    "initial_tre_mean_mm_std": sample_stats.get(
-                        "initial_tre_mean_mm_std", ""
-                    ),
-                    "initial_tre_median_mm": metrics.get(
-                        "initial_tre_median_mm", ""
-                    ),
-                    "initial_tre_median_mm_std": sample_stats.get(
-                        "initial_tre_median_mm_std", ""
-                    ),
-                    "tre_mean_mm": metrics["tre_mean_mm"],
-                    "tre_mean_mm_std": sample_stats.get("tre_mean_mm_std", ""),
-                    "tre_median_mm": metrics["tre_median_mm"],
-                    "tre_median_mm_std": sample_stats.get("tre_median_mm_std", ""),
-                    "tre_mean_improvement_mm": metrics.get(
-                        "tre_mean_improvement_mm", ""
-                    ),
-                    "tre_mean_improvement_mm_std": sample_stats.get(
-                        "tre_mean_improvement_mm_std", ""
-                    ),
-                    "tre_median_improvement_mm": metrics.get(
-                        "tre_median_improvement_mm", ""
-                    ),
-                    "tre_median_improvement_mm_std": sample_stats.get(
-                        "tre_median_improvement_mm_std", ""
-                    ),
-                    "mean_n_landmarks": sample_stats.get("mean_n_landmarks", ""),
-                    "final_loss_mean": sample_stats.get("final_loss_mean", ""),
-                    "final_loss_std": sample_stats.get("final_loss_std", ""),
-                    "registration_runtime_mean_seconds": metrics.get(
-                        "registration_runtime_mean_seconds", ""
-                    ),
-                    "registration_runtime_seconds_std": sample_stats.get(
-                        "registration_runtime_seconds_std", ""
-                    ),
-                    "registration_runtime_median_seconds": metrics.get(
-                        "registration_runtime_median_seconds", ""
-                    ),
-                    "registration_runtime_total_seconds": metrics.get(
-                        "registration_runtime_total_seconds", ""
-                    ),
-                    "macro_mean_original_resolution_patch_count": metrics.get(
-                        "macro_mean_original_resolution_patch_count", ""
-                    ),
-                    "mean_original_resolution_patch_count_std": sample_stats.get(
-                        "mean_original_resolution_patch_count_std", ""
-                    ),
-                }
+            row["num_samples"] = metrics.get("num_samples", "")
+            for metric in metric_columns:
+                row[metric] = metrics.get(metric, "")
+                row[f"{metric}_display_std"] = _metric_std(
+                    metric, metrics, sample_stats
+                )
+            row["final_loss_mean"] = sample_stats.get("final_loss_mean", "")
+            row["final_loss_std"] = sample_stats.get("final_loss_std", "")
+            row["registration_runtime_mean_seconds"] = metrics.get(
+                "registration_runtime_mean_seconds", ""
+            )
+            row["registration_runtime_seconds_std"] = sample_stats.get(
+                "registration_runtime_seconds_std", ""
+            )
+            row["registration_runtime_median_seconds"] = metrics.get(
+                "registration_runtime_median_seconds", ""
+            )
+            row["registration_runtime_total_seconds"] = metrics.get(
+                "registration_runtime_total_seconds", ""
+            )
+            row["macro_mean_original_resolution_patch_count"] = metrics.get(
+                "macro_mean_original_resolution_patch_count", ""
+            )
+            row["mean_original_resolution_patch_count_std"] = sample_stats.get(
+                "mean_original_resolution_patch_count_std", ""
             )
         row["source_multirun"] = _short_multirun_name(analysis.source_multirun_name)
         row["source_run"] = _short_run_id(analysis.source_run_name)
@@ -661,11 +647,13 @@ def _comparison_table(analyses):
         return "No registration eval runs found."
 
     best_values = {}
-    for column in REGISTRATION_METRIC_COLUMNS:
+    for column in metric_columns:
+        if "initial" in column:
+            continue
         values = pd.to_numeric(df[column], errors="coerce").dropna()
         if len(values) == 0:
             continue
-        if column in REGISTRATION_HIGHER_IS_BETTER_COLUMNS:
+        if _higher_is_better(column):
             best_values[column] = values.max()
         else:
             best_values[column] = values.min()
@@ -675,7 +663,7 @@ def _comparison_table(analyses):
         display_row = {}
         for column in ["label", "num_samples"]:
             display_row[column] = _format_markdown_value(row.get(column, ""))
-        for column in REGISTRATION_METRIC_COLUMNS:
+        for column in metric_columns:
             value = row.get(column, "")
             numeric_value = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
             bold = (
@@ -685,7 +673,7 @@ def _comparison_table(analyses):
             )
             display_row[column] = _format_metric_with_std(
                 value=value,
-                std_value=row.get(f"{column}_std", ""),
+                std_value=row.get(f"{column}_display_std", ""),
                 bold=bold,
             )
         display_row["mean_n_landmarks"] = _format_markdown_value(
@@ -763,10 +751,20 @@ def _visual_sample_metric_text(analysis, sample_id):
     if len(sample_rows) == 0:
         return ""
     row = sample_rows.iloc[0]
-    return (
-        f"tre={_format_markdown_value(row['tre_mean_mm'])} mm<br>"
-        f"impr={_format_markdown_value(row['tre_mean_improvement_mm'])} mm"
-    )
+    excluded = {
+        "registration_runtime_seconds",
+        "final_loss",
+        "mean_original_resolution_patch_count",
+        "local_metrics_computed",
+    }
+    metrics = [
+        f"{column}={_format_markdown_value(row[column])}"
+        for column in row.index
+        if column not in excluded
+        and pd.api.types.is_number(row[column])
+        and not isinstance(row[column], bool)
+    ]
+    return "<br>".join(metrics)
 
 
 def _sample_visualization_rows(analyses, report_dir):
