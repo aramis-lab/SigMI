@@ -1,0 +1,34 @@
+# @package _global_
+
+defaults:
+  - /eval/registration/hpo: default
+  - _self_
+  - override /eval/registration/hpo/search_space: convex_adam
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: convex_adam
+
+eval:
+  registration:
+    hpo:
+      objective:
+        metric: learn2reg_abdomen_mrct_dice_mean
+        direction: maximize
+        constraint:
+          metric: learn2reg_abdomen_mrct_folds_percent_mean
+          maximum: 0.5
+          infeasible_value: 0.0
+      sampler:
+        name: grid
+      search:
+        # use the identical Anatomix solver grid for a controlled metric ablation.
+        n_trials: 500
+      selection:
+        n_candidates: 5
+        posterior_repeats: 1
+        repeat_seeds: [1001]
+    dataset:
+      split: val
+      n_samples: null
+      sample_ids: null
+    visualization:
+      max_samples: 0

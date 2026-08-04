@@ -12,7 +12,7 @@ from omegaconf import OmegaConf
 from data.registration_transforms import affine_to_voxel_displacement
 from eval.registration.datasets import RegistrationDataset
 from eval.registration.exports import export_registration_solution
-from eval.registration.lumir_learn2reg_2025 import (
+from eval.registration.evaluations.lumir_learn2reg_2025 import (
     aggregate,
     evaluate,
 )

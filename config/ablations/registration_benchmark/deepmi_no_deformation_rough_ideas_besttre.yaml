@@ -6,8 +6,6 @@ defaults:
 
 eval:
   registration:
-    dataset:
-      transform_types: ["deformable"]
     metric:
       loss_mode: sliding_window
       embedding_score: cosine

@@ -1,6 +1,6 @@
 import json
 import logging
-from math import isfinite
+from math import isfinite, prod
 from pathlib import Path
 
 from omegaconf import DictConfig, OmegaConf
@@ -230,7 +230,41 @@ def _objective_value(results, objective_cfg):
     )
     value = float(results[metric])
     assert isfinite(value), f"HPO objective must be finite: {metric}={value}"
+    if objective_cfg.constraint is not None:
+        constraint_metric = str(objective_cfg.constraint.metric)
+        assert constraint_metric in results, (
+            f"HPO constraint metric is missing from registration results: "
+            f"{constraint_metric}"
+        )
+        constraint_value = float(results[constraint_metric])
+        assert isfinite(constraint_value), (
+            f"HPO constraint must be finite: "
+            f"{constraint_metric}={constraint_value}"
+        )
+        if constraint_value > float(objective_cfg.constraint.maximum):
+            value = float(objective_cfg.constraint.infeasible_value)
     return value
+
+
+def _grid_search_space(search_space_cfg):
+    """enumerate one exact discrete grid from the Hydra search space."""
+    grid = {}
+    for name, parameter_cfg in search_space_cfg.items():
+        if parameter_cfg.distribution == "categorical":
+            grid[name] = _categorical_choices(parameter_cfg)
+        elif parameter_cfg.distribution == "int":
+            assert not parameter_cfg.log, (
+                "grid search does not support log integers"
+            )
+            grid[name] = list(
+                range(int(parameter_cfg.low), int(parameter_cfg.high) + 1)
+            )
+        else:
+            raise AssertionError(
+                f"grid search needs discrete parameters: "
+                f"name={name}, distribution={parameter_cfg.distribution}"
+            )
+    return grid
 
 
 def _completed_trial_map(study):
@@ -252,12 +286,25 @@ def _select_candidate(
     model,
     output_dir,
 ):
-    candidate_numbers = best_posterior_trial_numbers(
-        study=study,
-        sampler=sampler,
-        n_candidates=int(hpo_cfg.selection.n_candidates),
-        repeats=int(hpo_cfg.selection.posterior_repeats),
-    )
+    if hpo_cfg.sampler.name == "hebo":
+        candidate_numbers = best_posterior_trial_numbers(
+            study=study,
+            sampler=sampler,
+            n_candidates=int(hpo_cfg.selection.n_candidates),
+            repeats=int(hpo_cfg.selection.posterior_repeats),
+        )
+    else:
+        assert hpo_cfg.sampler.name == "grid"
+        reverse = str(hpo_cfg.objective.direction) == "maximize"
+        completed_trials = list(_completed_trial_map(study).values())
+        completed_trials.sort(
+            key=lambda trial: float(trial.value),
+            reverse=reverse,
+        )
+        candidate_numbers = [
+            trial.number
+            for trial in completed_trials[: int(hpo_cfg.selection.n_candidates)]
+        ]
     trials_by_number = _completed_trial_map(study)
     candidate_rows = []
     for trial_number in candidate_numbers:
@@ -315,7 +362,7 @@ def run_registration_hpo(cfg, model, output_dir):
         f"HPO method is configured but not implemented: "
         f"method={hpo_cfg.method.name}, reason={hpo_cfg.method.reason}"
     )
-    assert hpo_cfg.sampler.name == "hebo"
+    assert hpo_cfg.sampler.name in ("hebo", "grid")
     assert hpo_cfg.objective.direction in ("minimize", "maximize")
     assert len(hpo_cfg.search_space) > 0, (
         "runnable HPO methods must define a non-empty search space"
@@ -326,10 +373,23 @@ def run_registration_hpo(cfg, model, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
     sample_ids = _validation_sample_ids(cfg, output_dir)
     distributions = build_search_distributions(hpo_cfg.search_space)
-    sampler = HEBOSampler(
-        search_space=distributions,
-        seed=int(hpo_cfg.sampler.seed),
-    )
+    if hpo_cfg.sampler.name == "hebo":
+        sampler = HEBOSampler(
+            search_space=distributions,
+            seed=int(hpo_cfg.sampler.seed),
+        )
+    else:
+        grid = _grid_search_space(hpo_cfg.search_space)
+        sampler = optuna.samplers.GridSampler(
+            search_space=grid,
+            seed=int(hpo_cfg.sampler.seed),
+        )
+        configured_grid_size = prod(len(values) for values in grid.values())
+        assert int(hpo_cfg.search.n_trials) == configured_grid_size, (
+            f"grid HPO must evaluate the complete Cartesian grid: "
+            f"configured={hpo_cfg.search.n_trials}, "
+            f"grid_size={configured_grid_size}"
+        )
     study = optuna.create_study(
         study_name=str(hpo_cfg.method.name),
         storage=f"sqlite:///{output_dir / 'study.sqlite3'}",

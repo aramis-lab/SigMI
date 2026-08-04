@@ -7,7 +7,7 @@ at commit `62d3ae43230c25bfb2ddf403ffacbfd340bc7483`.
 
 They remain covered by the included MIT license. Project integration belongs
 outside this directory, primarily in
-`eval/registration/lumir_learn2reg_2025.py` and
+`eval/registration/evaluations/lumir_learn2reg_2025.py` and
 `eval/registration/exports.py`.
 
 The upstream `evaluation.py` and `utils.py` are retained for provenance. The

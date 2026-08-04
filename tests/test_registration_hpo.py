@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 from hydra import compose, initialize_config_dir
 import optuna
@@ -234,6 +235,121 @@ def test_hpo_preserves_resolved_values_outside_search_space():
         configured.eval.registration.metric.sliding_window.include_edge_patches
         is False
     )
+
+
+def test_learn2reg_anatomix_hpo_uses_exact_constrained_grid():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "+ablations/registration_hpo="
+                "learn2reg_abdomen_mrct_convex_adam_anatomix",
+            ],
+        )
+
+    hpo_cfg = cfg.eval.registration.hpo
+    grid = study_module._grid_search_space(hpo_cfg.search_space)
+
+    assert cfg.eval.registration.metric.name == "anatomix"
+    assert cfg.eval.registration.solver.name == "convex_adam"
+    assert cfg.eval.registration.dataset.split == "val"
+    assert hpo_cfg.sampler.name == "grid"
+    assert hpo_cfg.search.n_trials == 500
+    assert hpo_cfg.objective.metric == "learn2reg_abdomen_mrct_dice_mean"
+    assert hpo_cfg.objective.direction == "maximize"
+    assert (
+        hpo_cfg.objective.constraint.metric
+        == "learn2reg_abdomen_mrct_folds_percent_mean"
+    )
+    assert hpo_cfg.objective.constraint.maximum == 0.5
+    assert {name: len(values) for name, values in grid.items()} == {
+        "adam_grid_spacing": 2,
+        "lambda_weight": 10,
+        "grid_spacing": 5,
+        "displacement_half_width": 5,
+    }
+
+
+def test_hpo_objective_rejects_registration_with_too_many_folds():
+    objective_cfg = SimpleNamespace(
+        metric="dice",
+        direction="maximize",
+        constraint=SimpleNamespace(
+            metric="folds_percent",
+            maximum=0.5,
+            infeasible_value=0.0,
+        ),
+    )
+
+    feasible = study_module._objective_value(
+        {"dice": 0.8, "folds_percent": 0.5},
+        objective_cfg,
+    )
+    infeasible = study_module._objective_value(
+        {"dice": 0.9, "folds_percent": 0.5001},
+        objective_cfg,
+    )
+
+    assert feasible == 0.8
+    assert infeasible == 0.0
+
+
+def test_constrained_grid_hpo_selects_best_feasible_trial(
+    tmp_path,
+    monkeypatch,
+):
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "+ablations/registration_hpo="
+                "learn2reg_abdomen_mrct_convex_adam_anatomix",
+            ],
+        )
+    hpo_cfg = cfg.eval.registration.hpo
+    hpo_cfg.search_space.adam_grid_spacing.low = 1
+    hpo_cfg.search_space.adam_grid_spacing.high = 1
+    hpo_cfg.search_space.lambda_weight.choices = [0.25, 0.5]
+    hpo_cfg.search_space.grid_spacing.low = 2
+    hpo_cfg.search_space.grid_spacing.high = 2
+    hpo_cfg.search_space.displacement_half_width.low = 1
+    hpo_cfg.search_space.displacement_half_width.high = 1
+    hpo_cfg.search.n_trials = 2
+    hpo_cfg.selection.n_candidates = 1
+    monkeypatch.setattr(
+        study_module,
+        "_validation_sample_ids",
+        lambda cfg, output_dir: ["0002_mr_to_ct"],
+    )
+
+    def fake_evaluation(**kwargs):
+        feasible = kwargs["parameters"]["lambda_weight"] == 0.5
+        return {
+            "learn2reg_abdomen_mrct_dice_mean": 0.8 if feasible else 0.9,
+            "learn2reg_abdomen_mrct_folds_percent_mean": (
+                0.1 if feasible else 1.0
+            ),
+        }
+
+    monkeypatch.setattr(
+        study_module,
+        "_run_or_load_evaluation",
+        fake_evaluation,
+    )
+
+    summary = study_module.run_registration_hpo(
+        cfg=cfg,
+        model=None,
+        output_dir=tmp_path,
+    )
+
+    assert summary["n_trials"] == 2
+    assert summary["selected_trial"]["parameters"]["lambda_weight"] == 0.5
+    assert summary["selected_trial"]["mean_objective"] == 0.8
 
 
 def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):

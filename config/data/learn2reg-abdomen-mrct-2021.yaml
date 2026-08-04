@@ -1,0 +1,54 @@
+defaults:
+  - base
+  - _self_
+
+name: learn2reg-abdomen-mrct-2021
+
+root_dir: ${project_root}/ds/learn2reg_abdomen_mrct_2021
+
+metadata:
+  # fixed 1-val/7-test split matching the Anatomix registration experiments.
+  file: ${..root_dir}/dataset_metadata.json
+  generate: false
+  force_overwrite: false
+
+registration_integration:
+  synthesize_moving_image: false
+  evaluation_format: learn2reg_abdomen_mrct_2021
+  skip_missing_annotations: false
+  exports:
+    lumir_learn2reg_2025: false
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+modalities:
+  - name: ct
+    code: CT
+    mask_format: none
+  - name: mr
+    code: MR
+    mask_format: none
+  - name: ct_labels
+    code: CT_labels
+    # sparse integer organ annotations used only by registration evaluation.
+    mask_format: none
+  - name: mr_labels
+    code: MR_labels
+    # sparse integer organ annotations used only by registration evaluation.
+    mask_format: none
+  - name: ct_roi_mask
+    code: CT_roi_mask
+    # provided binary registration ROI, resolved from fixed_mask_relfile.
+    mask_format: nonzero_labelmap
+  - name: mr_roi_mask
+    code: MR_roi_mask
+    # provided binary registration ROI, resolved from moving_mask_relfile.
+    mask_format: nonzero_labelmap
+
+limit_samples:
+  train: null
+  val: null
+  test: null

@@ -3,8 +3,3 @@
 defaults:
   - override /eval/registration/metric: locor
   - override /eval/registration/solver: locor
-
-eval:
-  registration:
-    dataset:
-      transform_types: ["deformable"]

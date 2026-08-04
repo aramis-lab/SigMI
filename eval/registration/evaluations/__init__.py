@@ -1,5 +1,8 @@
-from eval.registration import lumir_learn2reg_2025
-from eval.registration.evaluations import landmark_tre
+from eval.registration.evaluations import (
+    landmark_tre,
+    learn2reg_abdomen_mrct_2021,
+    lumir_learn2reg_2025,
+)
 
 
 _IMPLEMENTATIONS = {
@@ -12,6 +15,11 @@ _IMPLEMENTATIONS = {
         lumir_learn2reg_2025.evaluate,
         lumir_learn2reg_2025.aggregate,
         lumir_learn2reg_2025.REQUIRED_SAMPLE_KEYS,
+    ),
+    "learn2reg_abdomen_mrct_2021": (
+        learn2reg_abdomen_mrct_2021.evaluate,
+        learn2reg_abdomen_mrct_2021.aggregate,
+        learn2reg_abdomen_mrct_2021.REQUIRED_SAMPLE_KEYS,
     ),
 }
 

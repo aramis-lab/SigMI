@@ -7,6 +7,7 @@ artifact_dir: registration_hpo
 objective:
   metric: tre_mean_mm
   direction: minimize
+  constraint: null
 
 sampler:
   name: hebo

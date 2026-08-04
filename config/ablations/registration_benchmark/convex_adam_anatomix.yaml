@@ -3,8 +3,3 @@
 defaults:
   - override /eval/registration/metric: anatomix
   - override /eval/registration/solver: convex_adam
-
-eval:
-  registration:
-    dataset:
-      transform_types: ["deformable"]
