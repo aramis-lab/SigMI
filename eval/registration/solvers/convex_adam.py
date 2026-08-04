@@ -72,6 +72,57 @@ def _disp_mesh(disp_hw, device, dtype):
     ).permute(0, 4, 1, 2, 3).reshape(3, -1, 1)
 
 
+def _anatomix_coupled_convex(
+    ssd,
+    ssd_argmin,
+    displacement_mesh,
+    grid_spacing,
+    shape,
+):
+    """reproduce anatomix's cumulative coupled-convex update."""
+    sampled_shape = tuple(int(value) // grid_spacing for value in shape)
+    displacement = F.avg_pool3d(
+        displacement_mesh.view(3, -1)[:, ssd_argmin.reshape(-1)].reshape(
+            1,
+            3,
+            *sampled_shape,
+        ),
+        kernel_size=3,
+        padding=1,
+        stride=1,
+    )
+    coefficients = torch.tensor([0.003, 0.01, 0.03, 0.1, 0.3, 1.0])
+    for coefficient in coefficients:
+        coupled_argmin = torch.zeros_like(ssd_argmin)
+        with torch.no_grad():
+            for index in range(sampled_shape[0]):
+                coupled = ssd[:, index]
+                coupled += coefficient * (
+                    displacement_mesh
+                    - displacement[:, :, index].reshape(3, 1, -1)
+                ).square().sum(0).reshape(-1, sampled_shape[1], sampled_shape[2])
+                coupled_argmin[index] = coupled.argmin(0)
+        displacement = F.avg_pool3d(
+            displacement_mesh.view(3, -1)[:, coupled_argmin.reshape(-1)].reshape(
+                1,
+                3,
+                *sampled_shape,
+            ),
+            kernel_size=3,
+            padding=1,
+            stride=1,
+        )
+    return displacement
+
+
+def _coupled_convex_function(variant):
+    """select the pinned upstream coupled-convex behavior."""
+    return {
+        "convex_adam": coupled_convex,
+        "anatomix": _anatomix_coupled_convex,
+    }[str(variant)]
+
+
 def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
     grid_sp = int(solver_cfg.grid_spacing)
     disp_hw = int(solver_cfg.displacement_half_width)
@@ -95,7 +146,10 @@ def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
         sampling_spacing=grid_sp,
     )
     cost_argmin = cost_volume.argmin(dim=0)
-    disp_soft = coupled_convex(
+    coupled_convex_function = _coupled_convex_function(
+        solver_cfg.coupled_convex_variant
+    )
+    disp_soft = coupled_convex_function(
         cost_volume,
         cost_argmin,
         mesh,
@@ -113,7 +167,7 @@ def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
             sampling_spacing=grid_sp,
         )
         reverse_argmin = reverse_cost_volume.argmin(dim=0)
-        reverse_soft = coupled_convex(
+        reverse_soft = coupled_convex_function(
             reverse_cost_volume,
             reverse_argmin,
             mesh,

@@ -1,6 +1,8 @@
 name: convex_adam
 # null keeps the primary metric for the convex stage.
 convex_stage_metric: null
+# source: original multimodallearning/convexAdam coupled-convex update.
+coupled_convex_variant: convex_adam # convex_adam | anatomix
 # source: upstream ConvexAdam convex_adam_MIND.py defaults at commit b229e52.
 lambda_weight: 1.25
 grid_spacing: 6

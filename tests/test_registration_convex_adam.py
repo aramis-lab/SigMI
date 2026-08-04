@@ -74,6 +74,7 @@ def _solver_registration_cfg(n_iterations=2):
             "solver": {
                 "name": "convex_adam",
                 "convex_stage_metric": None,
+                "coupled_convex_variant": "convex_adam",
                 "lambda_weight": 1.25,
                 "grid_spacing": 2,
                 "displacement_half_width": 1,
@@ -722,6 +723,9 @@ def test_convex_adam_profiles_use_existing_hpo_contract(profile, metric_name):
 
     assert cfg.eval.registration.metric.name == metric_name
     assert cfg.eval.registration.solver.name == "convex_adam"
+    assert cfg.eval.registration.solver.coupled_convex_variant == (
+        "anatomix" if metric_name == "anatomix" else "convex_adam"
+    )
     assert cfg.eval.registration.hpo.method.name == "convex_adam"
     assert cfg.eval.registration.hpo.method.supported is True
     if profile == "convex_adam_deepmi":
