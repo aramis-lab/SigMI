@@ -11,6 +11,11 @@ OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
 RESULTS_DIR_NAME = "areg_results"
 RUN_ID_DISPLAY_CHARS = 10
 VISUAL_COMPARISON_SAMPLE_LIMIT = 3
+STRATIFIED_DICE_PATTERNS = (
+    "_id_dice_mean",
+    "_ood_dice_mean",
+    "_multimodal_dice_mean",
+)
 SOURCE_LABEL_CONFIG_KEYS = [
     "discriminator.architecture",
     "discriminator.embedding_dim",
@@ -32,7 +37,7 @@ REGISTRATION_SETTING_KEYS = [
     "eval.registration.metric.name",
     "eval.registration.solver.name",
     "eval.registration.evaluation.format",
-    "data.name",
+    "eval.registration.data.name",
     "eval.registration.dataset.synthesize_moving_image",
     "eval.registration.dataset.transform_types",
     "eval.registration.dataset.n_samples",
@@ -200,7 +205,7 @@ def _normalize_registration_overrides(overrides):
 
 
 def _resolve_config_text(value, config):
-    resolved = str(value)
+    resolved = str(value).replace("$\\{", "${").replace("\\}", "}")
     for _ in range(8):
         before = resolved
         for key, replacement in config.items():
@@ -293,13 +298,21 @@ def _short_multirun_name(run_name):
     return _short_run_id(run_name)
 
 
-def _source_label(source_run_dir, overrides, config, varying_key_names):
+def _source_label(
+    source_run_dir,
+    overrides,
+    config,
+    varying_key_names,
+    shared_source_fallback,
+):
     parts = [
         f"{short_key}={overrides[key] if key in overrides else config[key]}"
         for key, short_key in varying_key_names.items()
         if key in overrides or key in config
     ]
     if len(parts) == 0:
+        if shared_source_fallback != "":
+            return shared_source_fallback
         return _short_run_id(source_run_dir.name)
     return ", ".join(parts)
 
@@ -351,7 +364,7 @@ def _setting_name(eval_overrides, eval_config):
     )
     metric = eval_config["eval.registration.metric.name"]
     evaluation_format = eval_config["eval.registration.evaluation.format"]
-    data_name = eval_config["data.name"]
+    data_name = eval_config["eval.registration.data.name"]
     transform_types = eval_overrides.get(
         "eval.registration.dataset.transform_types",
         eval_config["eval.registration.dataset.transform_types"],
@@ -406,6 +419,12 @@ def _analyze_runs(eval_run_dirs):
         | set(_varying_config_label_keys(checkpoint_configs))
     )
     varying_key_names = _short_key_names(varying_keys)
+    checkpoint_source_dirs = {
+        source_run_dir
+        for source_run_dir in source_run_dirs
+        if source_run_dir is not None
+    }
+    checkpoint_source_is_shared = len(checkpoint_source_dirs) == 1
     labels = []
     for source_run_dir, overrides, config, eval_override, eval_config in zip(
         source_run_dirs,
@@ -419,7 +438,17 @@ def _analyze_runs(eval_run_dirs):
             labels.append(_baseline_label(eval_override, eval_config))
         else:
             labels.append(
-                _source_label(source_run_dir, overrides, config, varying_key_names)
+                _source_label(
+                    source_run_dir,
+                    overrides,
+                    config,
+                    varying_key_names,
+                    shared_source_fallback=(
+                        _baseline_label(eval_override, eval_config)
+                        if checkpoint_source_is_shared
+                        else ""
+                    ),
+                )
             )
     labels = _deduplicate_labels(labels, source_run_dirs, eval_run_dirs)
 
@@ -469,10 +498,14 @@ def _analyze_runs(eval_run_dirs):
 
 def _summary_metrics(summary):
     """retain every scalar registration summary emitted by an evaluator."""
-    return {
+    scalar_metrics = {
         key: value
         for key, value in summary.items()
         if isinstance(value, int | float) and not isinstance(value, bool)
+    }
+    return {
+        key: scalar_metrics[key]
+        for key in sorted(scalar_metrics, key=_metric_sort_key)
     }
 
 
@@ -580,7 +613,24 @@ def _comparison_metric_columns(analyses):
             if key.endswith("_std"):
                 continue
             metric_columns.add(key)
-    return sorted(metric_columns)
+    return sorted(metric_columns, key=_metric_sort_key)
+
+
+def _metric_sort_key(metric):
+    """put the paper-facing mean accuracy metrics before diagnostics."""
+    if "initial" in metric:
+        return 5, metric
+    if "tre_mean" in metric:
+        return 0, metric
+    if "dice_mean" in metric and not any(
+        pattern in metric for pattern in STRATIFIED_DICE_PATTERNS
+    ):
+        return 1, metric
+    if "_mean" in metric and ("hd95" in metric or "hausdorff" in metric):
+        return 2, metric
+    if any(pattern in metric for pattern in STRATIFIED_DICE_PATTERNS):
+        return 3, metric
+    return 4, metric
 
 
 def _higher_is_better(metric):
@@ -660,9 +710,9 @@ def _comparison_table(analyses):
 
     display_rows = []
     for row in df.to_dict("records"):
-        display_row = {}
-        for column in ["label", "num_samples"]:
-            display_row[column] = _format_markdown_value(row.get(column, ""))
+        display_row = {
+            "label": _format_markdown_value(row.get("label", "")),
+        }
         for column in metric_columns:
             value = row.get(column, "")
             numeric_value = pd.to_numeric(pd.Series([value]), errors="coerce").iloc[0]
@@ -676,6 +726,9 @@ def _comparison_table(analyses):
                 std_value=row.get(f"{column}_display_std", ""),
                 bold=bold,
             )
+        display_row["num_samples"] = _format_markdown_value(
+            row.get("num_samples", "")
+        )
         display_row["mean_n_landmarks"] = _format_markdown_value(
             row.get("mean_n_landmarks", "")
         )
@@ -745,6 +798,8 @@ def _visual_sample_ids(analyses):
 
 
 def _visual_sample_metric_text(analysis, sample_id):
+    if "sample_id" not in analysis.sample_metrics.columns:
+        return ""
     sample_rows = analysis.sample_metrics[
         analysis.sample_metrics["sample_id"].astype(str) == sample_id
     ]
