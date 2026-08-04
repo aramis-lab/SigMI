@@ -31,6 +31,7 @@ from eval.registration.solvers.convex_adam import (
     _cost_volume,
     _disp_mesh,
     _initial_displacement,
+    _padding_to_multiple,
 )
 
 
@@ -288,6 +289,39 @@ def test_convex_adam_uses_override_metric_for_convex_stage():
     assert metric.loss_calls >= 2
     assert {row["stage"] for row in solution["history"]} == {"convex", "adam"}
     assert solution["displacement"].shape == (3, 12, 10, 8)
+    assert torch.isfinite(solution["displacement"]).all()
+
+
+def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
+    assert _padding_to_multiple((192, 224, 160), 6) == (
+        (0, 0),
+        (2, 2),
+        (1, 1),
+    )
+    fixed = torch.rand(
+        (1, 1, 8, 10, 11),
+        generator=torch.Generator().manual_seed(23),
+    )
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    registration_cfg = _solver_registration_cfg(n_iterations=1)
+    registration_cfg.solver.grid_spacing = 3
+
+    solution = ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+    ).register(
+        metric=CountingMetric(),
+        sample=_sample(fixed, moving),
+        sample_dir=None,
+    )
+
+    assert solution["displacement"].shape == (3, 11, 10, 8)
+    assert solution["warped_moving"].shape == fixed.shape
+    assert all(
+        row["warped_moving"].shape == fixed.shape
+        for row in solution["debug_warped"]
+    )
     assert torch.isfinite(solution["displacement"]).all()
 
 

@@ -1,3 +1,5 @@
+from math import lcm
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -22,6 +24,44 @@ from eval.registration.solvers.interface import (
 
 def _solver_dtype(name):
     return {"float16": torch.float16, "float32": torch.float32}[str(name)]
+
+
+def _padding_to_multiple(spatial_shape, multiple):
+    """split the minimum padding evenly across every spatial axis."""
+    padding = []
+    for size in spatial_shape:
+        total = (-size) % multiple
+        padding.append((total // 2, total - total // 2))
+    return tuple(padding)
+
+
+def _pad_spatial(tensor, padding):
+    """zero-pad a five-dimensional tensor using spatial-axis padding pairs."""
+    flat_padding = tuple(value for pair in reversed(padding) for value in pair)
+    return F.pad(tensor, flat_padding, value=0)
+
+
+def _crop_spatial(tensor, padding):
+    """remove spatial padding while retaining batch and channel dimensions."""
+    slices = [slice(None), slice(None)]
+    for size, (before, after) in zip(tensor.shape[2:], padding):
+        slices.append(slice(before, size - after if after > 0 else None))
+    return tensor[tuple(slices)]
+
+
+def _pad_registration_sample(sample, multiple):
+    """zero-pad image pairs to the solver lattice and retain mask semantics."""
+    spatial_shape = tuple(int(value) for value in sample["fixed"].shape[2:])
+    assert tuple(sample["moving"].shape[2:]) == spatial_shape
+    padding = _padding_to_multiple(spatial_shape, multiple)
+    padded = dict(sample)
+    for role in ("fixed", "moving"):
+        padded[role] = _pad_spatial(sample[role], padding)
+        mask = sample[f"{role}_mask"]
+        padded[f"{role}_mask"] = (
+            None if mask is None else _pad_spatial(mask, padding)
+        )
+    return padded, padding
 
 
 def _disp_mesh(disp_hw, device, dtype):
@@ -195,6 +235,13 @@ class ConvexAdamSolver(RegistrationSolver):
         solver_cfg = self.registration_cfg.solver
         use_mask = sample["fixed_mask"] is not None
         assert use_mask == (sample["moving_mask"] is not None)
+        sample, padding = _pad_registration_sample(
+            sample,
+            lcm(
+                int(solver_cfg.grid_spacing),
+                int(solver_cfg.adam_grid_spacing),
+            ),
+        )
         fixed, moving = preprocess_metric_inputs(
             metric=metric,
             sample=sample,
@@ -267,9 +314,9 @@ class ConvexAdamSolver(RegistrationSolver):
             debug_warped.append(
                 {
                     "step": 0,
-                    "warped_moving": _warp_with_displacement(
-                        moving_output,
-                        displacement,
+                    "warped_moving": _crop_spatial(
+                        _warp_with_displacement(moving_output, displacement),
+                        padding,
                     ).detach().cpu(),
                 }
             )
@@ -379,9 +426,9 @@ class ConvexAdamSolver(RegistrationSolver):
                     debug_warped.append(
                         {
                             "step": row["step"],
-                            "warped_moving": _warp_with_displacement(
-                                moving_output,
-                                displacement,
+                            "warped_moving": _crop_spatial(
+                                _warp_with_displacement(moving_output, displacement),
+                                padding,
                             ).detach().cpu(),
                         }
                     )
@@ -405,7 +452,11 @@ class ConvexAdamSolver(RegistrationSolver):
                 "loss": float(final_loss.cpu()),
             }
         )
-        warped_output = _warp_with_displacement(moving_output, displacement)
+        warped_output = _crop_spatial(
+            _warp_with_displacement(moving_output, displacement),
+            padding,
+        )
+        displacement = _crop_spatial(displacement, padding)
         return {
             "affine": sample["initial_affine"].clone(),
             "displacement": _project_displacement(displacement),
