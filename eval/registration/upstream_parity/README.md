@@ -171,8 +171,8 @@ download occurs.
 The check records an important upstream distinction: Anatomix's ConvexAdam fork
 accumulates coupled-convex penalties into its SSD tensor in place, while original
 ConvexAdam does not. DeepMI exposes these as `coupled_convex_variant: anatomix`
-and `coupled_convex_variant: convex_adam`; the Anatomix experiment profiles select
-the former without changing the pure ConvexAdam reproduction.
+and `coupled_convex_variant: convex_adam`. All experiment profiles use original
+ConvexAdam behavior; only this Anatomix reproduction check selects the former.
 
 The checkpoint required by this check is:
 

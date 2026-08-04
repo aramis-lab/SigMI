@@ -1,7 +1,0 @@
-defaults:
-  - convex_adam
-  - _self_
-
-# source: neel-dey/anatomix@a29b8a8 instance_optimization.py. Its fork
-# accumulates each coefficient's penalty into the SSD tensor in place.
-coupled_convex_variant: anatomix

@@ -727,9 +727,7 @@ def test_convex_adam_profiles_use_existing_hpo_contract(profile, metric_name):
 
     assert cfg.eval.registration.metric.name == metric_name
     assert cfg.eval.registration.solver.name == "convex_adam"
-    assert cfg.eval.registration.solver.coupled_convex_variant == (
-        "anatomix" if metric_name == "anatomix" else "convex_adam"
-    )
+    assert cfg.eval.registration.solver.coupled_convex_variant == "convex_adam"
     assert cfg.eval.registration.hpo.method.name == "convex_adam"
     assert cfg.eval.registration.hpo.method.supported is True
     if profile == "convex_adam_deepmi":

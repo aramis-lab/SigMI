@@ -2,4 +2,4 @@
 
 defaults:
   - override /eval/registration/metric: anatomix
-  - override /eval/registration/solver: convex_adam_anatomix
+  - override /eval/registration/solver: convex_adam
