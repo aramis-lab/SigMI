@@ -2,18 +2,18 @@ defaults:
   - base
   - _self_
 
-name: cate-mri-us
+name: synthetic-us
 
 # in
-root_dir: ds/cate/synthetic_mri-us
+root_dir: ds/synthetic_us/synthetic_mri-us
+# exact modality suffixes deliberately exclude the lower-signal *_fov MRI files
 sample_glob_patterns:
   - "*/data_mri/*_FLAIR.nii.gz"
   - "*/data_mri/*_T1GD.nii.gz"
   - "*/data_mri/*_T2.nii.gz"
-  - "*/data_mri/*_seg.nii.gz"
   - "*/data_us/*.nii.gz"
 sample_regex_target: relative_path
-sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>[A-Z0-9-]+)_(?P<modality_code>FLAIR|T1GD|T2|seg|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
+sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>Case\\d+-[A-Z0-9-]+)_(?P<modality_code>FLAIR|T1GD|T2|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
 
 sample_variants:
   enabled: true
@@ -22,21 +22,25 @@ modality_sampling:
   c1: [flair, t1, t2]
   c2: [us_0p3, us_0p5, us_0p7, us_1p0]
 
+preprocessing:
+  foreground_mask:
+    source_key: us_0p3
+
 # out
 metadata:
-  file: ds/cate_mri_us_with_segmentations.json
+  file: ds/synthetic_us/synthetic_us.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/cate_mri_us_ras
+  dir: ${oc.env:SCRATCH}/cache/synthetic_us
   force_rebuild: false
 
 materialization:
-  output_dir: ${project_root}/ds/materialized/${..name}
+  output_dir: ${project_root}/ds/materialized/${..name}-synthetic-us
   force_overwrite: false
   extra_keys: [foreground_mask]
 
 registration:
-  output_dir: ${project_root}/ds/registration/${..name}
+  output_dir: ${project_root}/ds/registration/${..name}-synthetic-us
   force_overwrite: false
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null
@@ -84,9 +88,6 @@ modalities:
   - name: us_1p0
     code: "1.0"
     mask_format: none
-  - name: segmentations
-    code: seg
-    mask_format: nonzero_labelmap
 
 limit_samples:
   train: null
