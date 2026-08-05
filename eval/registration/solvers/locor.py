@@ -428,6 +428,7 @@ def _register_affine(
                 deformation=debug_deformation,
                 reference=reference,
                 moving=moving,
+                device=device,
             )
             progress_bar.set_description(f"Loss{process_rank_postfix}: {loss.item():.4e}")
     clear_sampling_cache()
@@ -587,6 +588,7 @@ def _register_dense(
                 deformation=debug_deformation,
                 reference=reference,
                 moving=moving,
+                device=device,
             )
             progress_bar.set_description(
                 f"Loss{process_rank_postfix}: {loss.item():.4e} "
@@ -619,16 +621,21 @@ def _append_debug_warped(
     deformation,
     reference,
     moving,
+    device,
 ):
     if step not in debug_steps:
         return
     assert deformation is not None, (
         "LoCoR debug snapshot needs reference-direction deformation model"
     )
+    reference_coordinates = reference.coordinate_system.cast(device=device)
+    moving = moving.cast(device=device)
     deformation_to_moving, _ = deformation.build_full_deformation(
-        reference.coordinate_system.cast(device=moving.device)
+        reference_coordinates
     )
-    registered_moving = (moving @ deformation_to_moving).resample_to(reference)
+    registered_moving = (moving @ deformation_to_moving).resample_to(
+        reference_coordinates
+    )
     values = registered_moving.sample().generate_values()
     displacement = deformation_to_moving.sample(
         data_format=DataFormat.voxel_displacements()
