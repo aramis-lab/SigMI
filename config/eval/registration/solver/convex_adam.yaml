@@ -1,4 +1,6 @@
 name: convex_adam
+# step 0 is the coupled-convex result; step 81 is the final Adam/smoothing result.
+visualization_step_indices: [0, 81]
 # null keeps the primary metric for the convex stage.
 convex_stage_metric: null
 # source: original multimodallearning/convexAdam coupled-convex update.

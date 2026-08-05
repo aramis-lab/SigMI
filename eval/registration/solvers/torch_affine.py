@@ -87,6 +87,8 @@ class TorchAffineSolver(RegistrationSolver):
 
             row = {
                 "step": int(step),
+                "stage": "affine",
+                "stage_step": int(step),
                 "loss": float(loss.detach().cpu()),
                 "total_loss": float(total_loss.detach().cpu()),
             }
@@ -127,10 +129,23 @@ class TorchAffineSolver(RegistrationSolver):
         history.append(
             {
                 "step": int(solver_cfg.n_steps),
+                "stage": "affine",
+                "stage_step": int(solver_cfg.n_steps),
                 "loss": float(final_loss.detach().cpu()),
                 "total_loss": float(final_total_loss.detach().cpu()),
             }
         )
+        if history[-1]["step"] in debug_steps:
+            debug_warped.append(
+                {
+                    "step": history[-1]["step"],
+                    "warped_moving": warped.detach().cpu(),
+                    "displacement": affine_to_voxel_displacement(
+                        affine,
+                        sample["moving"].shape[2:],
+                    ).detach().cpu(),
+                }
+            )
         solution = {
             "affine": affine.detach().cpu(),
             "displacement": affine_to_voxel_displacement(

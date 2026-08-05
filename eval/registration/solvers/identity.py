@@ -39,7 +39,14 @@ class IdentitySolver(RegistrationSolver):
             "affine": affine.detach().cpu(),
             "displacement": displacement,
             "warped_moving": warped.detach().cpu(),
-            "history": [{"step": 0, "loss": float(loss.detach().cpu())}],
+            "history": [
+                {
+                    "step": 0,
+                    "stage": "identity",
+                    "stage_step": 0,
+                    "loss": float(loss.detach().cpu()),
+                }
+            ],
             "debug_warped": [
                 {
                     "step": 0,

@@ -29,6 +29,10 @@ def _validate_history(history):
     assert len(history) > 0, "registration solvers must return a non-empty history"
     for row in history:
         assert "step" in row, "registration history rows must include step"
+        assert "stage" in row, "registration history rows must include stage"
+        assert "stage_step" in row, (
+            "registration history rows must include stage_step"
+        )
         assert "loss" in row, "registration history rows must include loss"
 
 
@@ -36,10 +40,12 @@ def _validate_debug_warped(debug_warped):
     for row in debug_warped:
         assert "step" in row, "registration debug rows must include step"
         assert "warped_moving" in row, "registration debug rows must include warped_moving"
-        if "displacement" in row:
-            assert isinstance(row["displacement"], torch.Tensor), (
-                "registration debug displacement must be a tensor"
-            )
+        assert "displacement" in row, (
+            "registration debug rows must include displacement for metric evaluation"
+        )
+        assert isinstance(row["displacement"], torch.Tensor), (
+            "registration debug displacement must be a tensor"
+        )
 
 
 def _validate_displacement(displacement, fixed_spatial_size):
@@ -112,6 +118,49 @@ def _evaluate_registration_metrics(evaluation_cfg, sample, displacement):
             displacement=displacement,
         ),
     }
+
+
+def _write_debug_metrics(
+    visualization_dir,
+    registration_cfg,
+    sample,
+    metric_name,
+    solver_name,
+    history,
+    debug_warped,
+):
+    """evaluate and write one metric sidecar for every rendered optimizer state."""
+    history_by_step = {int(row["step"]): row for row in history}
+    assert len(history_by_step) == len(history), (
+        "registration history steps must be unique"
+    )
+    for snapshot in debug_warped:
+        step = int(snapshot["step"])
+        assert step in history_by_step, (
+            f"registration debug step is missing from history: step={step}"
+        )
+        history_row = history_by_step[step]
+        row = {
+            "sample_id": sample["sample_id"],
+            "step": step,
+            "stage": history_row["stage"],
+            "stage_step": history_row["stage_step"],
+            "metric": metric_name,
+            "solver": solver_name,
+        }
+        row.update(
+            _evaluate_registration_metrics(
+                evaluation_cfg=registration_cfg.evaluation,
+                sample=sample,
+                displacement=snapshot["displacement"],
+            )
+        )
+        write_json(
+            visualization_dir
+            / "optimization_steps"
+            / f"step_{step:04d}_metrics.json",
+            row,
+        )
 
 
 def _synchronize_registration_device(device):
@@ -194,6 +243,11 @@ def _run_registration_eval(
             solution["displacement"],
             sample["fixed"].shape[2:],
         )
+        for snapshot in debug_warped:
+            _validate_displacement(
+                snapshot["displacement"],
+                sample["fixed"].shape[2:],
+            )
         logger.info(
             f"Registration loss sample={sample['sample_id']} "
             f"progress={sample_index + 1}/{len(dataset)} "
@@ -248,6 +302,15 @@ def _run_registration_eval(
             save_step_slices(
                 sample_dir=visualization_dir,
                 sample=sample,
+                debug_warped=debug_warped,
+            )
+            _write_debug_metrics(
+                visualization_dir=visualization_dir,
+                registration_cfg=registration_cfg,
+                sample=sample,
+                metric_name=metric.name,
+                solver_name=solver.name,
+                history=history,
                 debug_warped=debug_warped,
             )
             write_json(visualization_dir / "history.json", solution["history"])

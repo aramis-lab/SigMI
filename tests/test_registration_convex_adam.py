@@ -97,6 +97,28 @@ def _solver_registration_cfg(n_iterations=2):
     )
 
 
+def test_convex_adam_dumps_coupled_convex_and_final_states():
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(31))
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    registration_cfg = _solver_registration_cfg(n_iterations=1)
+    registration_cfg.visualization.step_indices = [0, 2]
+
+    solution = ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+    ).register(
+        metric=CountingMetric(),
+        sample=_sample(fixed, moving),
+        sample_dir=None,
+    )
+
+    assert [row["step"] for row in solution["debug_warped"]] == [0, 2]
+    assert solution["history"][0]["stage"] == "convex"
+    assert solution["history"][-1]["stage"] == "adam"
+    assert solution["history"][-1]["stage_step"] == 1
+
+
 def _sample(fixed, moving):
     return {
         "sample_id": "reproduction",
@@ -424,6 +446,7 @@ def test_convex_adam_mindssc_override_composes_default_metric_settings():
     assert cfg.eval.registration.solver.convex_stage_metric.name == "mindssc"
     assert cfg.eval.registration.solver.convex_stage_metric.radius == 1
     assert cfg.eval.registration.solver.convex_stage_metric.dilation == 2
+    assert cfg.eval.registration.visualization.step_indices == [0, 81]
 
 
 def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_runtime():

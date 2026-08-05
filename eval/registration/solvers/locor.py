@@ -376,13 +376,20 @@ def _register_affine(
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(parameters.n_iterations), position=rank)
     patch_counts = []
+    debug_initial_deformation = next(
+        (
+            initial_deformation
+            for initial_deformation in initial_deformations
+            if not initial_deformation.inverse
+        ),
+        None,
+    )
     for stage_step in progress_bar:
         with sampling_cache():
             optimizer.zero_grad()
             for metric_optimizer in metric_optimizers:
                 metric_optimizer.zero_grad()
             similarity_losses = []
-            debug_deformation = None
             n_directions = len(direction_items)
             for direction_position, direction_item in enumerate(direction_items):
                 direction_index, (
@@ -398,8 +405,6 @@ def _register_affine(
                 registered_moving = (
                     moving_initialized @ updated_deformation.affine
                 ).resample_to(reference_initialized)
-                if direction_index == 0:
-                    debug_deformation = updated_deformation
                 similarity_loss, patch_count = metric.loss_and_backward(
                     fixed=reference_initialized,
                     warped_moving=registered_moving,
@@ -421,6 +426,19 @@ def _register_affine(
                     "loss": float(loss.detach().cpu()),
                 }
             )
+            debug_deformation = None
+            if history[-1]["step"] in debug_steps:
+                assert debug_initial_deformation is not None, (
+                    "LoCoR debug snapshots require the forward deformation"
+                )
+                debug_deformation = debug_initial_deformation.set_affine(
+                    affine_parameters=(
+                        affine_parameters.transformation_parameters.data
+                    ),
+                    affine_transformation_type=parameters.transformation_type,
+                    normalizing_affine=normalizing_affine,
+                    normalizing_affine_inverse=inverse_normalizing_affine,
+                )
             _append_debug_warped(
                 debug_warped=debug_warped,
                 debug_steps=debug_steps,
@@ -501,6 +519,14 @@ def _register_dense(
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(parameters.n_iterations), position=rank)
     patch_counts = []
+    debug_initial_deformation = next(
+        (
+            initial_deformation
+            for initial_deformation in initial_deformations
+            if not initial_deformation.inverse
+        ),
+        None,
+    )
     for stage_step in progress_bar:
         with sampling_cache():
             optimizer.zero_grad()
@@ -516,7 +542,6 @@ def _register_dense(
             )
             similarity_losses = []
             regularization_losses = []
-            debug_deformation = None
             n_directions = len(direction_items)
             for direction_index, (
                 (reference_initialized, moving_initialized),
@@ -538,8 +563,6 @@ def _register_dense(
                 registered_moving = (
                     moving_initialized @ deformation_to_moving
                 ).resample_to(reference_initialized)
-                if direction_index == 0:
-                    debug_deformation = updated_deformation
                 similarity, patch_count = metric.loss_and_backward(
                     fixed=reference_initialized,
                     warped_moving=registered_moving,
@@ -581,6 +604,23 @@ def _register_dense(
                     ),
                 }
             )
+            debug_deformation = None
+            if history[-1]["step"] in debug_steps:
+                assert debug_initial_deformation is not None, (
+                    "LoCoR debug snapshots require the forward deformation"
+                )
+                debug_update_svf = samplable_volume(
+                    spline_parameters.transformation_parameters.data,
+                    coordinate_system=spline_svf_coordinates,
+                    data_format=DataFormat.voxel_displacements(),
+                    sampler=CubicSplineSampler(mask_extrapolated_regions=False),
+                ).resample_to(
+                    deformation_sampling_coordinates,
+                )
+                debug_deformation = debug_initial_deformation.update(
+                    update_svf=debug_update_svf,
+                    n_scalings_and_squarings=parameters.n_scalings_and_squarings,
+                )
             _append_debug_warped(
                 debug_warped=debug_warped,
                 debug_steps=debug_steps,

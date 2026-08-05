@@ -97,3 +97,7 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
     assert torch.isfinite(solution["displacement"]).all()
     assert torch.isfinite(solution["warped_moving"]).all()
     assert solution["debug_warped"][0]["displacement"].shape == (3, 12, 12, 12)
+    torch.testing.assert_close(
+        solution["debug_warped"][0]["displacement"],
+        solution["displacement"],
+    )

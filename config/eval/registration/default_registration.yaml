@@ -8,7 +8,7 @@ artifact_dir: registration_eval
 
 visualization:
   max_samples: 5
-  step_indices: [0, 19, 39, 59, 79]
+  step_indices: ${eval.registration.solver.visualization_step_indices}
 
 dataset:
   synthesize_moving_image: ${eval.registration.data.registration_integration.synthesize_moving_image}

@@ -363,7 +363,14 @@ class ConvexAdamSolver(RegistrationSolver):
         with torch.no_grad():
             initial_loss, initial_patch_count = metric.loss(fixed, initial_warped)
         patch_counts.append(float(initial_patch_count))
-        history.append({"step": 0, "stage": "convex", "loss": float(initial_loss)})
+        history.append(
+            {
+                "step": 0,
+                "stage": "convex",
+                "stage_step": 0,
+                "loss": float(initial_loss),
+            }
+        )
         if 0 in debug_steps:
             debug_warped.append(
                 {
@@ -509,6 +516,7 @@ class ConvexAdamSolver(RegistrationSolver):
             {
                 "step": len(history),
                 "stage": "adam" if n_iterations > 0 else "convex",
+                "stage_step": n_iterations,
                 "loss": float(final_loss.cpu()),
             }
         )
@@ -517,6 +525,14 @@ class ConvexAdamSolver(RegistrationSolver):
             padding,
         )
         displacement = _crop_spatial(displacement, padding)
+        if history[-1]["step"] in debug_steps:
+            debug_warped.append(
+                {
+                    "step": history[-1]["step"],
+                    "warped_moving": warped_output.detach().cpu(),
+                    "displacement": _project_displacement(displacement),
+                }
+            )
         return {
             "affine": sample["initial_affine"].clone(),
             "displacement": _project_displacement(displacement),

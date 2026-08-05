@@ -36,6 +36,7 @@ def test_registration_eval_defaults_to_upenn():
         "/ds/registration/upenn-gbm"
     )
     assert cfg.eval.registration.evaluation.skip_missing_annotations is False
+    assert cfg.eval.registration.visualization.step_indices == [80]
     assert (
         cfg.eval.registration.data.preprocessing.foreground_mask.apply_to_images
         is False
@@ -163,8 +164,21 @@ class _Solver:
             "affine": "registered",
             "displacement": torch.ones((3, 2, 2, 2)),
             "warped_moving": None,
-            "history": [{"step": 0, "loss": 1.0}],
-            "debug_warped": [],
+            "history": [
+                {
+                    "step": 0,
+                    "stage": "test_stage",
+                    "stage_step": 0,
+                    "loss": 1.0,
+                }
+            ],
+            "debug_warped": [
+                {
+                    "step": 0,
+                    "warped_moving": torch.zeros((1, 1, 2, 2, 2)),
+                    "displacement": torch.ones((3, 2, 2, 2)),
+                }
+            ],
             "mean_original_resolution_patch_count": 12.0,
         }
 
@@ -286,6 +300,16 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     assert (visualization_dir / "registration_slices.png").exists()
     assert (visualization_dir / "loss_curve.png").exists()
     assert (visualization_dir / "optimization_steps" / "step_0000.png").exists()
+    step_metrics = json.loads(
+        (
+            visualization_dir
+            / "optimization_steps"
+            / "step_0000_metrics.json"
+        ).read_text()
+    )
+    assert step_metrics["stage"] == "test_stage"
+    assert step_metrics["stage_step"] == 0
+    assert step_metrics["tre_mean_mm"] == 2.0
     assert not (registration_dir / "visualizations" / "sample_1").exists()
     assert not (registration_dir / "samples").exists()
     assert results["registration_runtime_mean_seconds"] == 3.5
