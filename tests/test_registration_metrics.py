@@ -211,17 +211,17 @@ def test_default_preprocessing_normalizes_and_smooths_without_adding_channels():
     )
 
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    truncate_at_n_stds = 4.0
+    smoothing_truncate = 4.0
     expected_stage = _smoothed_mapping(
         expected_normalized,
         sampling_spacing=sampling_spacing,
-        truncate_at_n_stds=truncate_at_n_stds,
+        truncate_at_n_stds=smoothing_truncate,
     )
     actual_stage = metric.preprocess_stage(
         actual_normalized,
         role="fixed",
         sampling_spacing=sampling_spacing,
-        truncate_at_n_stds=truncate_at_n_stds,
+        smoothing_truncate=smoothing_truncate,
     )
     actual_values = actual_stage.sample().generate_values()
     expected_values = expected_stage.sample().generate_values()
@@ -241,14 +241,13 @@ def test_locor_mapping_preprocessing_delegates_to_upstream_smoothing():
     mapping = samplable_volume(values, coordinate_system=coordinates)
     metric = LocorMetric(_locor_cfg())
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    truncate_at_n_stds = 4.0
-
+    smoothing_truncate = 4.0
     normalized_mapping = metric.preprocess(mapping, role="fixed")
     native_stage = metric.preprocess_stage(
         mapping,
         role="fixed",
         sampling_spacing=sampling_spacing,
-        truncate_at_n_stds=truncate_at_n_stds,
+        smoothing_truncate=smoothing_truncate,
     )
     assert normalized_mapping.sample().generate_values().shape[1] == 2
     assert native_stage.sample().generate_values().shape[1] == 2
@@ -261,7 +260,7 @@ def test_locor_mapping_preprocessing_delegates_to_upstream_smoothing():
             normalized_mask,
         ),
         sampling_spacing=sampling_spacing,
-        truncate_at_n_stds=truncate_at_n_stds,
+        truncate_at_n_stds=smoothing_truncate,
     )
     torch.testing.assert_close(
         native_stage.sample().generate_values(),

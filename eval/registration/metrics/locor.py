@@ -86,7 +86,7 @@ class LocorMetric(RegistrationMetric):
         image,
         role,
         sampling_spacing,
-        truncate_at_n_stds,
+        smoothing_truncate,
     ):
         """use upstream LoCoR smoothing for its native multiresolution solver."""
         normalized = self.normalize(image, role=role)
@@ -95,7 +95,7 @@ class LocorMetric(RegistrationMetric):
         return _smoothed_mapping(
             intensity,
             sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=truncate_at_n_stds,
+            truncate_at_n_stds=smoothing_truncate,
         )
 
     def _initialize_feature_extractors(self, channels, device, dtype):

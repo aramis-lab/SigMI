@@ -9,11 +9,15 @@ eval:
   registration:
     visualization:
       max_samples: 0
+    metric:
+      feature_extractor:
+        learning_rate: 0.054508238899546466
+        n_features: 3
+      local_least_squares:
+        # Unoptimized: the original HPO trial changed an unused solver key.
+        window_std: 0.8
     solver:
       regularization_base_weight: 24.894006236045705
       affine:
         transformation_learning_rate: 0.05582330851408335
       base_dense_learning_rate: 0.024126958789997495
-      feature_learning_rate: 0.054508238899546466
-      similarity_sliding_window_std_multiplier: 3.4947139592249177
-      n_features: 3

@@ -47,12 +47,7 @@ def _registration_cfg():
                 "learning_rate_multiplier": 1.0,
                 "bidirectional_for_symmetric_metrics": False,
                 "base_dense_learning_rate": 0.04,
-                "similarity_sliding_window_stride": 3,
-                "similarity_sliding_window_std_multiplier": 0.8,
-                "matrix_solve_epsilon": 1.0e-4,
-                "similarity_logarithm_epsilon": 1.0e-4,
-                "truncate_sliding_window_at_n_stds": 3.0,
-                "truncate_image_smoothing_at_n_stds": 4.0,
+                "image_smoothing_truncate": 4.0,
                 "regularization_base_weight": 400.0,
                 "affine": {
                     "enabled": True,

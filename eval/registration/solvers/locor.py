@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from typing import Sequence
 
 from composable_mapping import (
@@ -31,7 +32,6 @@ from eval.registration.locor_upstream.affine_transformation import (
 from eval.registration.locor_upstream.config_parameters import (
     AffineStageParameters,
     DenseStageParameters,
-    ImageParameters,
     RegistrationParameters,
     RegularizationParameters,
 )
@@ -48,6 +48,15 @@ from eval.registration.locor_upstream.transformation_modules import (
     AffineTransformationParameters,
     SplineParameters,
 )
+
+
+@dataclass
+class _StageImageParameters:
+    """hold only the image-pyramid settings owned by the solver."""
+
+    image_sampling_spacing: Sequence[int | float] | torch.Tensor
+    sampling_coordinates_padding: int | None
+    smoothing_truncate: float
 
 
 def _active_direction_items(
@@ -91,17 +100,13 @@ def _initialize_metric_registration_stage(
             reference_stage,
             role="fixed",
             sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=(
-                reference_parameters.truncate_image_smoothing_at_n_stds
-            ),
+            smoothing_truncate=reference_parameters.smoothing_truncate,
         )
         moving_stage = metric.preprocess_stage(
             moving_stage,
             role="moving",
             sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=(
-                reference_parameters.truncate_image_smoothing_at_n_stds
-            ),
+            smoothing_truncate=reference_parameters.smoothing_truncate,
         )
         deformation_to_moving, _ = initial_deformation.build_full_deformation(
             deformation_coordinates
@@ -245,20 +250,17 @@ def _register(
         initialization_image_parameters.image_sampling_spacing,
         dtype=reference.dtype,
     )
-    initialization_truncate = (
-        initialization_image_parameters.truncate_image_smoothing_at_n_stds
-    )
     initialization_reference = metric.preprocess_stage(
         reference.cast(device=device),
         role="fixed",
         sampling_spacing=initialization_sampling_spacing,
-        truncate_at_n_stds=initialization_truncate,
+        smoothing_truncate=initialization_image_parameters.smoothing_truncate,
     )
     initialization_moving = metric.preprocess_stage(
         moving.cast(device=device),
         role="moving",
         sampling_spacing=initialization_sampling_spacing,
-        truncate_at_n_stds=initialization_truncate,
+        smoothing_truncate=initialization_image_parameters.smoothing_truncate,
     )
     metric.initialize(
         fixed=initialization_reference,
@@ -698,10 +700,8 @@ def _append_debug_warped(
 def _build_parameters(solver_cfg, reference, moving):
     learning_rate_multiplier = float(solver_cfg.learning_rate_multiplier)
     base_dense_learning_rate = float(solver_cfg.base_dense_learning_rate)
-    n_dims = len(reference.coordinate_system.spatial_shape)
     reference_spacing = reference.coordinate_system.grid_spacing_cpu()
     moving_spacing = moving.coordinate_system.grid_spacing_cpu()
-    stride = [int(solver_cfg.similarity_sliding_window_stride)] * n_dims
     affine_stage = None
     if solver_cfg.affine.enabled:
         affine_stage = AffineStageParameters(
@@ -713,15 +713,13 @@ def _build_parameters(solver_cfg, reference, moving):
             ),
             reference_image_parameters=_image_parameters(
                 spacing=reference_spacing,
-                common_cfg=solver_cfg,
+                solver_cfg=solver_cfg,
                 stage_cfg=solver_cfg.affine,
-                stride=stride,
             ),
             moving_image_parameters=_image_parameters(
                 spacing=moving_spacing,
-                common_cfg=solver_cfg,
+                solver_cfg=solver_cfg,
                 stage_cfg=solver_cfg.affine,
-                stride=stride,
             ),
             transformation_type=AffineTransformationTypeDefinition.full(),
         )
@@ -747,15 +745,13 @@ def _build_parameters(solver_cfg, reference, moving):
                 ),
                 reference_image_parameters=_image_parameters(
                     spacing=reference_spacing,
-                    common_cfg=solver_cfg,
+                    solver_cfg=solver_cfg,
                     stage_cfg=dense_cfg,
-                    stride=stride,
                 ),
                 moving_image_parameters=_image_parameters(
                     spacing=moving_spacing,
-                    common_cfg=solver_cfg,
+                    solver_cfg=solver_cfg,
                     stage_cfg=dense_cfg,
-                    stride=stride,
                 ),
                 reference_regularization_parameters=RegularizationParameters(
                     weight=(
@@ -780,24 +776,10 @@ def _build_parameters(solver_cfg, reference, moving):
     )
 
 
-def _image_parameters(spacing, common_cfg, stage_cfg, stride):
+def _image_parameters(spacing, solver_cfg, stage_cfg):
     sampling_spacing = float(stage_cfg.image_sampling_spacing_multiplier) * spacing
-    return ImageParameters(
+    return _StageImageParameters(
         image_sampling_spacing=sampling_spacing,
-        similarity_sliding_window_stride=stride,
-        similarity_sliding_window_std=(
-            sampling_spacing
-            * float(common_cfg.similarity_sliding_window_std_multiplier)
-        ),
         sampling_coordinates_padding=stage_cfg.sampling_coordinates_padding,
-        matrix_solve_epsilon=float(common_cfg.matrix_solve_epsilon),
-        similarity_logarithm_epsilon=float(
-            common_cfg.similarity_logarithm_epsilon
-        ),
-        truncate_sliding_window_at_n_stds=float(
-            common_cfg.truncate_sliding_window_at_n_stds
-        ),
-        truncate_image_smoothing_at_n_stds=float(
-            common_cfg.truncate_image_smoothing_at_n_stds
-        ),
+        smoothing_truncate=float(solver_cfg.image_smoothing_truncate),
     )

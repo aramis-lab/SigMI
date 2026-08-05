@@ -199,14 +199,14 @@ class RegistrationMetric:
         image,
         role,
         sampling_spacing,
-        truncate_at_n_stds,
+        smoothing_truncate,
     ):
         """prepare one image for a solver-owned multiresolution stage."""
         image = self.preprocess(image, role=role)
         return _smoothed_channels_mapping(
             image,
             sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=truncate_at_n_stds,
+            truncate_at_n_stds=smoothing_truncate,
         )
 
     def initialize(self, fixed, moving, trainable):

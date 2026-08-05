@@ -32,7 +32,7 @@ search_space:
     high: 1.0e-1
     log: true
   sliding_window_std:
-    path: eval.registration.solver.similarity_sliding_window_std_multiplier
+    path: eval.registration.metric.local_least_squares.window_std
     distribution: float
     low: 0.35
     high: 4.0
