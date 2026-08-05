@@ -1031,6 +1031,33 @@ class SpacingB(MapTransform, LazyTransform):
         return batch_list
 
 
+class OriginalSpacingB(MapTransform):
+    def __init__(
+        self,
+        keys,
+        spacing_key,
+        allow_missing_keys: bool = False,
+    ):
+        """
+        keep each sample at its original voxel spacing.
+        records the unchanged spacing without adding a resampling operation.
+        """
+        super().__init__(keys, allow_missing_keys)
+        self.spacing_key = spacing_key
+
+    def __call__(self, batch_list):
+        for sample in batch_list:
+            spacings = [
+                sample[key].pixdim[:3].to(dtype=torch.float32) for key in self.keys
+            ]
+            for spacing in spacings[1:]:
+                assert torch.equal(spacing, spacings[0]), (
+                    f"original spacing must match across {self.keys}, got {spacings}"
+                )
+            sample[self.spacing_key] = spacings[0]
+        return batch_list
+
+
 class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
     def __init__(
         self,

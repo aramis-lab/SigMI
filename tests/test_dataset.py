@@ -53,6 +53,7 @@ from train.data_transforms import (
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     FixedDiscreteSpacingGroupedB,
+    OriginalSpacingB,
     OneSidedDeformationParams,
     RandomContinuousSpacingGroupedB,
     RandomNonOverlappingPatchesB,
@@ -2462,6 +2463,39 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     assert torch.all(batch[0]["spacing"] >= 0.75)
     assert torch.all(batch[0]["spacing"] <= 5.0)
     assert torch.unique(batch[0]["spacing"]).numel() == 1
+
+
+def test_train_ds_original_spacing_is_unchanged(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.train.data_pipeline.spacing.train.mode = "original"
+    _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=_training_cfg(cfg),
+        seed=cfg.seed,
+        split="train",
+        group_size=cfg.train.data_pipeline.grouping.group_size,
+    )
+
+    spacing = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, OriginalSpacingB)
+    )
+    c1 = make_metatensor(spacing=(0.8, 1.2, 2.5))
+    c2 = make_metatensor(spacing=(0.8, 1.2, 2.5))
+    batch = [{"c1": c1, "c2": c2}]
+
+    transformed = spacing(batch)
+
+    assert transformed[0]["c1"] is c1
+    assert transformed[0]["c2"] is c2
+    torch.testing.assert_close(
+        transformed[0]["spacing"], torch.tensor([0.8, 1.2, 2.5])
+    )
+    assert not transformed[0]["c1"].pending_operations
+    assert not transformed[0]["c2"].pending_operations
 
 
 def test_continuous_spacing_log_uniform_samples_in_log_space():

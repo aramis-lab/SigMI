@@ -18,6 +18,7 @@ from train.data_transforms import (
     RandAugmentedJointd,
     RandDeformedNegativePaird,
     RandomNonOverlappingPatchesB,
+    OriginalSpacingB,
     SpacingB,
     FixedDiscreteSpacingGroupedB,
     RandomSpacingB,
@@ -136,6 +137,12 @@ def _get_deformed_negative_transform(cfg, image_keys):
 def _get_train_spacing_transform(cfg, image_keys):
     spacing_cfg = cfg.data_pipeline.spacing.train
     padding_mode = cfg.data_pipeline.padding.resampling_mode
+    if spacing_cfg.mode == "original":
+        return OriginalSpacingB(
+            keys=image_keys,
+            spacing_key="spacing",
+        )
+
     if spacing_cfg.mode == "const":
         return SpacingB(
             keys=image_keys,

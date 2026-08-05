@@ -78,7 +78,7 @@ neg_construction: # applied within groups
 
 spacing:
   train:
-    mode: cont # const | disc | cont
+    mode: cont # original | const | disc | cont
     const:
       pixdim: [2.0, 2.0, 2.0]
     disc:
