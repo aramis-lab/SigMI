@@ -58,38 +58,45 @@ gradient_clipping:
 
 checkpoint:
   every_n_train_steps: ${oc.eval:${train.trainer_kwargs.max_steps} // ${train.num_validation_epochs}}
-  kwargs_list: # all run with val step interval
+  kwargs_list:
     - monitor: step
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "last-{step}"
       auto_insert_metric_name: false
     - monitor: val/bce_loss
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
       filename: "best-val_bce_loss-{step}-{val/bce_loss:.4f}"
       auto_insert_metric_name: false
     - monitor: val/infonce_loss
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
       filename: "best-val_infonce_loss-{step}-{val/infonce_loss:.4f}"
       auto_insert_metric_name: false
     - monitor: val/accuracy
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_accuracy-{step}-{val/accuracy:.4f}"
       auto_insert_metric_name: false
     - monitor: val/recall
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_recall-{step}-{val/recall:.4f}"
       auto_insert_metric_name: false
     - monitor: val/precision
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_precision-{step}-{val/precision:.4f}"
       auto_insert_metric_name: false
     - monitor: val/auroc
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_auroc-{step}-{val/auroc:.4f}"

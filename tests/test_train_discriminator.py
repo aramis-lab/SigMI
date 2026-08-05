@@ -350,22 +350,39 @@ def test_training_dataset_ablation_pairs_validation_and_registration_data(
     assert extensive_cfg.controlled_deformation.dataset.split == "val"
 
 
-def test_registration_checkpoint_uses_default_checkpoint_cadence(tmp_path):
+def test_extensive_validation_checkpoints_keep_every_extensive_epoch(tmp_path):
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     OmegaConf.resolve(cfg)
 
     callbacks = _get_callbacks(cfg, tmp_path)
-    registration_checkpoint = next(
+    extensive_checkpoint = next(
         callback
         for callback in callbacks
-        if getattr(callback, "monitor", None) == "val/registration_tre_mean_mm"
+        if getattr(callback, "filename", None) == "extensive-validation-{step}"
     )
 
-    assert registration_checkpoint._every_n_train_steps == (
-        cfg.train.checkpoint.every_n_train_steps
+    assert extensive_checkpoint._every_n_train_steps == (
+        cfg.train.checkpoint.kwargs_list[-1].every_n_train_steps
     )
+    assert extensive_checkpoint.save_top_k == -1
+
+
+def test_evenly_spaced_checkpoints_remain_without_extensive_eval(tmp_path):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    OmegaConf.resolve(cfg)
+    cfg.train.extensive_validation.registration.enabled = False
+    cfg.train.extensive_validation.controlled_deformation.enabled = False
+
+    callbacks = _get_callbacks(cfg, tmp_path)
+
+    assert "extensive-validation-{step}" in {
+        getattr(callback, "filename", None)
+        for callback in callbacks
+    }
 
 
 def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):

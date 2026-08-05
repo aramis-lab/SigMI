@@ -74,67 +74,85 @@ gradient_clipping:
 
 checkpoint:
   every_n_train_steps: ${oc.eval:${train.trainer_kwargs.max_steps} // ${train.num_validation_epochs}}
-  kwargs_list: # all run with val step interval
+  kwargs_list:
     - monitor: step
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "last-{step}"
       auto_insert_metric_name: false
     - monitor: val/bce_loss
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
       filename: "best-val_bce_loss-{step}-{val/bce_loss:.4f}"
       auto_insert_metric_name: false
     - monitor: val/infonce_loss
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
       filename: "best-val_infonce_loss-{step}-{val/infonce_loss:.4f}"
       auto_insert_metric_name: false
     - monitor: val/accuracy
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_accuracy-{step}-{val/accuracy:.4f}"
       auto_insert_metric_name: false
     - monitor: val/recall
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_recall-{step}-{val/recall:.4f}"
       auto_insert_metric_name: false
     - monitor: val/precision
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_precision-{step}-{val/precision:.4f}"
       auto_insert_metric_name: false
     - monitor: val/auroc
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_auroc-{step}-{val/auroc:.4f}"
       auto_insert_metric_name: false
     - monitor: val/registration_tre_mean_mm
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
       filename: "best-val_registration_tre_mean_mm-{step}-{val/registration_tre_mean_mm:.4f}"
       auto_insert_metric_name: false
     - monitor: val/controlled_deformation_translation_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_controlled_deformation_translation-{step}-{val/controlled_deformation_translation_fraction_monotonically_increasing:.4f}"
       auto_insert_metric_name: false
     - monitor: val/controlled_deformation_rotation_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_controlled_deformation_rotation-{step}-{val/controlled_deformation_rotation_fraction_monotonically_increasing:.4f}"
       auto_insert_metric_name: false
     - monitor: val/controlled_deformation_nonlinear_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_controlled_deformation_nonlinear-{step}-{val/controlled_deformation_nonlinear_fraction_monotonically_increasing:.4f}"
       auto_insert_metric_name: false
     - monitor: val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
       save_top_k: 1
       filename: "best-val_controlled_deformation_nonlinear_single-{step}-{val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing:.4f}"
       auto_insert_metric_name: false
+    - monitor: step
+      mode: max
+      save_top_k: -1
+      filename: "extensive-validation-{step}"
+      auto_insert_metric_name: false
+      every_n_train_steps: ${oc.eval:${train.checkpoint.every_n_train_steps} * ${train.extensive_validation.every_n_validation_epochs}}
 
 extensive_validation:
   every_n_validation_epochs: 5
