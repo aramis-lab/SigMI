@@ -43,6 +43,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     registration_cfg = extensive_cfg.registration
     assert registration_cfg.enabled is True
     registration_selection = registration_cfg.dataset
+    assert registration_selection.sample_ids is None
     assert registration_selection.n_samples == 10
     assert registration_selection.transform_types == ["deformable"]
     assert registration_cfg.data.registration.output_dir.endswith(
@@ -54,6 +55,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert registration_cfg.metric.sliding_window.sampling_mode == "full"
     assert registration_cfg.solver.name == "locor"
     assert registration_cfg.visualization.max_samples == 10
+    assert registration_cfg.visualization.step_indices == [79, 159, 239, 279, 319, 359]
     controlled_cfg = extensive_cfg.controlled_deformation
     assert controlled_cfg.enabled is True
     assert controlled_cfg.data.name == "synthetic"
@@ -82,19 +84,21 @@ def test_default_config_resolves_validation_sampling_and_schedule():
 
 
 @pytest.mark.parametrize(
-    ("ablation", "disabled_augmentation"),
+    ("ablation", "disabled_augmentation", "spacing_mode"),
     [
-        ("baseline", None),
-        ("no_smoothing", "gaussian_smooth"),
-        ("no_noise", "gaussian_noise"),
-        ("no_bias_field", "bias_field"),
-        ("no_contrast", "adjust_contrast"),
-        ("no_affine", "affine"),
+        ("baseline", None, "cont"),
+        ("no_smoothing", "gaussian_smooth", "cont"),
+        ("no_noise", "gaussian_noise", "cont"),
+        ("no_bias_field", "bias_field", "cont"),
+        ("no_contrast", "adjust_contrast", "cont"),
+        ("no_affine", "affine", "cont"),
+        ("original_spacing", None, "original"),
     ],
 )
 def test_train_augmentation_ablations_disable_one_augmentation(
     ablation,
     disabled_augmentation,
+    spacing_mode,
 ):
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
@@ -121,6 +125,7 @@ def test_train_augmentation_ablations_disable_one_augmentation(
         assert cfg.train.data_pipeline.train_aug[augmentation].prob == (
             expected_probability
         )
+    assert cfg.train.data_pipeline.spacing.train.mode == spacing_mode
 
 
 def test_siglip_pair_normalization_preserves_full_batch_loss_scale():
