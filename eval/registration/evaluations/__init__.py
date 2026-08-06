@@ -10,16 +10,19 @@ _IMPLEMENTATIONS = {
         landmark_tre.evaluate,
         landmark_tre.aggregate,
         landmark_tre.REQUIRED_SAMPLE_KEYS,
+        landmark_tre.CURVE_METRIC,
     ),
     "lumir_learn2reg_2025": (
         lumir_learn2reg_2025.evaluate,
         lumir_learn2reg_2025.aggregate,
         lumir_learn2reg_2025.REQUIRED_SAMPLE_KEYS,
+        lumir_learn2reg_2025.CURVE_METRIC,
     ),
     "learn2reg_abdomen_mrct_2021": (
         learn2reg_abdomen_mrct_2021.evaluate,
         learn2reg_abdomen_mrct_2021.aggregate,
         learn2reg_abdomen_mrct_2021.REQUIRED_SAMPLE_KEYS,
+        learn2reg_abdomen_mrct_2021.CURVE_METRIC,
     ),
 }
 
@@ -29,7 +32,7 @@ def evaluate_registration(evaluation_format, sample, displacement):
     assert evaluation_format in _IMPLEMENTATIONS, (
         f"unsupported registration evaluation format: {evaluation_format}"
     )
-    evaluate, _, _ = _IMPLEMENTATIONS[evaluation_format]
+    evaluate, _, _, _ = _IMPLEMENTATIONS[evaluation_format]
     return evaluate(sample, displacement)
 
 
@@ -38,7 +41,7 @@ def aggregate_registration_metrics(evaluation_format, rows):
     assert evaluation_format in _IMPLEMENTATIONS, (
         f"unsupported registration evaluation format: {evaluation_format}"
     )
-    _, aggregate, _ = _IMPLEMENTATIONS[evaluation_format]
+    _, aggregate, _, _ = _IMPLEMENTATIONS[evaluation_format]
     return aggregate(rows)
 
 
@@ -47,8 +50,17 @@ def missing_registration_annotations(evaluation_format, sample):
     assert evaluation_format in _IMPLEMENTATIONS, (
         f"unsupported registration evaluation format: {evaluation_format}"
     )
-    _, _, required_sample_keys = _IMPLEMENTATIONS[evaluation_format]
+    _, _, required_sample_keys, _ = _IMPLEMENTATIONS[evaluation_format]
     return [
         key for key in required_sample_keys
         if key not in sample
     ]
+
+
+def registration_curve_metric(evaluation_format):
+    """return the primary per-step quality metric for an evaluation protocol."""
+    assert evaluation_format in _IMPLEMENTATIONS, (
+        f"unsupported registration evaluation format: {evaluation_format}"
+    )
+    _, _, _, curve_metric = _IMPLEMENTATIONS[evaluation_format]
+    return curve_metric

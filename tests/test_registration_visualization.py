@@ -6,6 +6,7 @@ from eval.registration import visualization
 from eval.registration.visualization import (
     _reorient_to_ras,
     _viewer_mid_slices,
+    save_loss_curve,
     save_registration_slice,
 )
 
@@ -36,6 +37,43 @@ def test_viewer_slices_use_anatomical_axes():
     np.testing.assert_array_equal(slices["axial"], image_xyz[:, :, 3].T)
     np.testing.assert_array_equal(slices["coronal"], image_xyz[:, 2, :].T)
     np.testing.assert_array_equal(slices["sagittal"], image_xyz[1, :, :].T)
+
+
+def test_loss_curve_overlays_debug_registration_metric(tmp_path, monkeypatch):
+    figures = []
+    monkeypatch.setattr(
+        visualization,
+        "save_figure",
+        lambda figure, path: figures.append((figure, path)),
+    )
+
+    save_loss_curve(
+        tmp_path / "loss_perf_curve.png",
+        history=[
+            {"step": 0, "loss": 2.0},
+            {"step": 1, "loss": 1.0},
+        ],
+        debug_metrics=[
+            {
+                "step": 0,
+                "local_metrics_computed": True,
+                "tre_mean_mm": 4.0,
+            },
+            {
+                "step": 1,
+                "local_metrics_computed": True,
+                "tre_mean_mm": 2.5,
+            },
+        ],
+        curve_metric="tre_mean_mm",
+    )
+
+    figure, path = figures[0]
+    assert path == tmp_path / "loss_perf_curve.png"
+    assert len(figure.axes) == 2
+    assert figure.axes[0].lines[0].get_ydata().tolist() == [2.0, 1.0]
+    assert figure.axes[1].lines[0].get_ydata().tolist() == [4.0, 2.5]
+    assert figure.axes[1].get_ylabel() == "tre_mean_mm"
 
 
 def test_voxel_displacement_warps_label_map_with_nearest_neighbor():

@@ -9,6 +9,7 @@ REQUIRED_SAMPLE_KEYS = (
     "reference_landmarks",
     "target_landmarks",
 )
+CURVE_METRIC = "tre_mean_mm"
 
 
 def _tre_metrics(sample, displacement):

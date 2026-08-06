@@ -6,6 +6,7 @@ REQUIRED_SAMPLE_KEYS = (
     "fixed_label_map",
     "moving_label_map",
 )
+CURVE_METRIC = "learn2reg_abdomen_mrct_dice"
 
 
 def _label_map_xyz(label_map):

@@ -15,6 +15,7 @@ REQUIRED_SAMPLE_KEYS = (
     "fixed_label_map",
     "moving_label_map",
 )
+CURVE_METRIC = "lumir_public_dice"
 
 
 def _label_map_xyz(label_map):

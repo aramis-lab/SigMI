@@ -10,6 +10,7 @@ from eval.registration.evaluations import (
     aggregate_registration_metrics,
     evaluate_registration,
     missing_registration_annotations,
+    registration_curve_metric,
 )
 from eval.registration.exports import export_registration_solution
 from eval.registration.metrics import build_metric
@@ -134,6 +135,7 @@ def _write_debug_metrics(
     assert len(history_by_step) == len(history), (
         "registration history steps must be unique"
     )
+    rows = []
     for snapshot in debug_warped:
         step = int(snapshot["step"])
         assert step in history_by_step, (
@@ -155,12 +157,14 @@ def _write_debug_metrics(
                 displacement=snapshot["displacement"],
             )
         )
+        rows.append(row)
         write_json(
             visualization_dir
             / "optimization_steps"
             / f"step_{step:04d}_metrics.json",
             row,
         )
+    return rows
 
 
 def _synchronize_registration_device(device):
@@ -295,16 +299,12 @@ def _run_registration_eval(
                 warped_moving=solution["warped_moving"],
                 displacement=solution["displacement"],
             )
-            save_loss_curve(
-                visualization_dir / "loss_curve.png",
-                solution["history"],
-            )
             save_step_slices(
                 sample_dir=visualization_dir,
                 sample=sample,
                 debug_warped=debug_warped,
             )
-            _write_debug_metrics(
+            debug_metrics = _write_debug_metrics(
                 visualization_dir=visualization_dir,
                 registration_cfg=registration_cfg,
                 sample=sample,
@@ -312,6 +312,14 @@ def _run_registration_eval(
                 solver_name=solver.name,
                 history=history,
                 debug_warped=debug_warped,
+            )
+            save_loss_curve(
+                visualization_dir / "loss_perf_curve.png",
+                history=solution["history"],
+                debug_metrics=debug_metrics,
+                curve_metric=registration_curve_metric(
+                    registration_cfg.evaluation.format
+                ),
             )
             write_json(visualization_dir / "history.json", solution["history"])
 

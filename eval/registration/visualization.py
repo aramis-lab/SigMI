@@ -172,16 +172,32 @@ def save_registration_slice(path, sample, warped_moving, displacement=None):
     plt.close(fig)
 
 
-def save_loss_curve(path, history):
+def save_loss_curve(path, history, debug_metrics, curve_metric):
     if len(history) == 0:
         return
     steps = [row["step"] for row in history]
     losses = [row["loss"] for row in history]
     fig, ax = plt.subplots(figsize=(6, 4))
-    ax.plot(steps, losses, linewidth=1.5)
+    loss_line = ax.plot(steps, losses, linewidth=1.5, label="loss")[0]
     ax.set_xlabel("step")
     ax.set_ylabel("loss")
     ax.grid(True, alpha=0.3)
+    metric_rows = [
+        row for row in debug_metrics
+        if row["local_metrics_computed"]
+    ]
+    if len(metric_rows) > 0:
+        metric_ax = ax.twinx()
+        metric_line = metric_ax.plot(
+            [row["step"] for row in metric_rows],
+            [row[curve_metric] for row in metric_rows],
+            color="tab:orange",
+            marker="o",
+            linewidth=1.5,
+            label=curve_metric,
+        )[0]
+        metric_ax.set_ylabel(curve_metric)
+        ax.legend(handles=[loss_line, metric_line], loc="best")
     fig.tight_layout()
     save_figure(fig, path)
     plt.close(fig)

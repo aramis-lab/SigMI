@@ -245,7 +245,10 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     )
 
     def save_marker(path, *args, **kwargs):
-        _ = args, kwargs
+        if path.name == "loss_perf_curve.png":
+            assert kwargs["curve_metric"] == "tre_mean_mm"
+            assert kwargs["debug_metrics"][0]["tre_mean_mm"] == 2.0
+        _ = args
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("visualization")
 
@@ -298,7 +301,7 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         (registration_dir / "metrics" / "sample_0.json").read_text()
     )
     assert (visualization_dir / "registration_slices.png").exists()
-    assert (visualization_dir / "loss_curve.png").exists()
+    assert (visualization_dir / "loss_perf_curve.png").exists()
     assert (visualization_dir / "optimization_steps" / "step_0000.png").exists()
     step_metrics = json.loads(
         (
