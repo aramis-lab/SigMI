@@ -111,8 +111,8 @@ early_stopping:
     patience: 50
 
 batch_viz:
-  train_interval: 5
-  val_interval: 2
+  train_batches: 5
+  val_batches: 2
   max_samples: 4
 
 resume:

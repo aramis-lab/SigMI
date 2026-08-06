@@ -15,7 +15,7 @@ tensors can be passed through the lazy transform pipeline without any disk I/O.
 Actual data is read only when the lazy transforms are materialised — and only
 for the crop region that is actually needed.  The ScipyLazyBackend
 in monai_npy.backend intercepts that moment and performs one contiguous Lustre
-read covering just the needed z-slab, avoiding the page-fault storm that would
+read covering just the needed slab, avoiding the page-fault storm that would
 otherwise occur with mmap on a network filesystem.
 
 The offset to the start of the raw data inside each .npy file is stored in
@@ -115,7 +115,7 @@ def _load_sample(base: Path, tensor_keys: list[str] | None = None) -> dict:
     Array data is opened with mmap_mode='r' (virtual mapping, zero physical RAM).
     For MetaTensors with the standard [1, D, H, W] C-contiguous layout the path
     and data offset are stored in mt.meta so ScipyLazyBackend can later perform
-    one targeted z-slab read instead of triggering page faults.
+    one targeted slab read instead of triggering page faults.
     """
     meta: dict = torch.load(base.parent / (base.name + _SENTINEL_SUFFIX), weights_only=False)
 

@@ -1,6 +1,6 @@
 backend:
   scipy_lazy: true
-  resolve_io: full # mmap | z_slab | full
+  resolve_io: full # mmap | slab | full
 
 metadata:
   generate: true

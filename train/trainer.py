@@ -224,6 +224,12 @@ class DiscriminatorTrainer(L.LightningModule):
         assert (
             cfg.train.batch_viz.max_samples <= cfg.train.micro_batch_size
         ), "batch_viz.max_samples must be <= train micro batch size"
+        assert cfg.train.batch_viz.train_batches >= 0, (
+            "batch_viz.train_batches must be non-negative"
+        )
+        assert cfg.train.batch_viz.val_batches >= 0, (
+            "batch_viz.val_batches must be non-negative"
+        )
         assert (
             cfg.train.loss.infonce.temperature > 0.0
         ), "InfoNCE temperature must be > 0"
@@ -375,6 +381,17 @@ class DiscriminatorTrainer(L.LightningModule):
             batch_size=batch_size,
         )
 
+    def _batch_viz_due(self, split):
+        if split == "train":
+            self.train_batch_iteration += 1
+            iteration = self.train_batch_iteration
+            count = self.cfg.train.batch_viz.train_batches
+        else:
+            self.val_batch_iteration += 1
+            iteration = self.val_batch_iteration
+            count = self.cfg.train.batch_viz.val_batches
+        return iteration <= count, iteration
+
     def _maybe_log_batch_viz(
         self,
         batch,
@@ -384,16 +401,8 @@ class DiscriminatorTrainer(L.LightningModule):
         indices_1,
         indices_2,
     ):
-        if split == "train":
-            self.train_batch_iteration += 1
-            interval = self.cfg.train.batch_viz.train_interval
-            iteration = self.train_batch_iteration
-        else:
-            self.val_batch_iteration += 1
-            interval = self.cfg.train.batch_viz.val_interval
-            iteration = self.val_batch_iteration
-
-        if interval <= 0 or iteration % interval != 0:
+        due, iteration = self._batch_viz_due(split)
+        if not due:
             return
 
         pred_label = (pred_p_paired >= 0.5).float()

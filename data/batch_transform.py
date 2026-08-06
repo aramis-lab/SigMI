@@ -68,7 +68,7 @@ class BatchTransformDataset(Dataset):
         batch_transform,
         post_transform,
         scipy_lazy: bool = False,
-        resolve_io: str = "z_slab",
+        resolve_io: str = "slab",
     ):
         """
         wraps a base dataset with optional pre, batch, and post transforms.

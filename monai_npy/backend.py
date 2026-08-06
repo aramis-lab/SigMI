@@ -15,7 +15,7 @@ read into tens of thousands of tiny ones.
 
 The fix: at the moment of interpolation the pull affine and output shape are
 both known, so we can compute the *exact bounding box* in source space that
-the output patch requires.  For a C-contiguous [1, D, H, W] array the z-slab
+the output patch requires.  For a C-contiguous [1, D, H, W] array the slab
 [z₀:z₁, :, :] is a single contiguous byte range in the file — one ``read()``
 call, one Lustre RPC.  We then sub-slice y and x in memory and pass the small
 sub-array to scipy, adjusting the affine offset accordingly.
@@ -29,7 +29,9 @@ Key design choices:
       nearest) passed via LazyAttr.INTERP_MODE.
   - mode="nearest" border handling: matches MONAI's "border" padding default.
   - Falls back to MONAI's original resample() for non-affine inputs
-    (e.g. displacement fields) and for the simple crop/pad fast path.
+    (e.g. displacement fields). For memmapped integer transforms, it first
+    extracts the exact source box and then applies MONAI's exact flip/permute
+    path to that patch-sized tensor, without interpolation.
   - The math: MONAI's cumulative_xform (passed into resample()) is already the
     pull mapping from output-voxel indices to input-voxel indices, i.e. exactly
     what scipy expects.  Concretely, for output voxel o:
@@ -150,7 +152,7 @@ def _compute_coords_bbox(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     return a source-space AABB around an arbitrary dense pull-coordinate map.
-    nonlinear lazy chains use this for the same z-slab read path as affines.
+    nonlinear lazy chains use this for the same slab read path as affines.
     """
     flat = coords.reshape(coords.shape[0], -1)
     lo = np.floor(flat.min(axis=1)).astype(int) - padding
@@ -161,7 +163,7 @@ def _compute_coords_bbox(
     return lo, hi
 
 
-def _read_npy_zslab(
+def _read_npy_slab(
     npy_path: str,
     header_size: int,
     source_shape: tuple,
@@ -170,10 +172,10 @@ def _read_npy_zslab(
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Read a sub-volume from a C-contiguous [1, D, H, W] float32 .npy file using
-    a single contiguous ``read()`` call covering the z-slab, then sub-slice y
+    a single contiguous ``read()`` call covering the slab, then sub-slice y
     and x in memory.
 
-    The z-slab [lo[0]:hi[0], :, :] is a contiguous byte range in the file
+    The slab [lo[0]:hi[0], :, :] is a contiguous byte range in the file
     (C-order, single channel), so it maps to exactly one Lustre RPC.
     The y and x sub-slices are applied in memory at negligible cost.
 
@@ -199,13 +201,13 @@ def _read_npy_zslab(
         f.seek(header_size + z0 * bytes_per_z)
         raw = f.read((z1 - z0) * bytes_per_z)
 
-    zslab = np.frombuffer(raw, dtype=np.float32).reshape(z1 - z0, H, W)
+    slab = np.frombuffer(raw, dtype=np.float32).reshape(z1 - z0, H, W)
     # sub-slice y and x in memory; copy to make writable for scipy
-    sub = zslab[:, y0:y1, x0:x1].copy()
+    sub = slab[:, y0:y1, x0:x1].copy()
     return sub[np.newaxis], np.array([z0, y0, x0], dtype=np.float64)
 
 
-def _read_npy_zslab_cached(
+def _read_npy_slab_cached(
     cache: dict[str, list[dict]],
     npy_path: str,
     header_size: int,
@@ -214,7 +216,7 @@ def _read_npy_zslab_cached(
     hi: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    read a z-slab with per-context reuse for repeated patches.
+    read a slab with per-context reuse for repeated patches.
 
     cache entries keep full z ranges for one file, so later requests contained
     in an existing range avoid another filesystem read and only slice in memory.
@@ -230,11 +232,11 @@ def _read_npy_zslab_cached(
         with open(npy_path, "rb") as f:
             f.seek(header_size + missing_z0 * bytes_per_z)
             raw = f.read((missing_z1 - missing_z0) * bytes_per_z)
-        zslab = np.frombuffer(raw, dtype=np.float32).reshape(
+        slab = np.frombuffer(raw, dtype=np.float32).reshape(
             missing_z1 - missing_z0, H, W
         )
-        entries.append({"z0": missing_z0, "z1": missing_z1, "zslab": zslab})
-        return zslab
+        entries.append({"z0": missing_z0, "z1": missing_z1, "slab": slab})
+        return slab
 
     parts = []
     cursor = z0
@@ -251,7 +253,7 @@ def _read_npy_zslab_cached(
             take_z1 = min(z1, containing["z1"])
             local_z0 = cursor - containing["z0"]
             local_z1 = take_z1 - containing["z0"]
-            parts.append(containing["zslab"][local_z0:local_z1])
+            parts.append(containing["slab"][local_z0:local_z1])
             cursor = take_z1
         else:
             next_cached_z0 = min(
@@ -260,8 +262,8 @@ def _read_npy_zslab_cached(
             parts.append(read_missing(cursor, next_cached_z0))
             cursor = next_cached_z0
 
-    zslab = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=0)
-    sub = zslab[:, y0:y1, x0:x1].copy()
+    slab = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=0)
+    sub = slab[:, y0:y1, x0:x1].copy()
     return sub[np.newaxis], np.array([z0, y0, x0], dtype=np.float64)
 
 
@@ -285,12 +287,71 @@ def _read_npy_full_cached(
     return array
 
 
+def _read_npy_bbox(
+    data,
+    npy_path,
+    header_size,
+    lo,
+    hi,
+    resolve_io,
+    source_cache,
+):
+    """read one exact source box for an integer lazy transform chain."""
+    assert np.all(lo < hi), f"empty integer-transform source bbox: lo={lo}, hi={hi}"
+    cached_path = None
+    if resolve_io == "slab":
+        if source_cache is None:
+            array, origin = _read_npy_slab(
+                npy_path, int(header_size), data.shape, lo, hi
+            )
+        else:
+            cached_path = npy_path
+            array, origin = _read_npy_slab_cached(
+                source_cache,
+                npy_path,
+                int(header_size),
+                data.shape,
+                lo,
+                hi,
+            )
+    else:
+        if resolve_io == "full":
+            if source_cache is None:
+                source = np.load(npy_path)
+            else:
+                cached_path = npy_path
+                source = _read_npy_full_cached(
+                    source_cache,
+                    npy_path,
+                    int(header_size),
+                    data.shape,
+                )
+        else:
+            source = _to_numpy_array(data)
+        slices = tuple(slice(int(start), int(end)) for start, end in zip(lo, hi))
+        array = source[(slice(None), *slices)].copy()
+        origin = lo.astype(np.float64)
+    return array, origin, cached_path
+
+
+def _release_cached_source(source_cache, cache_counts, cached_path):
+    """release a worker-local source array after its final planned patch."""
+    if cached_path is None or cache_counts is None:
+        return
+    assert cached_path in cache_counts, f"missing cache count for {cached_path}"
+    assert cache_counts[cached_path] > 0, f"cache count exhausted for {cached_path}"
+    cache_counts[cached_path] -= 1
+    if cache_counts[cached_path] == 0:
+        del cache_counts[cached_path]
+        del source_cache[cached_path]
+
+
 def scipy_resample(
     data: torch.Tensor,
     matrix: torch.Tensor,
     kwargs: dict | None = None,
-    resolve_io: str = "z_slab",
-    z_slab_cache: dict[str, list[dict]] | None = None,
+    resolve_io: str = "slab",
+    slab_cache: dict[str, list[dict]] | None = None,
     cache_counts: dict[str, int] | None = None,
 ) -> torch.Tensor:
     """
@@ -300,13 +361,12 @@ def scipy_resample(
     single ``scipy.ndimage.affine_transform`` call per channel.
 
     When the input MetaTensor carries ``_npy_path`` / ``_npy_header_size`` in
-    its meta, resolve_io controls whether we read the needed z-slab, the full
+    its meta, resolve_io controls whether we read the needed slab, the full
     tensor once per context, or fall back to mmap-backed tensor access.
 
-    Falls back to the original MONAI resample for:
-      - non-affine (DDF) transforms
-      - simple flip/permute/crop cases that don't need interpolation (handled
-        via the original fast path to stay consistent with MONAI numerics)
+    Non-affine transforms fall back to MONAI. Cache-backed integer crop, flip,
+    and permutation chains read only their exact source box before using
+    MONAI's no-interpolation path on that patch-sized tensor.
 
     Args:
         data: input MetaTensor (channel-first, any spatial rank).
@@ -320,7 +380,7 @@ def scipy_resample(
     kwargs = kwargs or {}
     assert resolve_io in {
         "mmap",
-        "z_slab",
+        "slab",
         "full",
     }, f"Unsupported resolve_io: {resolve_io}"
 
@@ -330,14 +390,6 @@ def scipy_resample(
 
     matrix_np = convert_to_numpy(matrix, wrap_sequence=True).astype(np.float64)
     ndim = len(matrix_np) - 1
-
-    # for simple flip/permute/crop (no interpolation), keep MONAI's fast path:
-    # it is numerically exact and doesn't need the full volume either.
-    if requires_interp(matrix_np, atol=kwargs.get("atol", AFFINE_TOL)) is not None:
-        mode = kwargs.get(LazyAttr.RESAMPLE_MODE, "auto")
-        align_corners = kwargs.get(LazyAttr.ALIGN_CORNERS, False)
-        if mode == "auto" and not align_corners:
-            return _monai_resample(data, matrix, kwargs)
 
     # resolve output shape (spatial dims only, without channel)
     output_shape = kwargs.get(LazyAttr.SHAPE, None)
@@ -388,25 +440,73 @@ def scipy_resample(
     scipy_matrix_np = matrix_np[: spatial_rank + 1, : spatial_rank + 1]
     scipy_mat, scipy_off = matrix_to_scipy(scipy_matrix_np)
 
+    npy_path = data.meta.get("_npy_path") if isinstance(data, MetaTensor) else None
+    header_size = (
+        data.meta.get("_npy_header_size")
+        if isinstance(data, MetaTensor)
+        else None
+    )
+    simple_axes = requires_interp(
+        matrix_np,
+        atol=kwargs.get("atol", AFFINE_TOL),
+    )
+    if simple_axes is not None:
+        mode = kwargs.get(LazyAttr.RESAMPLE_MODE, "auto")
+        align_corners = kwargs.get(LazyAttr.ALIGN_CORNERS, False)
+        if mode == "auto" and not align_corners:
+            if npy_path is None:
+                return _monai_resample(data, matrix, kwargs)
+
+            lo, hi = _compute_source_bbox(
+                scipy_mat,
+                scipy_off,
+                output_shape,
+                tuple(int(size) for size in data.shape[1:]),
+                padding=0,
+            )
+            source_box, origin, cached_path = _read_npy_bbox(
+                data=data,
+                npy_path=npy_path,
+                header_size=header_size,
+                lo=lo,
+                hi=hi,
+                resolve_io=resolve_io,
+                source_cache=slab_cache,
+            )
+            origin_affine = np.eye(spatial_rank + 1, dtype=np.float64)
+            origin_affine[:spatial_rank, -1] = origin
+            source_affine = convert_to_numpy(
+                to_affine_nd(spatial_rank, data.affine),
+                wrap_sequence=True,
+            ).astype(np.float64)
+            local_matrix = scipy_matrix_np.copy()
+            local_matrix[:spatial_rank, -1] -= origin
+            source_box_tensor = MetaTensor(
+                torch.from_numpy(source_box),
+                affine=torch.tensor(
+                    source_affine @ origin_affine,
+                    dtype=torch.float64,
+                ),
+            )
+            source_box_tensor.applied_operations = list(data.applied_operations)
+            result = _monai_resample(source_box_tensor, local_matrix, kwargs)
+            _release_cached_source(slab_cache, cache_counts, cached_path)
+            return result
+
     # ── Partial-read path ────────────────────────────────────────────────────
     # If the MetaTensor was loaded by NpyPersistentDataset with a [1,D,H,W]
     # C-contiguous layout, compute the source bounding box and read just the
-    # needed z-slab (one contiguous Lustre RPC) instead of paging the full vol.
-    npy_path = None
-    if isinstance(data, MetaTensor):
-        npy_path = data.meta.get("_npy_path", None)
-        header_size = data.meta.get("_npy_header_size", None)
-
+    # needed slab (one contiguous Lustre RPC) instead of paging the full vol.
     cached_path = None
-    if resolve_io == "z_slab" and npy_path is not None and spatial_rank == 3:
+    if resolve_io == "slab" and npy_path is not None and spatial_rank == 3:
         src_spatial = tuple(int(s) for s in data.shape[1:])  # (D, H, W)
         lo, hi = _compute_source_bbox(scipy_mat, scipy_off, output_shape, src_spatial)
-        if z_slab_cache is None:
-            arr, origin = _read_npy_zslab(npy_path, int(header_size), data.shape, lo, hi)
+        if slab_cache is None:
+            arr, origin = _read_npy_slab(npy_path, int(header_size), data.shape, lo, hi)
         else:
             cached_path = npy_path
-            arr, origin = _read_npy_zslab_cached(
-                z_slab_cache,
+            arr, origin = _read_npy_slab_cached(
+                slab_cache,
                 npy_path,
                 int(header_size),
                 data.shape,
@@ -415,12 +515,12 @@ def scipy_resample(
             )
         adjusted_off = scipy_off - origin
     elif resolve_io == "full" and npy_path is not None and spatial_rank == 3:
-        if z_slab_cache is None:
+        if slab_cache is None:
             arr = np.load(npy_path)
         else:
             cached_path = npy_path
             arr = _read_npy_full_cached(
-                z_slab_cache,
+                slab_cache,
                 npy_path,
                 int(header_size),
                 data.shape,
@@ -449,13 +549,7 @@ def scipy_resample(
     result_arr = np.stack(result_channels, axis=0).astype(np.float32)
     result_tensor = torch.from_numpy(result_arr.copy())
 
-    if cached_path is not None and cache_counts is not None:
-        assert cached_path in cache_counts, f"missing cache count for {cached_path}"
-        assert cache_counts[cached_path] > 0, f"cache count exhausted for {cached_path}"
-        cache_counts[cached_path] -= 1
-        if cache_counts[cached_path] == 0:
-            del cache_counts[cached_path]
-            del z_slab_cache[cached_path]
+    _release_cached_source(slab_cache, cache_counts, cached_path)
 
     # compute updated affine: dst_affine = src_affine @ matrix (pull convention)
     if isinstance(data, MetaTensor):
@@ -539,8 +633,8 @@ def scipy_resample_nonlinear(
     data: torch.Tensor,
     pending: list,
     kwargs: dict | None = None,
-    resolve_io: str = "z_slab",
-    z_slab_cache: dict[str, list[dict]] | None = None,
+    resolve_io: str = "slab",
+    slab_cache: dict[str, list[dict]] | None = None,
     cache_counts: dict[str, int] | None = None,
 ) -> torch.Tensor:
     """
@@ -550,7 +644,7 @@ def scipy_resample_nonlinear(
     kwargs = kwargs or {}
     assert resolve_io in {
         "mmap",
-        "z_slab",
+        "slab",
         "full",
     }, f"Unsupported resolve_io: {resolve_io}"
     assert pending, "nonlinear resampling requires pending operations"
@@ -595,15 +689,15 @@ def scipy_resample_nonlinear(
         header_size = data.meta.get("_npy_header_size", None)
 
     cached_path = None
-    if resolve_io == "z_slab" and npy_path is not None:
+    if resolve_io == "slab" and npy_path is not None:
         src_spatial = tuple(int(s) for s in data.shape[1:])
         lo, hi = _compute_coords_bbox(coords, src_spatial, padding=max(order + 1, 2))
-        if z_slab_cache is None:
-            arr, origin = _read_npy_zslab(npy_path, int(header_size), data.shape, lo, hi)
+        if slab_cache is None:
+            arr, origin = _read_npy_slab(npy_path, int(header_size), data.shape, lo, hi)
         else:
             cached_path = npy_path
-            arr, origin = _read_npy_zslab_cached(
-                z_slab_cache,
+            arr, origin = _read_npy_slab_cached(
+                slab_cache,
                 npy_path,
                 int(header_size),
                 data.shape,
@@ -612,12 +706,12 @@ def scipy_resample_nonlinear(
             )
         sample_coords = coords - origin.reshape(3, 1, 1, 1)
     elif resolve_io == "full" and npy_path is not None:
-        if z_slab_cache is None:
+        if slab_cache is None:
             arr = np.load(npy_path)
         else:
             cached_path = npy_path
             arr = _read_npy_full_cached(
-                z_slab_cache,
+                slab_cache,
                 npy_path,
                 int(header_size),
                 data.shape,
@@ -649,7 +743,7 @@ def scipy_resample_nonlinear(
         cache_counts[cached_path] -= 1
         if cache_counts[cached_path] == 0:
             del cache_counts[cached_path]
-            del z_slab_cache[cached_path]
+            del slab_cache[cached_path]
 
     if isinstance(data, MetaTensor):
         init_affine_np = convert_to_numpy(
@@ -700,16 +794,16 @@ class ScipyLazyBackend:
     """
 
     def __init__(
-        self, resolve_io: str = "z_slab", cache_counts: dict[str, int] | None = None
+        self, resolve_io: str = "slab", cache_counts: dict[str, int] | None = None
     ) -> None:
         assert resolve_io in {
             "mmap",
-            "z_slab",
+            "slab",
             "full",
         }, f"Unsupported resolve_io: {resolve_io}"
         self.resolve_io = resolve_io
         self.cache_counts = dict(cache_counts) if cache_counts is not None else None
-        self._z_slab_cache: dict[str, list[dict] | np.ndarray] = {}
+        self._slab_cache: dict[str, list[dict] | np.ndarray] = {}
 
         def _bound(data, matrix, kwargs=None):
             return scipy_resample(
@@ -717,7 +811,7 @@ class ScipyLazyBackend:
                 matrix,
                 kwargs,
                 resolve_io=self.resolve_io,
-                z_slab_cache=self._z_slab_cache,
+                slab_cache=self._slab_cache,
                 cache_counts=self.cache_counts,
             )
 
@@ -767,7 +861,7 @@ class ScipyLazyBackend:
                     pending_,
                     kwargs,
                     resolve_io=self.resolve_io,
-                    z_slab_cache=self._z_slab_cache,
+                    slab_cache=self._slab_cache,
                     cache_counts=self.cache_counts,
                 )
                 if isinstance(result, MetaTensor):
@@ -796,7 +890,7 @@ class ScipyLazyBackend:
         _lazy_functional.resample = self._original
 
 @contextmanager
-def scipy_lazy_backend(resolve_io: str = "z_slab"):
+def scipy_lazy_backend(resolve_io: str = "slab"):
     """Functional alias for ``ScipyLazyBackend`` as a context manager."""
     with ScipyLazyBackend(resolve_io=resolve_io):
         yield

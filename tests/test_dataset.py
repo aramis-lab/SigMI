@@ -108,7 +108,7 @@ def _spacing_transform():
 
 
 class _LazyWorkerCollate:
-    def __init__(self, backend="monai", resolve_io="z_slab"):
+    def __init__(self, backend="monai", resolve_io="slab"):
         assert backend in {"monai", "scipy"}, f"Unsupported backend: {backend}"
         self.backend = backend
         self.resolve_io = resolve_io
@@ -417,7 +417,7 @@ class TestMemmap:
         assert npy_batch["c1"].shape == (2, 1, 8, 8, 8)
         assert npy_batch["c2"].shape == (2, 1, 8, 8, 8)
 
-    @pytest.mark.parametrize("resolve_io", ["mmap", "z_slab", "full"])
+    @pytest.mark.parametrize("resolve_io", ["mmap", "slab", "full"])
     def test_scipy_lazy_resolve_with_worker_memmaps_matches_monai(
         self, tmp_path, rng, resolve_io
     ):
@@ -603,7 +603,7 @@ def _minimal_cfg(scipy_lazy: bool):
                     },
                     "backend": {
                         "scipy_lazy": scipy_lazy,
-                        "resolve_io": "z_slab",
+                        "resolve_io": "slab",
                     },
                     "precache": {
                         "crop_foreground": {
@@ -1077,7 +1077,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                 "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
                 "backend": {
                     "scipy_lazy": True,
-                    "resolve_io": "z_slab",
+                    "resolve_io": "slab",
                 },
                 "metadata": {"file": str(metadata_path), "force_overwrite": False},
                 "preprocessing": {
@@ -1741,7 +1741,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
-    assert ds.resolve_io == "z_slab"
+    assert ds.resolve_io == "slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
     assert calls["train"] == [True]
@@ -2386,7 +2386,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
 
     assert isinstance(ds, BatchTransformDataset)
     assert ds.scipy_lazy is scipy_lazy
-    assert ds.resolve_io == "z_slab"
+    assert ds.resolve_io == "slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
     assert calls["train"] == [False]
@@ -2661,7 +2661,7 @@ def test_cbr_ds_backend_and_compose_lazy_policy(
     assert isinstance(ds, RepeatedDataset)
     assert isinstance(ds.base_dataset, BatchTransformDataset)
     assert ds.base_dataset.scipy_lazy is scipy_lazy
-    assert ds.base_dataset.resolve_io == "z_slab"
+    assert ds.base_dataset.resolve_io == "slab"
     assert ds.base_dataset.pre_transform.lazy is None
     assert isinstance(ds.base_dataset.pre_transform.transforms[1], mT.RandSpatialCropd)
     assert calls["eval"] == [False]
@@ -2733,7 +2733,7 @@ def _make_batch_transform_dataset():
         batch_transform=mT.Compose(batch_transforms, map_items=False, lazy=None),
         post_transform=mT.Compose(post_transforms, lazy=None),
         scipy_lazy=False,
-        resolve_io="z_slab",
+        resolve_io="slab",
     )
 
 

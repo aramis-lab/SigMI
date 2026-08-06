@@ -10,7 +10,7 @@ Verifies that:
   5. The scipy backend produces correct output shapes.
   6. Results match when multiple pending ops are fused vs applied one at a time.
   7. _compute_source_bbox returns a correct AABB for the pull affine.
-  8. _read_npy_zslab reads the correct byte range and returns matching values.
+  8. _read_npy_slab reads the correct byte range and returns matching values.
   9. The partial-read path is taken when _npy_path is in mt.meta and matches the
      full mmap path numerically.
 """
@@ -30,8 +30,8 @@ from monai_npy.backend import (
     ScipyLazyBackend,
     scipy_resample,
     _compute_source_bbox,
-    _read_npy_zslab,
-    _read_npy_zslab_cached,
+    _read_npy_slab,
+    _read_npy_slab_cached,
 )
 from monai_npy.dataset import MemmappedPersistentDataset
 from monai_npy.nonlinear import (
@@ -377,7 +377,7 @@ class TestNonlinearBSplineLazy:
             sample_partial = tf(sample_partial)
             sample_full = tf(sample_full)
 
-        with ScipyLazyBackend(resolve_io="z_slab"):
+        with ScipyLazyBackend(resolve_io="slab"):
             out_partial, _ = _lazy_functional.apply_pending(sample_partial["img"])
         with ScipyLazyBackend(resolve_io="mmap"):
             out_full, _ = _lazy_functional.apply_pending(sample_full["img"])
@@ -431,7 +431,7 @@ class TestNonlinearBSplineLazy:
         for tf in transforms:
             partial_sample = tf(partial_sample)
             full_sample = tf(full_sample)
-        with ScipyLazyBackend(resolve_io="z_slab"):
+        with ScipyLazyBackend(resolve_io="slab"):
             partial, _ = _lazy_functional.apply_pending(partial_sample["img"])
         with ScipyLazyBackend(resolve_io="mmap"):
             full, _ = _lazy_functional.apply_pending(full_sample["img"])
@@ -687,11 +687,11 @@ class TestComputeSourceBbox:
 
 
 # ---------------------------------------------------------------------------
-# _read_npy_zslab
+# _read_npy_slab
 # ---------------------------------------------------------------------------
 
 
-class TestReadNpyZslab:
+class TestReadNpySlab:
     def _make_npy(self, tmp_path, rng, shape=(1, 32, 32, 24)):
         arr = rng.random(shape, dtype=np.float32)
         npy_path = tmp_path / "vol.npy"
@@ -703,7 +703,7 @@ class TestReadNpyZslab:
         arr, path, hdr = self._make_npy(tmp_path, rng)
         lo = np.array([4, 6, 8])
         hi = np.array([12, 18, 20])
-        sub, origin = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
+        sub, origin = _read_npy_slab(path, hdr, arr.shape, lo, hi)
         expected = arr[0, 4:12, 6:18, 8:20]
         np.testing.assert_array_equal(sub[0], expected)
 
@@ -711,14 +711,14 @@ class TestReadNpyZslab:
         arr, path, hdr = self._make_npy(tmp_path, rng)
         lo = np.array([2, 4, 6])
         hi = np.array([10, 14, 18])
-        sub, origin = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
+        sub, origin = _read_npy_slab(path, hdr, arr.shape, lo, hi)
         assert sub.shape == (1, 8, 10, 12)
 
     def test_origin_equals_lo(self, tmp_path, rng):
         arr, path, hdr = self._make_npy(tmp_path, rng)
         lo = np.array([5, 3, 7])
         hi = np.array([15, 13, 17])
-        _, origin = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
+        _, origin = _read_npy_slab(path, hdr, arr.shape, lo, hi)
         np.testing.assert_array_equal(origin, [5, 3, 7])
 
     def test_full_volume_slab(self, tmp_path, rng):
@@ -727,28 +727,28 @@ class TestReadNpyZslab:
         D, H, W = 16, 16, 12
         lo = np.array([0, 0, 0])
         hi = np.array([D, H, W])
-        sub, origin = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
+        sub, origin = _read_npy_slab(path, hdr, arr.shape, lo, hi)
         np.testing.assert_array_equal(sub[0], arr[0])
 
     def test_dtype_is_float32(self, tmp_path, rng):
         arr, path, hdr = self._make_npy(tmp_path, rng)
         lo = np.array([0, 0, 0])
         hi = np.array([8, 8, 8])
-        sub, _ = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
+        sub, _ = _read_npy_slab(path, hdr, arr.shape, lo, hi)
         assert sub.dtype == np.float32
 
     def test_result_is_c_contiguous(self, tmp_path, rng):
         arr, path, hdr = self._make_npy(tmp_path, rng)
         lo = np.array([0, 2, 4])
         hi = np.array([8, 10, 12])
-        sub, _ = _read_npy_zslab(path, hdr, arr.shape, lo, hi)
+        sub, _ = _read_npy_slab(path, hdr, arr.shape, lo, hi)
         assert sub.flags["C_CONTIGUOUS"]
 
     def test_cached_reader_does_not_reread_overlapping_z_planes(self, tmp_path, rng):
         arr, path, hdr = self._make_npy(tmp_path, rng, shape=(1, 16, 16, 16))
         cache = {}
 
-        first, _ = _read_npy_zslab_cached(
+        first, _ = _read_npy_slab_cached(
             cache,
             path,
             hdr,
@@ -756,7 +756,7 @@ class TestReadNpyZslab:
             np.array([2, 0, 0]),
             np.array([10, 16, 16]),
         )
-        second, _ = _read_npy_zslab_cached(
+        second, _ = _read_npy_slab_cached(
             cache,
             path,
             hdr,
@@ -791,7 +791,7 @@ class TestPartialReadPath:
         return mt, arr
 
     def test_partial_read_path_is_invoked(self, tmp_path, rng):
-        """_read_npy_zslab_cached must be called when _npy_path is present in meta."""
+        """_read_npy_slab_cached must be called when _npy_path is present in meta."""
         from unittest.mock import patch
 
         mt, _ = self._make_metatensor_with_npy_meta(tmp_path, rng)
@@ -802,24 +802,91 @@ class TestPartialReadPath:
         import monai_npy.backend as _backend_module
 
         call_count = []
-        original_read = _backend_module._read_npy_zslab_cached
+        original_read = _backend_module._read_npy_slab_cached
 
         def counting_read(*args, **kwargs):
             call_count.append(1)
             return original_read(*args, **kwargs)
 
         with patch.object(
-            _backend_module, "_read_npy_zslab_cached", side_effect=counting_read
+            _backend_module, "_read_npy_slab_cached", side_effect=counting_read
         ):
             with ScipyLazyBackend():
                 _lazy_functional.apply_pending(sample["img"])
 
         assert (
             len(call_count) == 1
-        ), "_read_npy_zslab_cached was not called exactly once"
+        ), "_read_npy_slab_cached was not called exactly once"
 
-    def test_partial_read_cache_reuses_identical_z_slab(self, tmp_path, rng):
-        """repeated patches from one npy file should reuse the context z-slab cache."""
+    @pytest.mark.parametrize("resolve_io", ["slab", "full"])
+    def test_cached_integer_chain_matches_monai_lazy_and_eager(
+        self, tmp_path, rng, resolve_io
+    ):
+        """cached crop, flip, and rotation must use MONAI's exact patch path."""
+        from unittest.mock import patch
+
+        mt, arr = self._make_metatensor_with_npy_meta(tmp_path, rng)
+        lazy_expected = {
+            "img": MetaTensor(
+                torch.from_numpy(arr.copy()),
+                affine=torch.eye(4, dtype=torch.float64),
+            )
+        }
+        eager_expected = deepcopy(lazy_expected)
+        lazy_transforms = [
+            mT.CenterSpatialCropd(KEYS, roi_size=[16, 12, 10], lazy=True),
+            mT.Flipd(KEYS, spatial_axis=0, lazy=True),
+            mT.Rotate90d(KEYS, k=1, spatial_axes=(0, 1), lazy=True),
+        ]
+        eager_transforms = [
+            mT.CenterSpatialCropd(KEYS, roi_size=[16, 12, 10], lazy=False),
+            mT.Flipd(KEYS, spatial_axis=0, lazy=False),
+            mT.Rotate90d(KEYS, k=1, spatial_axes=(0, 1), lazy=False),
+        ]
+        cached_sample = {"img": mt}
+        for transform in lazy_transforms:
+            cached_sample = transform(cached_sample)
+            lazy_expected = transform(lazy_expected)
+        for transform in eager_transforms:
+            eager_expected = transform(eager_expected)
+
+        import monai_npy.backend as backend_module
+
+        with (
+            patch.object(
+                backend_module,
+                "_monai_resample",
+                wraps=backend_module._monai_resample,
+            ) as monai_resample,
+            patch.object(
+                backend_module.scipy.ndimage,
+                "affine_transform",
+                wraps=backend_module.scipy.ndimage.affine_transform,
+            ) as scipy_affine,
+        ):
+            with ScipyLazyBackend(resolve_io=resolve_io):
+                result, _ = _lazy_functional.apply_pending(cached_sample["img"])
+
+        lazy_result, _ = _lazy_functional.apply_pending(lazy_expected["img"])
+
+        assert monai_resample.call_count == 1
+        assert tuple(monai_resample.call_args.args[0].shape) == (1, 16, 12, 10)
+        scipy_affine.assert_not_called()
+        torch.testing.assert_close(
+            result.as_tensor(),
+            lazy_result.as_tensor(),
+            atol=0,
+            rtol=0,
+        )
+        torch.testing.assert_close(
+            result.as_tensor(),
+            eager_expected["img"].as_tensor(),
+            atol=0,
+            rtol=0,
+        )
+
+    def test_partial_read_cache_reuses_identical_slab(self, tmp_path, rng):
+        """repeated patches from one npy file should reuse the context slab cache."""
         mt_a, _ = self._make_metatensor_with_npy_meta(tmp_path, rng)
         mt_b = MetaTensor(mt_a.as_tensor(), affine=mt_a.affine)
         mt_b.meta = mt_a.meta.copy()
@@ -839,7 +906,7 @@ class TestPartialReadPath:
             out_a, _ = _lazy_functional.apply_pending(sample_a["img"])
             out_b, _ = _lazy_functional.apply_pending(sample_b["img"])
 
-        assert sum(len(entries) for entries in backend._z_slab_cache.values()) == 1
+        assert sum(len(entries) for entries in backend._slab_cache.values()) == 1
         torch.testing.assert_close(out_a.as_tensor(), out_b.as_tensor())
 
     def test_counted_cache_evicts_after_last_planned_access(self, tmp_path, rng):
@@ -862,10 +929,10 @@ class TestPartialReadPath:
         backend = ScipyLazyBackend(cache_counts={npy_path: 2})
         with backend:
             out_a, _ = _lazy_functional.apply_pending(sample_a["img"])
-            assert npy_path in backend._z_slab_cache
+            assert npy_path in backend._slab_cache
             out_b, _ = _lazy_functional.apply_pending(sample_b["img"])
 
-        assert backend._z_slab_cache == {}
+        assert backend._slab_cache == {}
         assert backend.cache_counts == {}
         torch.testing.assert_close(out_a.as_tensor(), out_b.as_tensor())
 
@@ -908,7 +975,7 @@ class TestPartialReadPath:
         )
 
     def test_partial_read_not_invoked_without_npy_meta(self, tmp_path, rng):
-        """Fallback (full mmap) path must not call _read_npy_zslab."""
+        """Fallback (full mmap) path must not call _read_npy_slab."""
         from unittest.mock import patch
 
         mt = make_metatensor((1, 40, 40, 30), rng=rng)
@@ -920,17 +987,17 @@ class TestPartialReadPath:
         import monai_npy.backend as _backend_module
 
         call_count = []
-        original_read = _backend_module._read_npy_zslab
+        original_read = _backend_module._read_npy_slab
 
         def counting_read(*args, **kwargs):
             call_count.append(1)
             return original_read(*args, **kwargs)
 
-        with patch.object(_backend_module, "_read_npy_zslab", side_effect=counting_read):
+        with patch.object(_backend_module, "_read_npy_slab", side_effect=counting_read):
             with ScipyLazyBackend():
                 _lazy_functional.apply_pending(sample["img"])
 
-        assert len(call_count) == 0, "_read_npy_zslab should not be called without _npy_path"
+        assert len(call_count) == 0, "_read_npy_slab should not be called without _npy_path"
 
     def test_output_shape_is_correct(self, tmp_path, rng):
         """Partial-read path must produce the expected output shape."""
@@ -1122,7 +1189,7 @@ class TestComprehensiveNumericalCorrectness:
     @pytest.mark.parametrize("pixdim", [0.75, 1.0, 1.5, 2.0, 3.0, 5.0, 8.0])
     def test_partial_read_identical_to_full_volume_scipy(self, tmp_path, rng, pixdim):
         """
-        The partial-read path (z-slab, via _npy_path in meta) must produce values
+        The partial-read path (slab, via _npy_path in meta) must produce values
         numerically identical to the full-volume scipy path at every training spacing.
 
         This is a tighter test (atol=1e-5) because both paths use the same scipy

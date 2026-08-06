@@ -128,6 +128,37 @@ def test_train_augmentation_ablations_disable_one_augmentation(
     assert cfg.train.data_pipeline.spacing.train.mode == spacing_mode
 
 
+def test_original_spacing_ablation_keeps_shared_loader_and_backend():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "+ablations/train_aug=original_spacing",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.train.data.backend.resolve_io == "full"
+    assert cfg.train.train_loader_kwargs.num_workers == 16
+    assert "prefetch_factor" not in cfg.train.train_loader_kwargs
+
+
+def test_batch_visualizations_log_the_first_fixed_batch_counts():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=["run.name=test"],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.local_logging.batch_viz.enabled
+    assert cfg.train.batch_viz.train_batches == 20
+    assert cfg.train.batch_viz.val_batches == 5
+
+
 def test_siglip_pair_normalization_preserves_full_batch_loss_scale():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):

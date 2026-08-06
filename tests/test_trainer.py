@@ -127,12 +127,38 @@ def _trainer_cfg(
                 },
                 "batch_viz": {
                     "max_samples": 2,
-                    "train_interval": 0,
-                    "val_interval": 0,
+                    "train_batches": 0,
+                    "val_batches": 0,
                 },
             }
         }
     )
+
+
+def test_batch_visualization_schedule_logs_only_the_first_configured_batches():
+    cfg = _trainer_cfg()
+    cfg.train.batch_viz.train_batches = 4
+    cfg.train.batch_viz.val_batches = 2
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+
+    train_due = [
+        iteration
+        for _ in range(10)
+        for due, iteration in [trainer._batch_viz_due("train")]
+        if due
+    ]
+    val_due = [
+        iteration
+        for _ in range(5)
+        for due, iteration in [trainer._batch_viz_due("val")]
+        if due
+    ]
+
+    assert train_due == [1, 2, 3, 4]
+    assert val_due == [1, 2]
 
 
 def test_build_optimizer_supports_adamw_with_high_weight_decay():

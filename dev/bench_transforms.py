@@ -16,7 +16,7 @@ Metrics per experiment:
 NOTE: num_workers=0 bypasses IPC entirely.  In real training with >0 workers,
 BatchTransformDataset resolves lazy ops inside worker processes so the main
 thread only receives small float32 patches, not full-volume MetaTensors.
-The benchmark here only captures the computation speedup from z-slab interpolation.
+The benchmark here only captures the computation speedup from slab interpolation.
 
 Cold vs warm distinction
 ------------------------
@@ -38,16 +38,16 @@ NpyPersistentDataset stores each volume as a C-contiguous float32 .npy file and
 records the byte offset of the raw data in mt.meta['_npy_header_size'].
 ScipyLazyBackend intercepts the interpolation step and — when _npy_path is
 present — computes the exact source bounding box required by the output patch and
-reads only that z-slab from disk in one contiguous seek+read call (one Lustre RPC).
+reads only that slab from disk in one contiguous seek+read call (one Lustre RPC).
 
 The main speedup is from computation savings: rather than resampling the full
-volume (~150–300 MB), ScipyLazyBackend only resamples the z-slab covering the
+volume (~150–300 MB), ScipyLazyBackend only resamples the slab covering the
 crop region — typically 3–25% of the volume.  The full affine_transform call is
 avoided for the remaining slices.
 
 On Lustre (Run 1, cold filesystem), there is an additional I/O benefit:
   - .npy + torch (no scipy): same page-fault storm (mmap still touches all pages)
-  - .npy + scipy (partial read): one seek+read per sample for the needed z-slab
+  - .npy + scipy (partial read): one seek+read per sample for the needed slab
 
 On a warm page cache (Run 2) the torch and scipy variants get closer because no
 actual I/O occurs.

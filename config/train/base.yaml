@@ -206,10 +206,10 @@ early_stopping:
     mode: min
     patience: 50
 
-# log raw batch data and predictions every few iterations
+# log the first configured raw training and validation batches
 batch_viz:
-  train_interval: ${oc.eval:2500 * ${train.trainer_kwargs.accumulate_grad_batches}}
-  val_interval: 10
+  train_batches: 20
+  val_batches: 5
   max_samples: 8
 
 resume:
