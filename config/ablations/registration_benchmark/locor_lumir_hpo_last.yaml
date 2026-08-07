@@ -8,7 +8,7 @@ defaults:
 eval:
   registration:
     visualization:
-      max_samples: 0
+      max_samples: 8
     metric:
       feature_extractor:
         learning_rate: 0.054508238899546466

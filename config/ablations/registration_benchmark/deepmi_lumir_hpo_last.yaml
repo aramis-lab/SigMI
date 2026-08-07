@@ -8,7 +8,7 @@ defaults:
 eval:
   registration:
     visualization:
-      max_samples: 0
+      max_samples: 8
     solver:
       regularization_base_weight: 5.256098706503922
       affine:
