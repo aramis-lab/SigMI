@@ -177,6 +177,23 @@ def _mapping(values, mask=None):
     )
 
 
+def test_tensor_mapping_keeps_xyz_shape_and_spacing_order():
+    values = torch.zeros((1, 1, 4, 5, 6))
+    spacing_xyz = torch.tensor([1.0, 2.0, 3.0])
+
+    mapping = tensor_to_mapping(
+        image=values,
+        mask=None,
+        spacing_xyz=spacing_xyz,
+    )
+
+    assert tuple(mapping.coordinate_system.spatial_shape) == (4, 5, 6)
+    torch.testing.assert_close(
+        mapping.coordinate_system.grid_spacing_cpu(),
+        spacing_xyz,
+    )
+
+
 class RecordingMetric(RegistrationMetric):
     def __init__(self):
         self.input_shape = None

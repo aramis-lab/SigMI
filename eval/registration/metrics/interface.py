@@ -26,10 +26,9 @@ def tensor_to_mapping(image, mask, spacing_xyz):
             dtype=torch.bool,
         )
     assert mask.shape == (image.shape[0], 1, *image.shape[2:])
-    spacing_zyx = torch.as_tensor(spacing_xyz).flip(0).tolist()
     coordinates = CoordinateSystem.voxel(
         spatial_shape=tuple(int(value) for value in image.shape[2:]),
-        voxel_size=[float(value) for value in spacing_zyx],
+        voxel_size=[float(value) for value in spacing_xyz],
         dtype=image.dtype,
         device=image.device,
     )

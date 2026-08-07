@@ -62,12 +62,7 @@ def _validate_displacement(displacement, fixed_spatial_size):
     assert displacement.ndim == 4 and displacement.shape[0] == 3, (
         "registration displacement must be shaped (3,x,y,z)"
     )
-    expected_shape = (
-        3,
-        int(fixed_spatial_size[2]),
-        int(fixed_spatial_size[1]),
-        int(fixed_spatial_size[0]),
-    )
+    expected_shape = (3, *(int(value) for value in fixed_spatial_size))
     assert tuple(displacement.shape) == expected_shape, (
         f"registration displacement shape must match the fixed image: "
         f"expected={expected_shape}, actual={tuple(displacement.shape)}"

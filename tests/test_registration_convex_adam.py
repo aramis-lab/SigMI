@@ -29,7 +29,7 @@ from eval.registration.metrics.ssd import SSDMetric
 from eval.registration.solvers.convex_adam import (
     ConvexAdamSolver,
     _cost_volume,
-    _disp_mesh,
+    _displacement_candidates_xyz,
     _initial_displacement,
     _padding_to_multiple,
 )
@@ -394,7 +394,7 @@ def test_locor_static_fit_then_reinitializes_for_joint_optimization():
         direction_index=0,
         fixed=fixed,
         moving=moving,
-        displacement_mesh=_disp_mesh(
+        displacement_mesh=_displacement_candidates_xyz(
             1,
             mapping_values(fixed).device,
             mapping_values(fixed).dtype,
@@ -464,7 +464,7 @@ def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_ru
     grid_spacing = 2
     displacement_half_width = 1
     spatial_shape = tuple(int(value) for value in fixed_features.shape[2:])
-    mesh = _disp_mesh(
+    mesh = _displacement_candidates_xyz(
         displacement_half_width,
         fixed_features.device,
         fixed_features.dtype,
@@ -641,7 +641,7 @@ def test_plain_convex_adam_matches_upstream_all_optimization_stages():
         sample=_sample(fixed, moving),
         sample_dir=None,
     )["displacement"]
-    expected = torch.from_numpy(expected).permute(3, 2, 1, 0).flip(0).float()
+    expected = torch.from_numpy(expected).permute(3, 0, 1, 2).flip(0).float()
 
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
 

@@ -1,7 +1,7 @@
 defaults:
   - /data@data: upenn-gbm
   - metric: ssd
-  - solver: torch_affine
+  - solver: locor
   - _self_
 
 artifact_dir: registration_eval

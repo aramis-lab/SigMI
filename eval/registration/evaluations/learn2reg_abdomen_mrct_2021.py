@@ -10,11 +10,11 @@ CURVE_METRIC = "learn2reg_abdomen_mrct_dice"
 
 
 def _label_map_xyz(label_map):
-    """convert the internal zyx tensor to the dataset's native xyz grid."""
+    """materialize the canonical xyz tensor on the native grid."""
     assert label_map.ndim == 5 and label_map.shape[:2] == (1, 1), (
-        "Learn2Reg AbdomenMRCT label maps must be shaped (1,1,z,y,x)"
+        "Learn2Reg AbdomenMRCT label maps must be shaped (1,1,x,y,z)"
     )
-    return label_map[0, 0].permute(2, 1, 0).detach().cpu().numpy()
+    return label_map[0, 0].detach().cpu().numpy()
 
 
 def _warp_label_map(moving, displacement_xyz):
@@ -58,22 +58,22 @@ def _folds_percent(displacement_xyz):
         np.arange(spatial_shape[2]),
         indexing="ij",
     )
-    identity_zyx = np.stack([z, y, x], axis=-1)
-    transformation_zyx = (
-        identity_zyx
-        + displacement_xyz[::-1].transpose(1, 2, 3, 0)
-    )
-    dy = (
-        transformation_zyx[1:, :-1, :-1]
-        - transformation_zyx[:-1, :-1, :-1]
+    identity_xyz = np.stack([x, y, z], axis=-1)
+    transformation_xyz = (
+        identity_xyz
+        + displacement_xyz.transpose(1, 2, 3, 0)
     )
     dx = (
-        transformation_zyx[:-1, 1:, :-1]
-        - transformation_zyx[:-1, :-1, :-1]
+        transformation_xyz[1:, :-1, :-1]
+        - transformation_xyz[:-1, :-1, :-1]
+    )
+    dy = (
+        transformation_xyz[:-1, 1:, :-1]
+        - transformation_xyz[:-1, :-1, :-1]
     )
     dz = (
-        transformation_zyx[:-1, :-1, 1:]
-        - transformation_zyx[:-1, :-1, :-1]
+        transformation_xyz[:-1, :-1, 1:]
+        - transformation_xyz[:-1, :-1, :-1]
     )
     jacobian_determinant = (
         dx[..., 0]

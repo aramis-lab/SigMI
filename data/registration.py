@@ -101,16 +101,16 @@ def _load_native_mask(path):
     return load_foreground_mask(path)[0, 0].numpy()
 
 
-def _normalized_xyz_from_zyx(indices_zyx, spatial_size):
-    d, h, w = (float(v) for v in spatial_size)
-    z = indices_zyx[:, 0].astype(np.float32)
-    y = indices_zyx[:, 1].astype(np.float32)
-    x = indices_zyx[:, 2].astype(np.float32)
+def _normalized_xyz(indices_xyz, spatial_size):
+    x_size, y_size, z_size = (float(v) for v in spatial_size)
+    x = indices_xyz[:, 0].astype(np.float32)
+    y = indices_xyz[:, 1].astype(np.float32)
+    z = indices_xyz[:, 2].astype(np.float32)
     return np.stack(
         [
-            x / (w - 1.0) * 2.0 - 1.0,
-            y / (h - 1.0) * 2.0 - 1.0,
-            z / (d - 1.0) * 2.0 - 1.0,
+            x / (x_size - 1.0) * 2.0 - 1.0,
+            y / (y_size - 1.0) * 2.0 - 1.0,
+            z / (z_size - 1.0) * 2.0 - 1.0,
         ],
         axis=1,
     ).astype(np.float32)
@@ -118,19 +118,19 @@ def _normalized_xyz_from_zyx(indices_zyx, spatial_size):
 
 def _sample_landmarks(rng, gen_cfg, mask):
     n_landmarks = int(gen_cfg.n_landmarks)
-    foreground_zyx = np.argwhere(mask)
-    assert len(foreground_zyx) >= n_landmarks, (
+    foreground_xyz = np.argwhere(mask)
+    assert len(foreground_xyz) >= n_landmarks, (
         f"registration mask has fewer foreground voxels than landmarks: "
-        f"foreground={len(foreground_zyx)}, landmarks={n_landmarks}"
+        f"foreground={len(foreground_xyz)}, landmarks={n_landmarks}"
     )
-    choice = rng.choice(len(foreground_zyx), size=n_landmarks, replace=False)
-    return _normalized_xyz_from_zyx(foreground_zyx[choice], mask.shape)
+    choice = rng.choice(len(foreground_xyz), size=n_landmarks, replace=False)
+    return _normalized_xyz(foreground_xyz[choice], mask.shape)
 
 
 def _native_tensor_spatial_size(path):
     image_shape = nib.load(Path(path)).shape
     assert len(image_shape) == 3, f"registration expects 3d images, got {image_shape}"
-    return (int(image_shape[2]), int(image_shape[1]), int(image_shape[0]))
+    return tuple(int(value) for value in image_shape)
 
 
 def _dense_displacement_at_points(points, control_displacement, spatial_size):
@@ -138,7 +138,11 @@ def _dense_displacement_at_points(points, control_displacement, spatial_size):
         return np.zeros_like(points, dtype=np.float32)
     dense = upsample_displacement(control_displacement, spatial_size)
     displacement_channels = dense.permute(3, 0, 1, 2)[None]
-    point_grid = torch.as_tensor(points, dtype=torch.float32).view(1, -1, 1, 1, 3)
+    point_grid = (
+        torch.as_tensor(points, dtype=torch.float32)
+        .flip(1)
+        .view(1, -1, 1, 1, 3)
+    )
     sampled = F.grid_sample(
         displacement_channels,
         point_grid,
@@ -155,10 +159,10 @@ def _index_from_normalized(values, size):
 
 
 def _voxel_xyz_from_normalized(points, spatial_size):
-    d, h, w = spatial_size
-    x = _index_from_normalized(points[:, 0], w)
-    y = _index_from_normalized(points[:, 1], h)
-    z = _index_from_normalized(points[:, 2], d)
+    x_size, y_size, z_size = spatial_size
+    x = _index_from_normalized(points[:, 0], x_size)
+    y = _index_from_normalized(points[:, 1], y_size)
+    z = _index_from_normalized(points[:, 2], z_size)
     return np.stack([x, y, z], axis=1).astype(np.float32)
 
 
@@ -196,29 +200,29 @@ def _landmark_label_volume(points, spatial_size, radius):
     voxel_xyz = np.rint(_voxel_xyz_from_normalized(points, spatial_size)).astype(
         np.int64
     )
-    d, h, w = (int(v) for v in spatial_size)
+    x_size, y_size, z_size = (int(v) for v in spatial_size)
     radius = int(radius)
     offsets = np.asarray(
         [
-            [dz, dy, dx]
-            for dz in range(-radius, radius + 1)
-            for dy in range(-radius, radius + 1)
+            [dx, dy, dz]
             for dx in range(-radius, radius + 1)
+            for dy in range(-radius, radius + 1)
+            for dz in range(-radius, radius + 1)
             if dz * dz + dy * dy + dx * dx <= radius * radius
         ],
         dtype=np.int64,
     )
     in_bounds = []
     for landmark_idx, (x, y, z) in enumerate(voxel_xyz, start=1):
-        center_zyx = np.asarray([z, y, x], dtype=np.int64)
-        locations = center_zyx + offsets
+        center_xyz = np.asarray([x, y, z], dtype=np.int64)
+        locations = center_xyz + offsets
         valid = (
             (locations[:, 0] >= 0)
-            & (locations[:, 0] < d)
+            & (locations[:, 0] < x_size)
             & (locations[:, 1] >= 0)
-            & (locations[:, 1] < h)
+            & (locations[:, 1] < y_size)
             & (locations[:, 2] >= 0)
-            & (locations[:, 2] < w)
+            & (locations[:, 2] < z_size)
         )
         in_bounds.append(bool(valid.any()))
         volume[tuple(locations[valid].T)] = int(landmark_idx)
@@ -238,8 +242,8 @@ def _ordered_rows_by_transform(rows, transform_types):
     return [rows_by_transform[transform_type] for transform_type in transform_types]
 
 
-def _save_nifti_volume(path, volume_zyx, reference_image, dtype):
-    volume_xyz = np.asarray(volume_zyx).transpose(2, 1, 0).astype(dtype)
+def _save_nifti_volume(path, volume_xyz, reference_image, dtype):
+    volume_xyz = np.asarray(volume_xyz).astype(dtype)
     header = reference_image.header.copy()
     header.set_data_dtype(np.dtype(dtype))
     header.set_data_shape(volume_xyz.shape)
@@ -272,9 +276,9 @@ def _save_case_preview_niftis(case_dir, rows, gen_cfg):
     case_dir.mkdir(parents=True, exist_ok=True)
     volumes = []
 
-    def save_volume(name, volume_zyx, dtype):
+    def save_volume(name, volume_xyz, dtype):
         filename = f"{name}.nii.gz"
-        _save_nifti_volume(case_dir / filename, volume_zyx, reference_image, dtype)
+        _save_nifti_volume(case_dir / filename, volume_xyz, reference_image, dtype)
         volumes.append({"name": name, "file": filename})
 
     save_volume("fixed", _preview_image_volume(fixed), np.float32)
@@ -352,7 +356,7 @@ def _save_case_preview_niftis(case_dir, rows, gen_cfg):
         "sample_id": first_row["base_sample_index"],
         "orig_id": first_row["orig_id"],
         "coordinate_space": first_row["coordinate_space"],
-        "spatial_size_zyx": [int(v) for v in spatial_size],
+        "spatial_size_xyz": [int(v) for v in spatial_size],
         "volume_axis": "x_y_z",
         "volume_orientation": "RAS",
         "landmark_voxel_coordinate_space": "native_xyz",
@@ -482,7 +486,7 @@ def materialize_registration_dataset(data_cfg, split, samples, fingerprint):
     write_json(
         output_dir / "metadata.yaml",
         {
-            "format": "artificial_registration_dataset_v1",
+            "format": "artificial_registration_dataset_v2",
             "fingerprint": fingerprint,
             "data_name": data_cfg.name,
             "split": split,
@@ -502,6 +506,7 @@ def _registration_fingerprint(data_cfg, split, source_fingerprint):
     payload = {
         "source_fingerprint": source_fingerprint,
         "registration": registration,
+        "coordinate_convention": "xyz",
         "split": split,
     }
     serialized = json.dumps(payload, sort_keys=True, separators=(",", ":"))

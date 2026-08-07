@@ -14,7 +14,7 @@ from eval.registration.visualization import (
 def test_reorient_to_ras_corrects_native_superior_inferior_flip():
     canonical_xyz = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
     native_xyz = np.flip(canonical_xyz, axis=2).copy()
-    native_dhw = torch.from_numpy(native_xyz).permute(2, 1, 0)
+    native_tensor = torch.from_numpy(native_xyz)
     native_affine = np.array(
         [
             [1.0, 0.0, 0.0, 0.0],
@@ -24,7 +24,7 @@ def test_reorient_to_ras_corrects_native_superior_inferior_flip():
         ]
     )
 
-    reoriented = _reorient_to_ras(native_dhw, native_affine)
+    reoriented = _reorient_to_ras(native_tensor, native_affine)
 
     np.testing.assert_array_equal(reoriented, canonical_xyz)
 
@@ -78,7 +78,7 @@ def test_loss_curve_overlays_debug_registration_metric(tmp_path, monkeypatch):
 
 def test_voxel_displacement_warps_label_map_with_nearest_neighbor():
     label_map = torch.zeros((1, 1, 5, 5, 5), dtype=torch.int16)
-    label_map[0, 0, 2, 2, 3] = 7
+    label_map[0, 0, 3, 2, 2] = 7
     displacement = torch.zeros((3, 5, 5, 5), dtype=torch.float32)
     displacement[0] = 1.0
 

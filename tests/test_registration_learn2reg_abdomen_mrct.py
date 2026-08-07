@@ -146,7 +146,7 @@ def test_learn2reg_registration_dataset_resolves_fixed_pair_annotations(
     sample = RegistrationDataset(data_cfg, selection_cfg, seed=42)[0]
 
     assert sample["sample_id"] == "0002_mr_to_ct"
-    assert sample["fixed"].shape == (1, 1, 4, 5, 6)
+    assert sample["fixed"].shape == (1, 1, 6, 5, 4)
     assert sample["fixed_mask"].dtype == torch.bool
     assert sample["moving_mask"].all()
     assert sample["fixed_label_map"].dtype == torch.int16
@@ -162,8 +162,8 @@ def test_learn2reg_evaluation_matches_anatomix_macro_fixed_label_dice():
     moving = labels.copy()
     moving[0, 0, 0] = 3
     sample = {
-        "fixed_label_map": torch.from_numpy(labels).permute(2, 1, 0)[None, None],
-        "moving_label_map": torch.from_numpy(moving).permute(2, 1, 0)[None, None],
+        "fixed_label_map": torch.from_numpy(labels)[None, None],
+        "moving_label_map": torch.from_numpy(moving)[None, None],
     }
     displacement = torch.zeros((3, 5, 5, 5), dtype=torch.float32)
 

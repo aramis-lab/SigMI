@@ -45,7 +45,7 @@ def test_landmark_label_volume_tracks_out_of_bounds_points():
     landmarks = np.asarray(
         [
             [0.0, 0.0, 0.0],
-            [1.5, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
         ],
         dtype=np.float32,
     )
@@ -82,7 +82,7 @@ def test_voxel_xyz_from_normalized_uses_xyz_order():
 
     voxel_xyz = _voxel_xyz_from_normalized(points, spatial_size=(5, 7, 9))
 
-    np.testing.assert_allclose(voxel_xyz, np.asarray([[0.0, 3.0, 4.0]]))
+    np.testing.assert_allclose(voxel_xyz, np.asarray([[0.0, 3.0, 8.0]]))
 
 
 def test_landmark_colors_are_rgb_uint8():
@@ -95,7 +95,6 @@ def test_landmark_colors_are_rgb_uint8():
 
 def test_save_nifti_volume_uses_canonical_ras_orientation(tmp_path):
     native_xyz = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
-    native_zyx = native_xyz.transpose(2, 1, 0)
     native_affine = np.array(
         [
             [1.0, 0.0, 0.0, 0.0],
@@ -107,7 +106,7 @@ def test_save_nifti_volume_uses_canonical_ras_orientation(tmp_path):
     reference_image = nib.Nifti1Image(native_xyz, native_affine)
     output_path = tmp_path / "canonical.nii.gz"
 
-    _save_nifti_volume(output_path, native_zyx, reference_image, np.float32)
+    _save_nifti_volume(output_path, native_xyz, reference_image, np.float32)
 
     saved = nib.load(output_path)
     assert nib.aff2axcodes(saved.affine) == ("R", "A", "S")

@@ -117,7 +117,7 @@ def _mask():
 
 
 def _project_upstream_output(displacement):
-    return displacement[0].flip(0).permute(0, 3, 2, 1).contiguous().cpu().float()
+    return displacement[0].flip(0).contiguous().cpu().float()
 
 
 def _unexpected_huggingface_download(*args, **kwargs):

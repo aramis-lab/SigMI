@@ -21,11 +21,8 @@ from torch.nn import Module
 from torch.optim import Adam
 from tqdm import tqdm
 
-from eval.registration.metrics.interface import RegistrationMetric
-from eval.registration.solvers.interface import (
-    RegistrationSolver,
-    registration_sample_mapping,
-)
+from eval.registration.metrics.interface import RegistrationMetric, tensor_to_mapping
+from eval.registration.solvers.interface import RegistrationSolver
 from eval.registration.locor_upstream.affine_transformation import (
     AffineTransformationTypeDefinition,
 )
@@ -57,6 +54,15 @@ class _StageImageParameters:
     image_sampling_spacing: Sequence[int | float] | torch.Tensor
     sampling_coordinates_padding: int | None
     smoothing_truncate: float
+
+
+def _locor_sample_mapping(sample, role):
+    """wrap one xyz image on the full native field of view for locor."""
+    return tensor_to_mapping(
+        image=sample[role].detach().cpu().float(),
+        mask=None,
+        spacing_xyz=sample["spacing_xyz"],
+    )
 
 
 def _active_direction_items(
@@ -131,8 +137,8 @@ class LocorSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         device = self.device
-        reference = registration_sample_mapping(sample, role="fixed", device="cpu")
-        moving = registration_sample_mapping(sample, role="moving", device="cpu")
+        reference = _locor_sample_mapping(sample, role="fixed")
+        moving = _locor_sample_mapping(sample, role="moving")
         parameters = _build_parameters(
             solver_cfg=self.registration_cfg.solver,
             reference=reference,
@@ -172,13 +178,7 @@ class LocorSolver(RegistrationSolver):
         ).generate_values()
         solution = {
             "affine": sample["initial_affine"].clone(),
-            "displacement": displacement[0]
-            .flip(0)
-            .permute(0, 3, 2, 1)
-            .contiguous()
-            .detach()
-            .cpu()
-            .float(),
+            "displacement": displacement[0].detach().cpu().contiguous().float(),
             "warped_moving": warped_moving,
             "history": history,
             "debug_warped": debug_warped,
@@ -687,11 +687,9 @@ def _append_debug_warped(
             "step": int(step),
             "warped_moving": values.detach().cpu().float(),
             "displacement": displacement[0]
-            .flip(0)
-            .permute(0, 3, 2, 1)
-            .contiguous()
             .detach()
             .cpu()
+            .contiguous()
             .float(),
         }
     )

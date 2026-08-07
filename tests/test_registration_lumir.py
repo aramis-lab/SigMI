@@ -168,7 +168,7 @@ def test_lumir_dataset_loads_one_fixed_pair_without_materialization(tmp_path):
     sample = RegistrationDataset(data_cfg, selection_cfg, seed=42)[0]
 
     assert sample["sample_id"] == "0001_0000--0002_0000"
-    assert sample["fixed"].shape == (1, 1, 8, 7, 6)
+    assert sample["fixed"].shape == (1, 1, 6, 7, 8)
     assert sample["moving"].shape == sample["fixed"].shape
     assert sample["fixed_label_map"].dtype == torch.int16
     assert sample["moving_label_map"].shape == sample["fixed"].shape
@@ -189,10 +189,8 @@ def test_lumir_identity_field_has_perfect_public_metrics_and_zero_ndv(tmp_path):
     _save_nifti(moving_label_map_path, segmentation)
     sample = {
         "fixed_path": fixed_path,
-        "fixed_label_map": torch.from_numpy(segmentation)
-        .permute(2, 1, 0)[None, None],
-        "moving_label_map": torch.from_numpy(segmentation)
-        .permute(2, 1, 0)[None, None],
+        "fixed_label_map": torch.from_numpy(segmentation)[None, None],
+        "moving_label_map": torch.from_numpy(segmentation)[None, None],
     }
     displacement = torch.zeros((3, *shape), dtype=torch.float32)
 
@@ -215,10 +213,10 @@ def test_lumir_evaluation_requires_label_maps():
 
 
 def test_affine_displacement_and_lumir_export_use_voxel_xyz_convention(tmp_path):
-    spatial_size_zyx = (8, 7, 6)
+    spatial_size_xyz = (6, 7, 8)
     affine = torch.eye(4)
-    affine[0, 3] = 2.0 / (spatial_size_zyx[2] - 1.0)
-    displacement = affine_to_voxel_displacement(affine, spatial_size_zyx)
+    affine[0, 3] = 2.0 / (spatial_size_xyz[0] - 1.0)
+    displacement = affine_to_voxel_displacement(affine, spatial_size_xyz)
     assert displacement.shape == (3, 6, 7, 8)
     torch.testing.assert_close(
         displacement[0],

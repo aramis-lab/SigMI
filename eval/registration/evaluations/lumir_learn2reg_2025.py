@@ -20,15 +20,9 @@ CURVE_METRIC = "lumir_public_dice"
 
 def _label_map_xyz(label_map):
     assert label_map.ndim == 5 and label_map.shape[:2] == (1, 1), (
-        "LUMIR label maps must be shaped (1,1,z,y,x)"
+        "LUMIR label maps must be shaped (1,1,x,y,z)"
     )
-    return (
-        label_map[0, 0]
-        .permute(2, 1, 0)
-        .detach()
-        .cpu()
-        .numpy()
-    )
+    return label_map[0, 0].detach().cpu().numpy()
 
 
 def _warp_label_map(moving, displacement_xyz):

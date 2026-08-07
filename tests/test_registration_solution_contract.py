@@ -33,7 +33,7 @@ def test_validate_history_rejects_missing_loss():
 def test_validate_displacement_accepts_fixed_grid_voxel_xyz_field():
     _validate_displacement(
         torch.zeros((3, 4, 5, 6)),
-        fixed_spatial_size=(6, 5, 4),
+        fixed_spatial_size=(4, 5, 6),
     )
 
 
@@ -41,7 +41,7 @@ def test_validate_displacement_rejects_channel_last_field():
     try:
         _validate_displacement(
             torch.zeros((4, 5, 6, 3)),
-            fixed_spatial_size=(6, 5, 4),
+            fixed_spatial_size=(4, 5, 6),
         )
     except AssertionError:
         return

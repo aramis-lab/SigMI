@@ -9,6 +9,48 @@ from eval.registration import datasets
 from eval.registration.datasets import RegistrationDataset
 
 
+def test_registration_dataset_keeps_native_xyz_tensor_order(
+    tmp_path,
+    monkeypatch,
+):
+    image_xyz = np.arange(2 * 3 * 4, dtype=np.float32).reshape(2, 3, 4)
+    fixed_path = tmp_path / "fixed.nii.gz"
+    moving_path = tmp_path / "moving.nii.gz"
+    nib.save(nib.Nifti1Image(image_xyz, np.eye(4)), fixed_path)
+    nib.save(nib.Nifti1Image(image_xyz, np.eye(4)), moving_path)
+    monkeypatch.setattr(
+        datasets,
+        "_fixed_registration_rows",
+        lambda data_cfg, selection_cfg, seed: [
+            {
+                "sample_id": "xyz",
+                "orig_id": "xyz",
+                "category": "test",
+                "transform_type": "fixed",
+                "fixed_path": str(fixed_path),
+                "moving_path": str(moving_path),
+            }
+        ],
+    )
+    selection_cfg = SimpleNamespace(
+        synthesize_moving_image=False,
+        n_samples=None,
+        sample_ids=None,
+    )
+
+    sample = RegistrationDataset(
+        data_cfg=SimpleNamespace(),
+        selection_cfg=selection_cfg,
+        seed=42,
+    )[0]
+
+    assert sample["fixed"].shape == (1, 1, 2, 3, 4)
+    torch.testing.assert_close(
+        sample["fixed"][0, 0],
+        torch.from_numpy(image_xyz),
+    )
+
+
 def test_registration_dataset_loads_selected_synthetic_pair(
     tmp_path,
     monkeypatch,

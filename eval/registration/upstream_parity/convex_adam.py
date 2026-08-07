@@ -77,7 +77,7 @@ def _sample(case):
 
 
 def _project_upstream_output(displacement):
-    return torch.from_numpy(displacement).permute(3, 2, 1, 0).flip(0).float()
+    return torch.from_numpy(displacement).permute(3, 0, 1, 2).flip(0).float()
 
 
 def _run_upstream(module, fixed, moving, n_iterations):

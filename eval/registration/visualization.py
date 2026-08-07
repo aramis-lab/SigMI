@@ -8,10 +8,10 @@ from data.registration_transforms import warp_label_map_with_voxel_displacement
 from utils.offline_logging import save_figure
 
 
-def _reorient_to_ras(image_dhw, nifti_affine):
+def _reorient_to_ras(image_xyz, nifti_affine):
     """reorient a native-grid tensor to canonical ras viewer coordinates."""
-    assert image_dhw.ndim == 3, "registration visualization expects a 3d image"
-    image_xyz = image_dhw.permute(2, 1, 0).numpy()
+    assert image_xyz.ndim == 3, "registration visualization expects a 3d image"
+    image_xyz = image_xyz.numpy()
     native_orientation = nib.orientations.io_orientation(
         np.asarray(nifti_affine, dtype=np.float64)
     )

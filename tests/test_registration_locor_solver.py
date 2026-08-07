@@ -4,6 +4,7 @@ import torch
 from data.registration_transforms import identity_affine
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.solvers.locor import LocorSolver
+from eval.registration.solvers.locor import _locor_sample_mapping
 
 
 def _metric_cfg():
@@ -65,7 +66,7 @@ def _registration_cfg():
 
 def test_locor_solver_uses_the_mapping_metric_boundary():
     fixed = torch.rand(
-        (1, 1, 12, 12, 12),
+        (1, 1, 8, 10, 12),
         generator=torch.Generator().manual_seed(21),
     )
     sample = {
@@ -87,12 +88,33 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
         sample_dir=None,
     )
 
-    assert solution["displacement"].shape == (3, 12, 12, 12)
+    assert solution["displacement"].shape == (3, 8, 10, 12)
     assert solution["warped_moving"].shape == fixed.shape
     assert torch.isfinite(solution["displacement"]).all()
     assert torch.isfinite(solution["warped_moving"]).all()
-    assert solution["debug_warped"][0]["displacement"].shape == (3, 12, 12, 12)
+    assert solution["debug_warped"][0]["displacement"].shape == (3, 8, 10, 12)
     torch.testing.assert_close(
         solution["debug_warped"][0]["displacement"],
         solution["displacement"],
+    )
+
+
+def test_locor_mapping_uses_full_xyz_field_of_view():
+    fixed = torch.zeros((1, 1, 4, 5, 6))
+    fixed_mask = torch.zeros_like(fixed, dtype=torch.bool)
+    fixed_mask[:, :, 1:3, 1:4, 1:5] = True
+    sample = {
+        "fixed": fixed,
+        "fixed_mask": fixed_mask,
+        "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
+    }
+
+    mapping = _locor_sample_mapping(sample, role="fixed")
+    values, mask = mapping.sample().generate()
+
+    assert values.shape == fixed.shape
+    assert mask.all()
+    torch.testing.assert_close(
+        mapping.coordinate_system.grid_spacing_cpu(),
+        sample["spacing_xyz"],
     )
