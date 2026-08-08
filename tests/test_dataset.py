@@ -44,6 +44,7 @@ from data.dataset import (
 )
 from eval.datasets import get_cbr_dataset, get_km_dataset
 from train.datasets import get_train_ds, get_val_ds
+from train.ellipsoidal_masks import RandomEllipsoidalMaskingd
 from train.data_transforms import (
     AddDeformedNegativeCopiesB,
     AddAllNegativeIndicesB,
@@ -724,6 +725,35 @@ def _minimal_cfg(scipy_lazy: bool):
                     },
                     "train_aug": {
                         "non_spatial_sampling": "independent",
+                        "masking": {
+                            "prob": 0.3,
+                            "scenario_probabilities": {
+                                "same_both": 1 / 3,
+                                "one": 1 / 3,
+                                "different_both": 1 / 3,
+                            },
+                            "fill_value": 0.0,
+                            "minimum_intersection_fraction": 0.25,
+                            "max_resample_attempts": 16,
+                            "anchor": {
+                                "scale_min": 0.2,
+                                "scale_max": 0.95,
+                                "scale_power": 0.6,
+                                "radius_coupling": 0.65,
+                            },
+                            "radii": {
+                                "normal_min": 1.25,
+                                "normal_max": 8.0,
+                                "tangent_min": 0.75,
+                                "tangent_max": 8.0,
+                                "power": 0.7,
+                            },
+                            "nonlinear_deformation": {
+                                "amplitude_min": 0.15,
+                                "amplitude_max": 3.0,
+                                "amplitude_power": 1.5,
+                            },
+                        },
                         "flip": {"prob": 0.0},
                         "rotate90": {"prob": 0.0, "max_k": 3},
                         "affine": {
@@ -1744,6 +1774,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
     assert ds.resolve_io == "slab"
     assert ds.batch_transform.lazy is None
     assert ds.post_transform.lazy is None
+    assert isinstance(ds.post_transform.transforms[-1], RandomEllipsoidalMaskingd)
     assert calls["train"] == [True]
 
 
@@ -1960,6 +1991,48 @@ def test_train_collate_materializes_deformed_negative_copies(
     ]
     assert torch.all(batch["deform_sigma"][:2] == 0.0)
     assert torch.all(batch["deform_sigma"][2:] > 0.0)
+
+
+def test_train_collate_applies_masking_after_per_sample_transforms(
+    tmp_path,
+    monkeypatch,
+):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    masking_cfg = cfg.train.data_pipeline.train_aug.masking
+    masking_cfg.prob = 1.0
+    masking_cfg.scenario_probabilities.same_both = 1.0
+    masking_cfg.scenario_probabilities.one = 0.0
+    masking_cfg.scenario_probabilities.different_both = 0.0
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+    ds = get_train_ds(
+        cfg=_training_cfg(cfg),
+        seed=cfg.seed,
+        split="train",
+        group_size=cfg.train.data_pipeline.grouping.group_size,
+    )
+    source_batch = [
+        {
+            "c1": make_metatensor((1, 16, 16, 16)),
+            "c2": make_metatensor((1, 16, 16, 16)),
+        }
+        for _ in range(2)
+    ]
+
+    batch = ds.get_collate_fn()(source_batch)
+
+    assert batch["c1"].shape == (2, 1, 8, 8, 8)
+    assert batch["mask_scenario"].tolist() == [0, 0]
+    assert batch["mask_applied_to"].tolist() == [3, 3]
+    assert torch.all(batch["mask_valid_fraction_c1"] < 1.0)
+    assert torch.equal(
+        batch["mask_valid_fraction_c1"],
+        batch["mask_valid_fraction_c2"],
+    )
+    assert torch.all(
+        batch["mask_intersection_fraction"]
+        >= masking_cfg.minimum_intersection_fraction
+    )
 
 
 def test_deformation_aug_samples_one_side_and_keeps_label_metadata():

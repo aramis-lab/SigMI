@@ -110,6 +110,27 @@ def _deformation_info(batch, idx):
     return sigma, ("c1", "c2")[key_idx]
 
 
+def _mask_info(batch, idx, key):
+    if "mask_scenario" not in batch:
+        assert "mask_applied_to" not in batch
+        assert "mask_valid_fraction_c1" not in batch
+        assert "mask_valid_fraction_c2" not in batch
+        return False, None, 1.0
+
+    scenario_idx = int(batch["mask_scenario"][idx].item())
+    scenario = {
+        -1: None,
+        0: "same_both",
+        1: "one",
+        2: "different_both",
+    }[scenario_idx]
+    applied_to = int(batch["mask_applied_to"][idx].item())
+    key_bit = {"c1": 1, "c2": 2}[key]
+    applied = bool(applied_to & key_bit)
+    valid_fraction = float(batch[f"mask_valid_fraction_{key}"][idx].item())
+    return applied, scenario if applied else None, valid_fraction
+
+
 def _pair_type(label, idx_1, idx_2):
     """name the pair from its training label and construction path."""
     assert label in (0.0, 1.0), f"Expected binary pair label, got {label}"
@@ -169,6 +190,12 @@ def log_batch_viz(
         "variant_2",
         "modality_c1",
         "modality_c2",
+        "mask_applied_1",
+        "mask_applied_2",
+        "mask_type_1",
+        "mask_type_2",
+        "mask_valid_fraction_1",
+        "mask_valid_fraction_2",
         "deform_sigma_1",
         "deform_sigma_2",
         "deformed_side_1",
@@ -205,6 +232,16 @@ def log_batch_viz(
         assert isinstance(variant_2, str)
         assert isinstance(modality_c1, str)
         assert isinstance(modality_c2, str)
+        mask_applied_1, mask_type_1, mask_valid_fraction_1 = _mask_info(
+            batch,
+            idx_1,
+            "c1",
+        )
+        mask_applied_2, mask_type_2, mask_valid_fraction_2 = _mask_info(
+            batch,
+            idx_2,
+            "c2",
+        )
         deform_sigma_1, deformed_side_1 = _deformation_info(batch, idx_1)
         deform_sigma_2, deformed_side_2 = _deformation_info(batch, idx_2)
         volume_1_deformed = deformed_side_1 == "c1"
@@ -240,6 +277,12 @@ def log_batch_viz(
             variant_2,
             modality_c1,
             modality_c2,
+            mask_applied_1,
+            mask_applied_2,
+            mask_type_1,
+            mask_type_2,
+            mask_valid_fraction_1,
+            mask_valid_fraction_2,
             deform_sigma_1,
             deform_sigma_2,
             deformed_side_1,
@@ -278,6 +321,12 @@ def log_batch_viz(
                 "variant_2": variant_2,
                 "modality_c1": modality_c1,
                 "modality_c2": modality_c2,
+                "mask_applied_1": mask_applied_1,
+                "mask_applied_2": mask_applied_2,
+                "mask_type_1": mask_type_1,
+                "mask_type_2": mask_type_2,
+                "mask_valid_fraction_1": mask_valid_fraction_1,
+                "mask_valid_fraction_2": mask_valid_fraction_2,
                 "deform_sigma_1": deform_sigma_1,
                 "deform_sigma_2": deform_sigma_2,
                 "deformed_side_1": deformed_side_1,

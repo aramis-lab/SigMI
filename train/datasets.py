@@ -26,6 +26,7 @@ from train.data_transforms import (
     RandomContinuousSpacingB,
     RandomContinuousSpacingGroupedB,
 )
+from train.ellipsoidal_masks import RandomEllipsoidalMaskingd
 
 logger = logging.getLogger(__name__)
 
@@ -404,6 +405,49 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
             mT.EnsureTyped(image_keys, track_meta=False),
             *_train_non_spatial_aug_transforms(cfg, image_keys),
         ]
+    )
+    mask_cfg = cfg.data_pipeline.train_aug.masking
+    post.append(
+        RandomEllipsoidalMaskingd(
+            keys=image_keys,
+            spatial_shape=OmegaConf.to_container(
+                cfg.data_pipeline.patch_size,
+                resolve=True,
+            ),
+            prob=mask_cfg.prob,
+            same_mask_probability=(
+                mask_cfg.scenario_probabilities.same_both
+            ),
+            one_sided_mask_probability=(
+                mask_cfg.scenario_probabilities.one
+            ),
+            different_masks_probability=(
+                mask_cfg.scenario_probabilities.different_both
+            ),
+            fill_value=mask_cfg.fill_value,
+            minimum_intersection_fraction=(
+                mask_cfg.minimum_intersection_fraction
+            ),
+            max_resample_attempts=mask_cfg.max_resample_attempts,
+            anchor_scale_min=mask_cfg.anchor.scale_min,
+            anchor_scale_max=mask_cfg.anchor.scale_max,
+            anchor_scale_power=mask_cfg.anchor.scale_power,
+            anchor_radius_coupling=mask_cfg.anchor.radius_coupling,
+            normal_radius_min=mask_cfg.radii.normal_min,
+            normal_radius_max=mask_cfg.radii.normal_max,
+            tangent_radius_min=mask_cfg.radii.tangent_min,
+            tangent_radius_max=mask_cfg.radii.tangent_max,
+            radius_power=mask_cfg.radii.power,
+            deformation_amplitude_min=(
+                mask_cfg.nonlinear_deformation.amplitude_min
+            ),
+            deformation_amplitude_max=(
+                mask_cfg.nonlinear_deformation.amplitude_max
+            ),
+            deformation_amplitude_power=(
+                mask_cfg.nonlinear_deformation.amplitude_power
+            ),
+        )
     )
 
     train_ds = BatchTransformDataset(

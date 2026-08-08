@@ -107,6 +107,31 @@ patch_size: [32, 32, 32]
 
 train_aug:
   non_spatial_sampling: independent # shared | independent (augment contrasts independently or not)
+  masking:
+    # prob: 0.30
+    prob: 0.0
+    scenario_probabilities:
+      same_both: 0.3333333333333333
+      one: 0.3333333333333333
+      different_both: 0.3333333333333333
+    fill_value: 0.0
+    minimum_intersection_fraction: 0.25
+    max_resample_attempts: 16
+    anchor:
+      scale_min: 0.20
+      scale_max: 0.95
+      scale_power: 0.60
+      radius_coupling: 0.65
+    radii:
+      normal_min: 1.25
+      normal_max: 8.00
+      tangent_min: 0.75
+      tangent_max: 8.00
+      power: 0.70
+    nonlinear_deformation:
+      amplitude_min: 0.15
+      amplitude_max: 3.00
+      amplitude_power: 1.50
   flip:
     prob: 0.5
   rotate90:

@@ -80,6 +80,15 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.discriminator.encoder.type == "resnet10"
     assert cfg.train.lr_scheduler.type == "cosine_annealing"
     assert cfg.train.lr_scheduler.kwargs.T_max == 100000
+    masking_cfg = cfg.train.data_pipeline.train_aug.masking
+    assert masking_cfg.prob == pytest.approx(0.3)
+    assert masking_cfg.scenario_probabilities.same_both == pytest.approx(1 / 3)
+    assert masking_cfg.scenario_probabilities.one == pytest.approx(1 / 3)
+    assert masking_cfg.scenario_probabilities.different_both == pytest.approx(1 / 3)
+    assert masking_cfg.fill_value == pytest.approx(0.0)
+    assert masking_cfg.minimum_intersection_fraction == pytest.approx(0.25)
+    assert masking_cfg.nonlinear_deformation.amplitude_min == pytest.approx(0.15)
+    assert masking_cfg.nonlinear_deformation.amplitude_max == pytest.approx(3.0)
     assert "data" not in cfg
 
 
