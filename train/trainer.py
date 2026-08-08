@@ -781,8 +781,9 @@ class DiscriminatorTrainer(L.LightningModule):
         self.completed_validation_epochs += 1
         extensive_cfg = self.cfg.train.extensive_validation
         cadence_reached = (
-            self.completed_validation_epochs
-            % extensive_cfg.every_n_validation_epochs
+            self.global_step >= extensive_cfg.start_step
+            and (self.global_step - extensive_cfg.start_step)
+            % extensive_cfg.every_n_train_steps
             == 0
         )
         registration_cfg = extensive_cfg.registration
@@ -881,6 +882,17 @@ class DiscriminatorTrainer(L.LightningModule):
                 prog_bar=False,
                 logger=True,
             )
+        if cadence_reached:
+            checkpoint_name = extensive_cfg.checkpoint_filename.format(
+                step=self.global_step
+            )
+            checkpoint_path = (
+                Path(self.trainer.default_root_dir)
+                / extensive_cfg.checkpoint_dir
+                / checkpoint_name
+            )
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            self.trainer.save_checkpoint(checkpoint_path)
 
     def on_validation_end(self):
         if self.trainer.sanity_checking:

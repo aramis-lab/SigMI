@@ -147,15 +147,12 @@ checkpoint:
       save_top_k: 1
       filename: "best-val_controlled_deformation_nonlinear_single-{step}-{val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing:.4f}"
       auto_insert_metric_name: false
-    - monitor: step
-      mode: max
-      save_top_k: -1
-      filename: "extensive-validation-{step}"
-      auto_insert_metric_name: false
-      every_n_train_steps: ${oc.eval:${train.checkpoint.every_n_train_steps} * ${train.extensive_validation.every_n_validation_epochs}}
-
 extensive_validation:
-  every_n_validation_epochs: 5
+  # start_step and every matching interval after it are evaluated
+  start_step: 80000
+  every_n_train_steps: 2000
+  checkpoint_dir: checkpoints
+  checkpoint_filename: "extensive-validation-{step}.ckpt"
   artifact_dir: ${local_logging.extensive_validation.dir}
 
   registration:

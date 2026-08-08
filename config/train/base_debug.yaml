@@ -125,6 +125,8 @@ profiler:
   cprofiler: true
 
 extensive_validation:
+  start_step: 0
+  every_n_train_steps: 10
   registration:
     enabled: false
   controlled_deformation:

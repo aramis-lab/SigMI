@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 from omegaconf import OmegaConf
@@ -527,7 +529,10 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
 ):
     cfg = _trainer_cfg()
     cfg.train.extensive_validation = {
-        "every_n_validation_epochs": 5,
+        "start_step": 1000,
+        "every_n_train_steps": 1000,
+        "checkpoint_dir": "checkpoints",
+        "checkpoint_filename": "extensive-validation-{step}.ckpt",
         "artifact_dir": "extensive_validation",
         "registration": {
             "enabled": True,
@@ -549,6 +554,7 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
             },
         },
     }
+    checkpoint_paths = []
     trainer = DiscriminatorTrainer(
         cfg=cfg,
         discriminator=FakeMLPHeadDiscriminator(),
@@ -560,6 +566,7 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
             "default_root_dir": str(tmp_path),
             "global_step": 1000,
             "sanity_checking": False,
+            "save_checkpoint": lambda _, path: checkpoint_paths.append(Path(path)),
         },
     )()
     registration_calls = []
@@ -605,7 +612,8 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
     )
     trainer.log = lambda name, value, **kwargs: logged.update({name: (value, kwargs)})
 
-    for _ in range(4):
+    for global_step in (200, 400, 600, 800):
+        trainer._trainer.global_step = global_step
         trainer._maybe_run_extensive_validation()
     assert registration_calls == []
     assert controlled_calls == []
@@ -613,8 +621,12 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
         torch.tensor(logged["val/registration_tre_mean_mm"][0])
     )
 
+    trainer._trainer.global_step = 1000
     trainer._maybe_run_extensive_validation()
 
+    assert checkpoint_paths == [
+        tmp_path / "checkpoints" / "extensive-validation-1000.ckpt"
+    ]
     assert len(registration_calls) == 1
     assert registration_calls[0]["registration_cfg"].dataset.n_samples == 3
     assert registration_calls[0]["registration_cfg"].dataset.transform_types == [
@@ -662,7 +674,8 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
     )
 
     cfg.train.extensive_validation.registration.enabled = False
-    for _ in range(5):
+    for global_step in (1200, 1400, 1600, 1800, 2000):
+        trainer._trainer.global_step = global_step
         trainer._maybe_run_extensive_validation()
     assert len(registration_calls) == 1
     assert len(controlled_calls) == 2
@@ -671,10 +684,15 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
 
     cfg.train.extensive_validation.registration.enabled = True
     cfg.train.extensive_validation.controlled_deformation.enabled = False
-    for _ in range(5):
+    for global_step in (2200, 2400, 2600, 2800, 3000):
+        trainer._trainer.global_step = global_step
         trainer._maybe_run_extensive_validation()
     assert len(registration_calls) == 2
     assert len(controlled_calls) == 2
+    assert checkpoint_paths == [
+        tmp_path / "checkpoints" / f"extensive-validation-{step}.ckpt"
+        for step in (1000, 2000, 3000)
+    ]
     assert logged["val/registration_evaluated"][0] == 1.0
     assert logged["val/controlled_deformation_evaluated"][0] == 0.0
 

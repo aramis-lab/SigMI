@@ -34,11 +34,13 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         cfg.train.trainer_kwargs.max_steps // cfg.train.num_validation_epochs
     )
     extensive_cfg = cfg.train.extensive_validation
-    assert extensive_cfg.every_n_validation_epochs == 5
+    assert extensive_cfg.start_step == 80000
+    assert extensive_cfg.every_n_train_steps == 2000
     assert (
-        cfg.train.num_validation_epochs
-        // extensive_cfg.every_n_validation_epochs
-        == 10
+        (cfg.train.trainer_kwargs.max_steps - extensive_cfg.start_step)
+        // extensive_cfg.every_n_train_steps
+        + 1
+        == 11
     )
     registration_cfg = extensive_cfg.registration
     assert registration_cfg.enabled is True
@@ -152,6 +154,86 @@ def test_original_spacing_ablation_keeps_shared_loader_and_backend():
     assert cfg.train.data.backend.resolve_io == "full"
     assert cfg.train.train_loader_kwargs.num_workers == 16
     assert "prefetch_factor" not in cfg.train.train_loader_kwargs
+
+
+@pytest.mark.parametrize(
+    ("ablation", "disabled_augmentations"),
+    [
+        ("no_contrast_no_noise", {"adjust_contrast", "gaussian_noise"}),
+        ("no_noise_no_affine", {"gaussian_noise", "affine"}),
+        ("no_contrast_no_affine", {"adjust_contrast", "affine"}),
+        (
+            "no_contrast_no_noise_no_affine",
+            {"adjust_contrast", "gaussian_noise", "affine"},
+        ),
+    ],
+)
+def test_combined_train_augmentation_ablations_compose(
+    ablation,
+    disabled_augmentations,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/train_aug={ablation}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    for augmentation in ("adjust_contrast", "gaussian_noise", "affine"):
+        expected_probability = 0.0 if augmentation in disabled_augmentations else 0.5
+        assert (
+            cfg.train.data_pipeline.train_aug[augmentation].prob
+            == expected_probability
+        )
+
+
+@pytest.mark.parametrize(
+    ("ablation", "config_path", "expected"),
+    [
+        (
+            "weak_contrast",
+            "train.data_pipeline.train_aug.adjust_contrast.gamma",
+            [0.75, 1.3333333333333333],
+        ),
+        (
+            "weak_smoothing",
+            "train.data_pipeline.train_aug.gaussian_smooth.sigma_x",
+            [0.25, 1.0],
+        ),
+        (
+            "constant_spacing_2mm",
+            "train.data_pipeline.spacing.train.mode",
+            "const",
+        ),
+    ],
+)
+def test_followup_train_augmentation_strength_ablations(
+    ablation,
+    config_path,
+    expected,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/train_aug={ablation}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert OmegaConf.select(cfg, config_path) == expected
+    if ablation == "weak_smoothing":
+        smooth_cfg = cfg.train.data_pipeline.train_aug.gaussian_smooth
+        assert smooth_cfg.sigma_y == expected
+        assert smooth_cfg.sigma_z == expected
+    if ablation == "constant_spacing_2mm":
+        assert cfg.train.data_pipeline.spacing.train.const.pixdim == [2.0, 2.0, 2.0]
 
 
 def test_batch_visualizations_log_the_first_fixed_batch_counts():
@@ -390,40 +472,51 @@ def test_training_dataset_ablation_pairs_validation_and_registration_data(
     assert extensive_cfg.controlled_deformation.dataset.split == "val"
 
 
-def test_extensive_validation_checkpoints_keep_every_extensive_epoch(tmp_path):
+def test_extensive_validation_checkpoint_is_not_a_model_checkpoint_callback(tmp_path):
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     OmegaConf.resolve(cfg)
 
     callbacks = _get_callbacks(cfg, tmp_path)
-    extensive_checkpoint = next(
-        callback
-        for callback in callbacks
-        if getattr(callback, "filename", None) == "extensive-validation-{step}"
-    )
-
-    assert extensive_checkpoint._every_n_train_steps == (
-        cfg.train.checkpoint.kwargs_list[-1].every_n_train_steps
-    )
-    assert extensive_checkpoint.save_top_k == -1
-
-
-def test_evenly_spaced_checkpoints_remain_without_extensive_eval(tmp_path):
-    config_dir = Path(__file__).parents[1] / "config"
-    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
-        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
-    OmegaConf.resolve(cfg)
-    cfg.train.extensive_validation.registration.enabled = False
-    cfg.train.extensive_validation.controlled_deformation.enabled = False
-
-    callbacks = _get_callbacks(cfg, tmp_path)
-
-    assert "extensive-validation-{step}" in {
-        getattr(callback, "filename", None)
-        for callback in callbacks
+    assert "extensive-validation-{step}" not in {
+        getattr(callback, "filename", None) for callback in callbacks
     }
 
+
+def test_extensive_validation_schedule_includes_80k(tmp_path):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "train.extensive_validation.start_step=80000",
+                "train.extensive_validation.every_n_train_steps=2000",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    scheduled_steps = list(
+        range(
+            cfg.train.extensive_validation.start_step,
+            cfg.train.trainer_kwargs.max_steps + 1,
+            cfg.train.extensive_validation.every_n_train_steps,
+        )
+    )
+    assert scheduled_steps == [
+        80000,
+        82000,
+        84000,
+        86000,
+        88000,
+        90000,
+        92000,
+        94000,
+        96000,
+        98000,
+        100000,
+    ]
 
 def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
     config_dir = Path(__file__).parents[1] / "config"

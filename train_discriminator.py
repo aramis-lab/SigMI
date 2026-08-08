@@ -135,14 +135,16 @@ def _get_callbacks(cfg, out_dir):
             cfg.train.extensive_validation.controlled_deformation.enabled
         ),
     }
-    checkpoint_callbacks = [
-        ModelCheckpoint(
-            **kwargs,
-            dirpath=out_dir / "checkpoints",
+    checkpoint_callbacks = []
+    for kwargs in cfg.train.checkpoint.kwargs_list:
+        if kwargs.monitor in monitor_enabled and not monitor_enabled[kwargs.monitor]:
+            continue
+        checkpoint_callbacks.append(
+            ModelCheckpoint(
+                **kwargs,
+                dirpath=out_dir / "checkpoints",
+            )
         )
-        for kwargs in cfg.train.checkpoint.kwargs_list
-        if kwargs.monitor not in monitor_enabled or monitor_enabled[kwargs.monitor]
-    ]
     callbacks += checkpoint_callbacks
 
     # early stopping
