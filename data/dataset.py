@@ -3,6 +3,7 @@ import json
 import random
 import re
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -81,6 +82,18 @@ def _split_metadata(samples, sample_variants_enabled):
     return split_metadata
 
 
+def _sampling_geometry(path):
+    """record canonical geometry needed to plan spacing-aware batches."""
+    image = nib.as_closest_canonical(nib.load(path))
+    assert len(image.shape) == 3, (
+        f"Expected 3D image shape, got {image.shape} for {path}"
+    )
+    return {
+        "spatial_size": [int(value) for value in image.shape],
+        "affine": np.asarray(image.affine, dtype=np.float64).tolist(),
+    }
+
+
 def create_metadata(data_cfg, seed, metadata_path=None):
     """index configured modalities and write deterministic dataset splits."""
     root = Path(data_cfg.root_dir)
@@ -151,11 +164,20 @@ def create_metadata(data_cfg, seed, metadata_path=None):
     }
     for sample in all_samples:
         relfile = next(iter(sample["modality_relfiles"].values()))
-        spatial_size = list(nib.load(root / relfile).shape)
+        image = nib.load(root / relfile)
+        spatial_size = list(image.shape)
         assert len(spatial_size) == 3, (
             f"Expected 3D image shape, got {spatial_size} for {relfile}"
         )
         sample["spatial_size"] = spatial_size
+        canonical_image = nib.as_closest_canonical(image)
+        sample["sampling_geometry"] = {
+            "spatial_size": [int(value) for value in canonical_image.shape],
+            "affine": np.asarray(
+                canonical_image.affine,
+                dtype=np.float64,
+            ).tolist(),
+        }
         _update_size_stats(dataset_size_stats, spatial_size)
         _update_size_stats(category_size_stats[sample["category"]], spatial_size)
 
@@ -231,6 +253,49 @@ def ensure_metadata(data_cfg, seed):
         return json.loads(path.read_text())
 
 
+def _metadata_samples(metadata):
+    for category in metadata["categories"].values():
+        for split in category["splits"].values():
+            yield from split["samples"]
+
+
+def ensure_sampling_geometry(data_cfg, seed):
+    """add canonical geometry to generated metadata once when batching needs it."""
+    metadata = ensure_metadata(data_cfg, seed)
+    samples = list(_metadata_samples(metadata))
+    present = ["sampling_geometry" in sample for sample in samples]
+    assert all(present) or not any(present), (
+        "dataset metadata has partially populated sampling_geometry"
+    )
+    if all(present):
+        return metadata
+
+    assert data_cfg.metadata.generate, (
+        "spacing-aware batching requires sampling_geometry in fixed metadata"
+    )
+    path = Path(data_cfg.metadata.file)
+    lock_path = path.parent / f"{path.name}.lock"
+    root = Path(data_cfg.root_dir)
+    with FileLock(lock_path):
+        metadata = json.loads(path.read_text())
+        samples = list(_metadata_samples(metadata))
+        present = ["sampling_geometry" in sample for sample in samples]
+        assert all(present) or not any(present), (
+            "dataset metadata has partially populated sampling_geometry"
+        )
+        if not all(present):
+            paths = [
+                root / next(iter(sample["modality_relfiles"].values()))
+                for sample in samples
+            ]
+            with ThreadPoolExecutor(max_workers=min(8, len(paths))) as executor:
+                geometries = executor.map(_sampling_geometry, paths)
+                for sample, geometry in zip(samples, geometries):
+                    sample["sampling_geometry"] = geometry
+            path.write_text(json.dumps(metadata, indent=4))
+    return metadata
+
+
 def reset_cache(data_cfg):
     """clear the configured persistent cache when explicitly requested."""
     cache_dir = Path(data_cfg.cache.dir)
@@ -264,7 +329,13 @@ def _dataset_rows(data_cfg, metadata, split: Split, modality_keys):
     return rows
 
 
-def _modality_dataset_rows(data_cfg, metadata, split: Split, modality_subsets):
+def _modality_dataset_rows(
+    data_cfg,
+    metadata,
+    split: Split,
+    modality_subsets,
+    include_sampling_geometry=False,
+):
     root = Path(data_cfg.root_dir)
     enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
     modality_keys = [modality.name for modality in data_cfg.modalities]
@@ -306,12 +377,49 @@ def _modality_dataset_rows(data_cfg, metadata, split: Split, modality_subsets):
                 category=sample["category"],
                 variant=variant,
             )
+            if include_sampling_geometry:
+                row["sampling_geometry"] = sample["sampling_geometry"]
             category_rows.setdefault(sample["id"], []).append(row)
         rows_by_sample.extend(category_rows.values())
     limit = data_cfg.limit_samples[split]
     if limit is not None:
         rows_by_sample = rows_by_sample[: int(limit)]
     return rows_by_sample
+
+
+def get_sampling_geometries(data_cfg, seed, split: Split):
+    """return canonical sample geometries in logical dataset index order."""
+    assert not data_cfg.preprocessing.crop_foreground.enabled, (
+        "spacing-aware batching does not support crop_foreground"
+    )
+    metadata = ensure_sampling_geometry(data_cfg, seed)
+    modality_subsets = OmegaConf.to_container(
+        data_cfg.modality_sampling,
+        resolve=True,
+    )
+    rows_by_sample = _modality_dataset_rows(
+        data_cfg,
+        metadata,
+        split,
+        modality_subsets,
+        include_sampling_geometry=True,
+    )
+    geometries = []
+    for sample_rows in rows_by_sample:
+        first_geometry = sample_rows[0]["sampling_geometry"]
+        first_shape = first_geometry["spatial_size"]
+        first_affine = np.asarray(first_geometry["affine"], dtype=np.float64)
+        for row in sample_rows[1:]:
+            geometry = row["sampling_geometry"]
+            assert geometry["spatial_size"] == first_shape, (
+                "all variants of one logical sample must have matching shapes"
+            )
+            assert np.array_equal(
+                np.asarray(geometry["affine"], dtype=np.float64),
+                first_affine,
+            ), "all variants of one logical sample must have matching affines"
+        geometries.append(first_geometry)
+    return geometries
 
 
 def _nonzero_labelmap_mask(value):

@@ -790,62 +790,76 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         self._set_patch_meta(patch_sample, start, count)
         return patch_sample
 
+    def sample(self, sample, max_count=None, lazy=None):
+        """
+        sample patches from one source volume.
+        max_count lets a grouped caller stop exactly at its target size.
+        """
+        lazy_ = self.lazy if lazy is None else lazy
+        spatial_shape = self._spatial_shape(sample)
+        count = self._count_for_shape(spatial_shape)
+        if max_count is not None:
+            assert max_count >= 1, "max_count must be >= 1"
+            count = min(count, int(max_count))
+        starts = self._sample_starts(spatial_shape, count)
+        return [
+            self._make_patch_sample(
+                sample=sample,
+                patch_idx=patch_idx,
+                start=start,
+                lazy=lazy_,
+                count=count,
+            )
+            for patch_idx, start in enumerate(starts)
+        ]
+
     def __call__(self, batch_list, lazy=None):
         flattened = []
-        lazy_ = self.lazy if lazy is None else lazy
         for sample in batch_list:
-            spatial_shape = self._spatial_shape(sample)
-            count = self._count_for_shape(spatial_shape)
-            starts = self._sample_starts(spatial_shape, count)
-            patch_samples = [
-                self._make_patch_sample(
-                    sample=sample,
-                    patch_idx=patch_idx,
-                    start=start,
-                    lazy=lazy_,
-                    count=count,
-                )
-                for patch_idx, start in enumerate(starts)
-            ]
-            flattened.extend(patch_samples)
-
+            flattened.extend(self.sample(sample=sample, lazy=lazy))
         return flattened
 
 
-class FillPatchGroupsB:
-    def __init__(self, group_key, target_group_size, patch_id_key="patch_id"):
-        """
-        fill short patch groups by duplicating existing samples.
-        duplicated metatensors get independent lazy queues.
-        """
-        self.group_key = group_key
+class PatchGroupB:
+    def __init__(
+        self,
+        patch_transform,
+        target_group_size,
+        group_key="group_idx",
+        source_volume_count_key="source_volume_count",
+    ):
+        """build one fixed-size patch group from a planned source batch."""
+        self.patch_transform = patch_transform
         self.target_group_size = int(target_group_size)
-        self.patch_id_key = patch_id_key
-        assert self.target_group_size >= 1, "target_group_size must be >= 1"
+        self.group_key = group_key
+        self.source_volume_count_key = source_volume_count_key
+        assert self.target_group_size >= 2, "target_group_size must be >= 2"
 
-    def __call__(self, batch_list):
-        groups = {}
+    def set_random_state(self, seed=None, state=None):
+        self.patch_transform.set_random_state(seed=seed, state=state)
+        return self
+
+    def __call__(self, batch_list, lazy=None):
+        group_patches = []
         for sample in batch_list:
-            groups.setdefault(sample[self.group_key], []).append(sample)
-
-        filled = []
-        for group_samples in groups.values():
-            assert len(group_samples) >= 1, "cannot fill an empty group"
-            assert len(group_samples) <= self.target_group_size, (
-                f"group has {len(group_samples)} samples, expected at most "
-                f"{self.target_group_size}"
+            remaining = self.target_group_size - len(group_patches)
+            if remaining == 0:
+                break
+            group_patches.extend(
+                self.patch_transform.sample(
+                    sample=sample,
+                    max_count=remaining,
+                    lazy=lazy,
+                )
             )
-            source_samples = list(group_samples)
-            filled_group = list(source_samples)
-            source_idx = 0
-            while len(filled_group) < self.target_group_size:
-                sample = _copy_patch_sample(source_samples[source_idx])
-                sample[self.patch_id_key] = len(filled_group)
-                filled_group.append(sample)
-                source_idx = (source_idx + 1) % len(source_samples)
-            filled.extend(filled_group)
-
-        return filled
+        assert len(group_patches) == self.target_group_size, (
+            f"planned source batch produced {len(group_patches)} patches from "
+            f"{len(batch_list)} volumes, expected {self.target_group_size}"
+        )
+        for patch in group_patches:
+            patch[self.group_key] = 0
+            patch[self.source_volume_count_key] = len(batch_list)
+        return group_patches
 
 
 class RandomNonOverlappingPatchesB(_PatchSamplerB):
@@ -993,40 +1007,43 @@ class AddDerangedNegativeIndicesB(RandomizableTransform):
         return batch_list
 
 
-class SpacingB(MapTransform, LazyTransform):
+class RequestedSpacingB(MapTransform, LazyTransform):
     def __init__(
         self,
         keys,
-        pixdim,
+        request_key,
         spacing_key,
         padding_mode,
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
-        """
-        apply one fixed voxel spacing to every sample in the batch.
-        records the chosen spacing under spacing_key.
-        """
+        """apply the common spacing attached to a sampler-planned batch."""
         MapTransform.__init__(self, keys, allow_missing_keys)
         LazyTransform.__init__(self, lazy=lazy)
+        self.request_key = request_key
         self.spacing_key = spacing_key
-        self.pixdim = pixdim
         self.padding_mode = padding_mode
 
-        self.spacing_transform = Spacingd(
+    def __call__(self, batch_list, lazy=None):
+        spacings = [tuple(sample.pop(self.request_key)) for sample in batch_list]
+        spacing = spacings[0]
+        assert all(value == spacing for value in spacings), (
+            "all samples in a planned source batch must share one spacing"
+        )
+        spacing_transform = Spacingd(
             keys=self.keys,
-            pixdim=self.pixdim,
+            pixdim=spacing,
             mode=("trilinear",) * len(self.keys),
             padding_mode=(self.padding_mode,) * len(self.keys),
         )
-
-    def __call__(self, batch_list, lazy=None):
-        for i, sample in enumerate(batch_list):
-            batch_list[i] = self.spacing_transform(
-                sample, lazy=self.lazy if lazy is None else lazy
+        for index, sample in enumerate(batch_list):
+            batch_list[index] = spacing_transform(
+                sample,
+                lazy=self.lazy if lazy is None else lazy,
             )
-            batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.pixdim, dtype=torch.float32
+            batch_list[index][self.spacing_key] = torch.as_tensor(
+                spacing,
+                dtype=torch.float32,
             )
         return batch_list
 
@@ -1035,6 +1052,7 @@ class OriginalSpacingB(MapTransform):
     def __init__(
         self,
         keys,
+        request_key,
         spacing_key,
         allow_missing_keys: bool = False,
     ):
@@ -1043,10 +1061,15 @@ class OriginalSpacingB(MapTransform):
         records the unchanged spacing without adding a resampling operation.
         """
         super().__init__(keys, allow_missing_keys)
+        self.request_key = request_key
         self.spacing_key = spacing_key
 
     def __call__(self, batch_list):
         for sample in batch_list:
+            requested_spacing = torch.as_tensor(
+                sample.pop(self.request_key),
+                dtype=torch.float32,
+            )
             spacings = [
                 sample[key].pixdim[:3].to(dtype=torch.float32) for key in self.keys
             ]
@@ -1054,241 +1077,11 @@ class OriginalSpacingB(MapTransform):
                 assert torch.equal(spacing, spacings[0]), (
                     f"original spacing must match across {self.keys}, got {spacings}"
                 )
+            assert torch.allclose(requested_spacing, spacings[0]), (
+                f"requested original spacing {requested_spacing} does not match "
+                f"loaded spacing {spacings[0]}"
+            )
             sample[self.spacing_key] = spacings[0]
-        return batch_list
-
-
-class RandomSpacingB(RandomizableTransform, MapTransform, LazyTransform):
-    def __init__(
-        self,
-        keys,
-        pixdim_choices,
-        spacing_key,
-        padding_mode,
-        allow_missing_keys: bool = False,
-        lazy: bool = False,
-    ):
-        """
-        sample one spacing independently for each sample in the batch.
-        choices come from a discrete pixdim list.
-        """
-        MapTransform.__init__(self, keys, allow_missing_keys)
-        RandomizableTransform.__init__(self)
-        LazyTransform.__init__(self, lazy=lazy)
-
-        self.spacing_key = spacing_key
-        self.padding_mode = padding_mode
-        self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
-        self.spacing_transforms = None
-        self.chosen_pixdims = None
-
-    def randomize(self, batch_size, lazy=None):
-        self.spacing_transforms = []
-        self.chosen_pixdims = []
-        for _ in range(batch_size):
-            idx = self.R.randint(len(self.pixdim_choices))
-            pixdim = self.pixdim_choices[idx]
-            self.chosen_pixdims.append(pixdim)
-            self.spacing_transforms.append(
-                Spacingd(
-                    keys=self.keys,
-                    pixdim=pixdim,
-                    mode=("trilinear",) * len(self.keys),
-                    padding_mode=(self.padding_mode,) * len(self.keys),
-                    lazy=self.lazy if lazy is None else lazy,
-                )
-            )
-
-    def __call__(self, batch_list, lazy=None):
-        self.randomize(batch_size=len(batch_list), lazy=lazy)
-        for i, sample in enumerate(batch_list):
-            batch_list[i] = self.spacing_transforms[i](sample)
-            batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.chosen_pixdims[i], dtype=torch.float32
-            )
-        return batch_list
-
-
-class RandomSpacingGroupedB(RandomizableTransform, MapTransform, LazyTransform):
-    def __init__(
-        self,
-        keys,
-        group_key,
-        pixdim_choices,
-        spacing_key,
-        padding_mode,
-        allow_missing_keys: bool = False,
-        lazy: bool = False,
-    ):
-        """
-        apply one random spacing per group of samples.
-        """
-        MapTransform.__init__(self, keys=keys, allow_missing_keys=allow_missing_keys)
-        RandomizableTransform.__init__(self)
-        LazyTransform.__init__(self, lazy=lazy)
-
-        self.group_key = group_key
-        self.spacing_key = spacing_key
-        self.padding_mode = padding_mode
-        self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
-        self.spacing_transforms = None
-        self.spacing_values = None
-
-    def randomize(self, batch_list, lazy=None):
-        self.spacing_transforms = {}
-        self.spacing_values = {}
-        for i, sample in enumerate(batch_list):
-            group_idx = sample[self.group_key]
-            if group_idx in self.spacing_transforms:
-                continue
-
-            idx = self.R.randint(len(self.pixdim_choices))
-            pixdim = self.pixdim_choices[idx]
-            self.spacing_transforms[group_idx] = Spacingd(
-                keys=self.keys,
-                pixdim=pixdim,
-                mode=("trilinear",) * len(self.keys),
-                padding_mode=(self.padding_mode,) * len(self.keys),
-                lazy=self.lazy if lazy is None else lazy,
-            )
-            self.spacing_values[group_idx] = pixdim
-
-    def __call__(self, batch_list, lazy=None):
-        self.randomize(batch_list, lazy=lazy)
-        for i, sample in enumerate(batch_list):
-            group_idx = sample[self.group_key]
-            spacing_transform = self.spacing_transforms[group_idx]
-            batch_list[i] = spacing_transform(sample)
-            batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.spacing_values[group_idx], dtype=torch.float32
-            )
-        return batch_list
-
-
-class RandomContinuousSpacingB(RandomizableTransform, MapTransform, LazyTransform):
-    def __init__(
-        self,
-        keys,
-        pixdim_min,
-        pixdim_max,
-        spacing_key,
-        isotropic,
-        distribution,
-        padding_mode,
-        allow_missing_keys: bool = False,
-        lazy: bool = False,
-    ):
-        """
-        sample one continuous spacing independently for each sample.
-        can sample isotropically or per axis from the configured range.
-        """
-        MapTransform.__init__(self, keys, allow_missing_keys)
-        RandomizableTransform.__init__(self)
-        LazyTransform.__init__(self, lazy=lazy)
-
-        self.spacing_key = spacing_key
-        self.padding_mode = padding_mode
-        self.pixdim_min = [float(v) for v in pixdim_min]
-        self.pixdim_max = [float(v) for v in pixdim_max]
-        self.isotropic = isotropic
-        self.distribution = str(distribution)
-        self.spacing_transforms = None
-        self.chosen_pixdims = None
-
-        assert len(self.pixdim_min) == len(self.pixdim_max)
-        assert all(low <= high for low, high in zip(self.pixdim_min, self.pixdim_max))
-        assert self.distribution in ["uniform", "log_uniform"], (
-            f"unsupported spacing distribution {self.distribution}"
-        )
-        if self.distribution == "log_uniform":
-            assert all(low > 0.0 for low in self.pixdim_min), (
-                "log-uniform spacing requires positive lower bounds"
-            )
-        if self.isotropic:
-            assert len(set(self.pixdim_min)) == 1
-            assert len(set(self.pixdim_max)) == 1
-
-    def _sample_pixdim(self):
-        sample_bounds = list(zip(self.pixdim_min, self.pixdim_max))
-        if self.distribution == "log_uniform":
-            sample_bounds = [
-                (np.log(low), np.log(high)) for low, high in sample_bounds
-            ]
-
-        if self.isotropic:
-            pixdim = self.R.uniform(*sample_bounds[0])
-            if self.distribution == "log_uniform":
-                pixdim = np.exp(pixdim)
-            return [pixdim] * len(self.pixdim_min)
-
-        pixdim = [self.R.uniform(low, high) for low, high in sample_bounds]
-        if self.distribution == "log_uniform":
-            pixdim = [np.exp(value) for value in pixdim]
-        return pixdim
-
-    def randomize(self, batch_size, lazy=None):
-        self.spacing_transforms = []
-        self.chosen_pixdims = []
-        for _ in range(batch_size):
-            pixdim = self._sample_pixdim()
-            self.chosen_pixdims.append(pixdim)
-            self.spacing_transforms.append(
-                Spacingd(
-                    keys=self.keys,
-                    pixdim=pixdim,
-                    mode=("trilinear",) * len(self.keys),
-                    padding_mode=(self.padding_mode,) * len(self.keys),
-                    lazy=self.lazy if lazy is None else lazy,
-                )
-            )
-
-    def __call__(self, batch_list, lazy=None):
-        self.randomize(batch_size=len(batch_list), lazy=lazy)
-        for i, sample in enumerate(batch_list):
-            batch_list[i] = self.spacing_transforms[i](sample)
-            batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.chosen_pixdims[i], dtype=torch.float32
-            )
-        return batch_list
-
-
-class RandomContinuousSpacingGroupedB(RandomContinuousSpacingB):
-    def __init__(self, keys, group_key, **kwargs):
-        """
-        sample one continuous spacing per group of samples.
-        all samples with the same group_key value share the spacing.
-        """
-        super().__init__(keys=keys, **kwargs)
-        self.group_key = group_key
-        self.spacing_transforms = None
-        self.spacing_values = None
-
-    def randomize(self, batch_list, lazy=None):
-        self.spacing_transforms = {}
-        self.spacing_values = {}
-        for sample in batch_list:
-            group_idx = sample[self.group_key]
-            if group_idx in self.spacing_transforms:
-                continue
-
-            pixdim = self._sample_pixdim()
-            self.spacing_transforms[group_idx] = Spacingd(
-                keys=self.keys,
-                pixdim=pixdim,
-                mode=("trilinear",) * len(self.keys),
-                padding_mode=(self.padding_mode,) * len(self.keys),
-                lazy=self.lazy if lazy is None else lazy,
-            )
-            self.spacing_values[group_idx] = pixdim
-
-    def __call__(self, batch_list, lazy=None):
-        self.randomize(batch_list=batch_list, lazy=lazy)
-        for i, sample in enumerate(batch_list):
-            group_idx = sample[self.group_key]
-            batch_list[i] = self.spacing_transforms[group_idx](sample)
-            batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.spacing_values[group_idx], dtype=torch.float32
-            )
         return batch_list
 
 

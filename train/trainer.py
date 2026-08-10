@@ -589,6 +589,18 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        source_volume_count = batch["source_volume_count"]
+        assert torch.all(source_volume_count == source_volume_count[0]), (
+            "source_volume_count must match across the patch group"
+        )
+        self.log(
+            "train/source_volume_count",
+            source_volume_count[0].float(),
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
         self._log_deformation_stats(batch=batch, batch_size=batch_size)
 
         self._maybe_log_batch_viz(

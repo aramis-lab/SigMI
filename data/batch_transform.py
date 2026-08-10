@@ -1,10 +1,17 @@
 from contextlib import nullcontext
+from dataclasses import dataclass
 from functools import partial
 
 from monai.data import MetaTensor
 from torch.utils.data import Dataset, default_collate
 
 from monai_npy.backend import ScipyLazyBackend
+
+
+@dataclass(frozen=True)
+class SpacingBatchIndex:
+    index: int
+    spacing: tuple[float, float, float]
 
 
 class BatchTransformCompose:
@@ -104,3 +111,18 @@ class BatchTransformDataset(Dataset):
             scipy_lazy=self.scipy_lazy,
             resolve_io=self.resolve_io,
         )
+
+
+class SpacingBatchTransformDataset(BatchTransformDataset):
+    def __init__(self, *args, spacing_request_key, **kwargs):
+        """accept sampler requests carrying one batch-level target spacing."""
+        super().__init__(*args, **kwargs)
+        self.spacing_request_key = spacing_request_key
+
+    def __getitem__(self, request):
+        assert isinstance(request, SpacingBatchIndex), (
+            f"expected SpacingBatchIndex, got {type(request)}"
+        )
+        sample = super().__getitem__(request.index)
+        sample[self.spacing_request_key] = request.spacing
+        return sample

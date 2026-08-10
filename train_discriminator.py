@@ -11,13 +11,14 @@ from lightning.pytorch.loggers import WandbLogger
 from lightning.pytorch.profilers import AdvancedProfiler
 from omegaconf import OmegaConf
 
-from data.dataset import reset_cache
+from data.dataset import get_sampling_geometries, reset_cache
 from data.registration import ensure_registration_dataset
 from discriminator.model import Discriminator, log_model_info
 from train.csv_logging import ResumableCSVLogger
 from train.trainer import DiscriminatorTrainer
 from train.local_logging import LocalCurvePlotCallback
 from train.datasets import get_train_ds, get_val_ds
+from train.spacing_batch_sampler import SpacingAwareBatchSampler
 from utils.determinism import (
     make_torch_generator,
     make_worker_init_fn,
@@ -31,6 +32,48 @@ logger = logging.getLogger(__name__)
 
 # allow maths in hydra variable resolution
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
+
+
+def _get_spacing_batch_sampler(train_cfg, seed, dataset_size):
+    spacing_cfg = train_cfg.data_pipeline.spacing.train
+    geometries = get_sampling_geometries(
+        train_cfg.data,
+        seed=seed,
+        split="train",
+    )
+    assert len(geometries) == dataset_size, (
+        f"sampling geometry count {len(geometries)} does not match "
+        f"dataset size {dataset_size}"
+    )
+    return SpacingAwareBatchSampler(
+        geometries=geometries,
+        spacing_mode=spacing_cfg.mode,
+        const_spacing=OmegaConf.to_container(
+            spacing_cfg.const.pixdim,
+            resolve=True,
+        ),
+        discrete_spacings=OmegaConf.to_container(
+            spacing_cfg.disc.pixdims,
+            resolve=True,
+        ),
+        continuous_spacing_min=OmegaConf.to_container(
+            spacing_cfg.cont.pixdim_min,
+            resolve=True,
+        ),
+        continuous_spacing_max=OmegaConf.to_container(
+            spacing_cfg.cont.pixdim_max,
+            resolve=True,
+        ),
+        continuous_isotropic=spacing_cfg.cont.isotropic,
+        continuous_distribution=spacing_cfg.cont.distribution,
+        patch_size=OmegaConf.to_container(
+            train_cfg.data_pipeline.patch_size,
+            resolve=True,
+        ),
+        patch_count=train_cfg.data_pipeline.patching.count,
+        target_patch_count=train_cfg.micro_batch_size,
+        generator=make_torch_generator(seed, offset=100),
+    )
 
 
 def _get_dataloaders(cfg):
@@ -58,16 +101,12 @@ def _get_dataloaders(cfg):
     seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
     seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 
-    patch_count = train_cfg.data_pipeline.patching.count
     train_loader_kwargs = OmegaConf.to_container(
         cfg.train.train_loader_kwargs, resolve=True
     )
     val_loader_kwargs = OmegaConf.to_container(
         cfg.train.val_loader_kwargs, resolve=True
     )
-    assert (
-        train_loader_kwargs["batch_size"] * patch_count == cfg.train.micro_batch_size
-    ), "train_loader_kwargs.batch_size must match micro_batch_size // patching.count"
     assert (
         val_loader_kwargs["batch_size"] * cfg.train.val_patches_per_volume
         == cfg.train.effective_val_batch_size
@@ -77,11 +116,16 @@ def _get_dataloaders(cfg):
     )
 
     # dataloaders (stateful since we might checkpoint mid epoch)
+    batch_sampler = _get_spacing_batch_sampler(
+        train_cfg=train_cfg,
+        seed=cfg.seed,
+        dataset_size=len(train_ds),
+    )
     train_loader = StatefulDataLoader(
         train_ds,
-        shuffle=True,
+        batch_sampler=batch_sampler,
         collate_fn=train_ds.get_collate_fn(),
-        generator=make_torch_generator(cfg.seed, offset=100),
+        generator=make_torch_generator(cfg.seed, offset=101),
         worker_init_fn=make_worker_init_fn(),
         **train_loader_kwargs,
     )

@@ -1,10 +1,13 @@
 from pathlib import Path
 
 import pytest
+import torch
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
+from torch.utils.data import default_collate
 
-from train_discriminator import _get_callbacks
+from train.spacing_batch_sampler import SpacingAwareBatchSampler
+from train_discriminator import _get_callbacks, _get_dataloaders
 
 
 def test_default_config_resolves_validation_sampling_and_schedule():
@@ -92,6 +95,118 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert masking_cfg.nonlinear_deformation.amplitude_min == pytest.approx(0.15)
     assert masking_cfg.nonlinear_deformation.amplitude_max == pytest.approx(3.0)
     assert "data" not in cfg
+
+
+def test_train_config_only_exposes_spacing_aware_source_batching(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv("SCRATCH", str(tmp_path))
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    OmegaConf.resolve(cfg)
+
+    assert "batch_size" not in cfg.train.train_loader_kwargs
+    assert "fill_mode" not in cfg.train.data_pipeline.patching
+    assert "refill" not in cfg.train.data_pipeline.patching
+
+
+def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
+    class TrainDataset:
+        def __len__(self):
+            return 8
+
+        def __getitem__(self, request):
+            return {
+                "index": request.index,
+                "spacing": torch.as_tensor(request.spacing),
+            }
+
+        def get_collate_fn(self):
+            return default_collate
+
+    class ValDataset:
+        def __len__(self):
+            return 4
+
+        def __getitem__(self, index):
+            return index
+
+        def get_collate_fn(self):
+            return default_collate
+
+    monkeypatch.setattr("train_discriminator.reset_cache", lambda data_cfg: None)
+    monkeypatch.setattr(
+        "train_discriminator.get_train_ds",
+        lambda train_cfg, seed, split, group_size: TrainDataset(),
+    )
+    monkeypatch.setattr(
+        "train_discriminator.get_val_ds",
+        lambda train_cfg, seed, split: ValDataset(),
+    )
+    monkeypatch.setattr(
+        "train_discriminator.get_sampling_geometries",
+        lambda data_cfg, seed, split: [
+            {
+                "spatial_size": [16, 16, 16],
+                "affine": torch.eye(4).tolist(),
+            }
+            for _ in range(8)
+        ],
+    )
+    cfg = OmegaConf.create(
+        {
+            "seed": 3,
+            "train": {
+                "data": {},
+                "micro_batch_size": 4,
+                "effective_val_batch_size": 4,
+                "val_patches_per_volume": 2,
+                "train_loader_kwargs": {
+                    "num_workers": 0,
+                    "pin_memory": False,
+                    "persistent_workers": False,
+                },
+                "val_loader_kwargs": {
+                    "batch_size": 2,
+                    "num_workers": 0,
+                    "pin_memory": False,
+                    "persistent_workers": False,
+                    "drop_last": True,
+                },
+                "data_pipeline": {
+                    "grouping": {"group_size": 4},
+                    "patch_size": [8, 8, 8],
+                    "patching": {
+                        "count": 2,
+                    },
+                    "spacing": {
+                        "train": {
+                            "mode": "const",
+                            "const": {"pixdim": [1.0, 1.0, 1.0]},
+                            "disc": {
+                                "pixdims": [[1.0, 1.0, 1.0]],
+                            },
+                            "cont": {
+                                "pixdim_min": [1.0, 1.0, 1.0],
+                                "pixdim_max": [1.0, 1.0, 1.0],
+                                "isotropic": True,
+                                "distribution": "uniform",
+                            },
+                        }
+                    },
+                },
+            },
+        }
+    )
+
+    train_loader, _ = _get_dataloaders(cfg)
+    batch = next(iter(train_loader))
+
+    assert isinstance(train_loader.batch_sampler, SpacingAwareBatchSampler)
+    assert batch["index"].shape == (2,)
+    assert torch.equal(batch["spacing"], torch.ones(2, 3))
 
 
 @pytest.mark.parametrize(

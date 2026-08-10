@@ -9,7 +9,6 @@ padding:
 patching:
   count: 16
   strategy: adjacent # random_non_overlapping | adjacent
-  fill_mode: leave_empty # duplicate | leave_empty
 
 deformation_augmentation_joint:
   affine:
@@ -91,11 +90,9 @@ spacing:
         - [4.0, 4.0, 4.0]
         - [5.0, 5.0, 5.0]
         - [8.0, 8.0, 8.0]
-      group_equal: true
     cont:
       pixdim_min: [0.75, 0.75, 0.75]
       pixdim_max: [5.0, 5.0, 5.0]
-      group_equal: true
       isotropic: true
       distribution: log_uniform # uniform | log_uniform
   val:

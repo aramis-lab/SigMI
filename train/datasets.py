@@ -6,25 +6,25 @@ import numpy as np
 from omegaconf import OmegaConf
 
 from data.dataset import get_persistent_dataset
-from data.batch_transform import BatchTransformCompose, BatchTransformDataset
+from data.batch_transform import (
+    BatchTransformCompose,
+    BatchTransformDataset,
+    SpacingBatchTransformDataset,
+)
 from train.data_transforms import (
     AddDeformedNegativeCopiesB,
     AddAllNegativeIndicesB,
     AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
-    FillPatchGroupsB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     RandAugmentedJointd,
     RandDeformedNegativePaird,
     RandomNonOverlappingPatchesB,
+    PatchGroupB,
+    RequestedSpacingB,
     OriginalSpacingB,
-    SpacingB,
     FixedDiscreteSpacingGroupedB,
-    RandomSpacingB,
-    RandomSpacingGroupedB,
-    RandomContinuousSpacingB,
-    RandomContinuousSpacingGroupedB,
 )
 from train.ellipsoidal_masks import RandomEllipsoidalMaskingd
 
@@ -135,60 +135,6 @@ def _get_deformed_negative_transform(cfg, image_keys):
     )
 
 
-def _get_train_spacing_transform(cfg, image_keys):
-    spacing_cfg = cfg.data_pipeline.spacing.train
-    padding_mode = cfg.data_pipeline.padding.resampling_mode
-    if spacing_cfg.mode == "original":
-        return OriginalSpacingB(
-            keys=image_keys,
-            spacing_key="spacing",
-        )
-
-    if spacing_cfg.mode == "const":
-        return SpacingB(
-            keys=image_keys,
-            pixdim=OmegaConf.to_container(spacing_cfg.const.pixdim, resolve=True),
-            spacing_key="spacing",
-            padding_mode=padding_mode,
-            lazy=True,
-        )
-
-    if spacing_cfg.mode == "disc":
-        kwargs = {
-            "keys": image_keys,
-            "pixdim_choices": OmegaConf.to_container(
-                spacing_cfg.disc.pixdims, resolve=True
-            ),
-            "spacing_key": "spacing",
-            "padding_mode": padding_mode,
-            "lazy": True,
-        }
-        if spacing_cfg.disc.group_equal:
-            return RandomSpacingGroupedB(group_key="group_idx", **kwargs)
-        return RandomSpacingB(**kwargs)
-
-    if spacing_cfg.mode == "cont":
-        kwargs = {
-            "keys": image_keys,
-            "pixdim_min": OmegaConf.to_container(
-                spacing_cfg.cont.pixdim_min, resolve=True
-            ),
-            "pixdim_max": OmegaConf.to_container(
-                spacing_cfg.cont.pixdim_max, resolve=True
-            ),
-            "isotropic": spacing_cfg.cont.isotropic,
-            "distribution": spacing_cfg.cont.distribution,
-            "spacing_key": "spacing",
-            "padding_mode": padding_mode,
-            "lazy": True,
-        }
-        if spacing_cfg.cont.group_equal:
-            return RandomContinuousSpacingGroupedB(group_key="group_idx", **kwargs)
-        return RandomContinuousSpacingB(**kwargs)
-
-    raise ValueError(f"Unsupported train spacing mode: {spacing_cfg.mode}")
-
-
 def _train_non_spatial_aug_transforms(cfg, image_keys):
     """
     build image-only training augs with shared or per-image random draws.
@@ -274,20 +220,14 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
     assert (
         cfg.micro_batch_size % group_size == 0
     ), f"train batch_size must be divisible by group_size ({group_size})"
-    assert (
-        group_size % patch_count == 0
-    ), f"group_size must be divisible by patching.count ({patch_count})"
-    assert group_size >= 2 * patch_count, (
-        f"group_size must be at least twice patching.count ({patch_count}) "
-        "so every patch group contains at least two source volumes"
+    assert cfg.micro_batch_size == group_size, (
+        "training requires one patch group per microbatch"
     )
-    volume_group_size = group_size // patch_count
+    assert patch_count < group_size, (
+        "training requires at least two source volumes per patch group"
+    )
 
     # grouping and negative pair construction
-    add_group_idx = AddGroupIndexB(
-        key="group_idx",
-        group_size=volume_group_size,
-    )
     add_neg_indices = _get_negative_indices_transform(cfg)
     deformed_negative_cfg = cfg.data_pipeline.deformed_negative_pairs
     n_deformed_negative_copies = (
@@ -309,27 +249,31 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
         n_copies_per_positive=n_deformed_negative_copies,
     )
 
-    spacing = _get_train_spacing_transform(cfg, image_keys)
-    patching = _get_patch_transform(cfg, image_keys, count=patch_count)
-    if cfg.data_pipeline.patching.fill_mode == "duplicate":
-        fill_patches = FillPatchGroupsB(
-            group_key="group_idx",
-            target_group_size=group_size,
+    spacing_cfg = cfg.data_pipeline.spacing.train
+    if spacing_cfg.mode == "original":
+        spacing = OriginalSpacingB(
+            keys=image_keys,
+            request_key="requested_spacing",
+            spacing_key="spacing",
         )
-    elif cfg.data_pipeline.patching.fill_mode == "leave_empty":
-        fill_patches = None
     else:
-        raise ValueError(
-            f"Unsupported patch fill_mode: {cfg.data_pipeline.patching.fill_mode}"
+        spacing = RequestedSpacingB(
+            keys=image_keys,
+            request_key="requested_spacing",
+            spacing_key="spacing",
+            padding_mode=cfg.data_pipeline.padding.resampling_mode,
+            lazy=True,
         )
+    patching = _get_patch_transform(cfg, image_keys, count=patch_count)
+    patching = PatchGroupB(
+        patch_transform=patching,
+        target_group_size=group_size,
+    )
 
     batch = [
-        add_group_idx,
         spacing,
         patching,
     ]
-    if fill_patches is not None:
-        batch.append(fill_patches)
     batch.extend(
         [
             add_neg_indices,
@@ -450,13 +394,17 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
         )
     )
 
-    train_ds = BatchTransformDataset(
-        base_dataset=base_ds,
-        pre_transform=None,
-        batch_transform=BatchTransformCompose(batch),
-        post_transform=mT.Compose(post, lazy=None),
-        scipy_lazy=cfg.data.backend.scipy_lazy,
-        resolve_io=cfg.data.backend.resolve_io,
+    dataset_kwargs = {
+        "base_dataset": base_ds,
+        "pre_transform": None,
+        "batch_transform": BatchTransformCompose(batch),
+        "post_transform": mT.Compose(post, lazy=None),
+        "scipy_lazy": cfg.data.backend.scipy_lazy,
+        "resolve_io": cfg.data.backend.resolve_io,
+    }
+    train_ds = SpacingBatchTransformDataset(
+        **dataset_kwargs,
+        spacing_request_key="requested_spacing",
     )
     return train_ds
 

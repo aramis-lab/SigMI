@@ -20,6 +20,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import numpy as np
+import nibabel as nib
 import pytest
 import torch
 import monai.transforms as mT
@@ -34,12 +35,19 @@ from torchdata.stateful_dataloader import StatefulDataLoader
 from monai_npy.backend import ScipyLazyBackend
 from monai_npy.dataset import MemmappedPersistentDataset
 from tests.conftest import make_metatensor
-from data.batch_transform import BatchTransformDataset
+from data.batch_transform import (
+    BatchTransformDataset,
+    SpacingBatchIndex,
+    SpacingBatchTransformDataset,
+)
 from data.dataset import (
     _dataset_rows,
     _modality_dataset_rows,
+    _sampling_geometry,
     create_metadata,
     ensure_metadata,
+    ensure_sampling_geometry,
+    get_sampling_geometries,
     get_persistent_dataset,
 )
 from eval.datasets import get_cbr_dataset, get_km_dataset
@@ -50,19 +58,25 @@ from train.data_transforms import (
     AddAllNegativeIndicesB,
     AdjacentPatchesB,
     AddDerangedNegativeIndicesB,
-    FillPatchGroupsB,
     AddGroupIndexB,
     AddRandomNegativeIndicesB,
     FixedDiscreteSpacingGroupedB,
     OriginalSpacingB,
     OneSidedDeformationParams,
-    RandomContinuousSpacingGroupedB,
     RandomNonOverlappingPatchesB,
+    PatchGroupB,
+    RequestedSpacingB,
     RandAugmentedJointd,
     RandDeformedNegativePaird,
     RandOneSidedPairDeformationd,
-    SpacingB,
     _sampled_grid,
+)
+from train.spacing_batch_sampler import (
+    SpacingAwareBatchSampler,
+    original_patch_capacity,
+    original_spacing,
+    patch_capacity,
+    resampled_spatial_shape,
 )
 from data.wrappers import RepeatedDataset, VariantDataset
 
@@ -619,7 +633,6 @@ def _minimal_cfg(scipy_lazy: bool):
                     "patching": {
                         "count": 2,
                         "strategy": "random_non_overlapping",
-                        "fill_mode": "leave_empty",
                     },
                     "neg_construction": {
                         "mode": "random",
@@ -632,11 +645,9 @@ def _minimal_cfg(scipy_lazy: bool):
                             "mode": "const",
                             "const": {"pixdim": [2.0, 2.0, 2.0]},
                             "disc": {
-                                "group_equal": False,
                                 "pixdims": [[1.0, 1.0, 1.0]],
                             },
                             "cont": {
-                                "group_equal": True,
                                 "isotropic": True,
                                 "pixdim_min": [0.75, 0.75, 0.75],
                                 "pixdim_max": [5.0, 5.0, 5.0],
@@ -812,9 +823,6 @@ def _minimal_cfg(scipy_lazy: bool):
                 "micro_batch_size": 4,
                 "effective_val_batch_size": 4,
                 "val_patches_per_volume": 2,
-                "train_loader_kwargs": {
-                    "batch_size": 2,
-                },
                 "val_loader_kwargs": {
                     "batch_size": 2,
                 },
@@ -1224,6 +1232,82 @@ def test_fixed_metadata_is_loaded_without_generation(tmp_path, monkeypatch):
     assert ensure_metadata(cfg, seed=42) == expected
 
 
+def test_sampling_geometry_is_added_once_to_existing_generated_metadata(tmp_path):
+    image_path = tmp_path / "sample.nii.gz"
+    affine = np.diag([1.5, 2.0, 2.5, 1.0])
+    nib.save(nib.Nifti1Image(np.zeros((8, 9, 10)), affine), image_path)
+    metadata_path = tmp_path / "metadata.json"
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "categories": {
+                    "default": {
+                        "splits": {
+                            "train": {
+                                "samples": [
+                                    {
+                                        "id": 0,
+                                        "orig_id": "sample",
+                                        "category": "default",
+                                        "modality_relfiles": {"c1": image_path.name},
+                                    }
+                                ]
+                            },
+                            "val": {"samples": []},
+                            "test": {"samples": []},
+                        }
+                    }
+                }
+            }
+        )
+    )
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "metadata": {
+                "file": str(metadata_path),
+                "generate": True,
+                "force_overwrite": False,
+            },
+        }
+    )
+
+    metadata = ensure_sampling_geometry(cfg, seed=0)
+    geometry = metadata["categories"]["default"]["splits"]["train"][
+        "samples"
+    ][0]["sampling_geometry"]
+
+    assert geometry["spatial_size"] == [8, 9, 10]
+    np.testing.assert_array_equal(geometry["affine"], affine)
+    assert ensure_sampling_geometry(cfg, seed=0) == metadata
+
+
+def test_sampling_geometry_matches_persistent_ras_orientation(tmp_path):
+    image_path = tmp_path / "permuted.nii.gz"
+    affine = np.asarray(
+        [
+            [0.0, -2.0, 0.0, 16.0],
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 3.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
+    nib.save(nib.Nifti1Image(np.zeros((8, 9, 10)), affine), image_path)
+
+    geometry = _sampling_geometry(image_path)
+    sample = mT.Compose(
+        [
+            mT.LoadImaged(["c1"]),
+            mT.EnsureChannelFirstd(["c1"]),
+            mT.EnsureTyped(["c1"], track_meta=True),
+            mT.Orientationd(["c1"], axcodes="RAS"),
+        ]
+    )({"c1": image_path})
+
+    assert geometry["spatial_size"] == list(sample["c1"].shape[1:])
+    np.testing.assert_allclose(geometry["affine"], sample["c1"].affine.numpy())
+
+
 def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypatch):
     root = tmp_path / "NIfTI-files"
     unstripped_root = root / "images_structural_unstripped"
@@ -1238,10 +1322,8 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
         for modality in ("T1", "T2", "T1GD", "FLAIR"):
             (brain_dir / f"{scan_id}_{modality}.nii.gz").write_text("")
 
-    class DummyImage:
-        shape = (8, 9, 10)
-
-    monkeypatch.setattr("data.dataset.nib.load", lambda path: DummyImage())
+    dummy_image = nib.Nifti1Image(np.zeros((8, 9, 10)), np.eye(4))
+    monkeypatch.setattr("data.dataset.nib.load", lambda path: dummy_image)
     metadata_path = tmp_path / "upenn-gbm.json"
     cfg = OmegaConf.create(
         {
@@ -1326,10 +1408,8 @@ def test_variant_metadata_keeps_variants_in_the_same_subject_split(
             (subject_dir / f"{subject}-{variant}_{modality}.nii.gz").write_text("")
             (subject_dir / f"{subject}-{variant}_0.3.nii.gz").write_text("")
 
-    class DummyImage:
-        shape = (8, 9, 10)
-
-    monkeypatch.setattr("data.dataset.nib.load", lambda path: DummyImage())
+    dummy_image = nib.Nifti1Image(np.zeros((8, 9, 10)), np.eye(4))
+    monkeypatch.setattr("data.dataset.nib.load", lambda path: dummy_image)
     cfg = OmegaConf.create(
         {
             "root_dir": str(tmp_path),
@@ -1815,7 +1895,7 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     spacing = next(
         transform
         for transform in ds.batch_transform.transforms
-        if isinstance(transform, SpacingB)
+        if isinstance(transform, RequestedSpacingB)
     )
     assert spacing.padding_mode == "zeros"
 
@@ -1974,23 +2054,28 @@ def test_train_collate_materializes_deformed_negative_copies(
     )
     source_batch = [
         {
-            "c1": make_metatensor((1, 16, 16, 16)),
-            "c2": make_metatensor((1, 16, 16, 16)),
+            "c1": make_metatensor((1, 32, 32, 32)),
+            "c2": make_metatensor((1, 32, 32, 32)),
+            "requested_spacing": (2.0, 2.0, 2.0),
         }
         for _ in range(2)
     ]
 
     batch = ds.get_collate_fn()(source_batch)
 
-    assert batch["c1"].shape[0] == 4
+    assert batch["c1"].shape[0] == 8
     assert batch["is_positive_pair"].tolist() == [
         True,
         True,
+        True,
+        True,
+        False,
+        False,
         False,
         False,
     ]
-    assert torch.all(batch["deform_sigma"][:2] == 0.0)
-    assert torch.all(batch["deform_sigma"][2:] > 0.0)
+    assert torch.all(batch["deform_sigma"][:4] == 0.0)
+    assert torch.all(batch["deform_sigma"][4:] > 0.0)
 
 
 def test_train_collate_applies_masking_after_per_sample_transforms(
@@ -2013,17 +2098,18 @@ def test_train_collate_applies_masking_after_per_sample_transforms(
     )
     source_batch = [
         {
-            "c1": make_metatensor((1, 16, 16, 16)),
-            "c2": make_metatensor((1, 16, 16, 16)),
+            "c1": make_metatensor((1, 32, 32, 32)),
+            "c2": make_metatensor((1, 32, 32, 32)),
+            "requested_spacing": (2.0, 2.0, 2.0),
         }
         for _ in range(2)
     ]
 
     batch = ds.get_collate_fn()(source_batch)
 
-    assert batch["c1"].shape == (2, 1, 8, 8, 8)
-    assert batch["mask_scenario"].tolist() == [0, 0]
-    assert batch["mask_applied_to"].tolist() == [3, 3]
+    assert batch["c1"].shape == (4, 1, 8, 8, 8)
+    assert batch["mask_scenario"].tolist() == [0, 0, 0, 0]
+    assert batch["mask_applied_to"].tolist() == [3, 3, 3, 3]
     assert torch.all(batch["mask_valid_fraction_c1"] < 1.0)
     assert torch.equal(
         batch["mask_valid_fraction_c1"],
@@ -2437,10 +2523,12 @@ def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
         group_size=cfg.train.data_pipeline.grouping.group_size,
     )
 
-    assert any(
-        isinstance(transform, AdjacentPatchesB)
+    patch_group = next(
+        transform
         for transform in ds.batch_transform.transforms
+        if isinstance(transform, PatchGroupB)
     )
+    assert isinstance(patch_group.patch_transform, AdjacentPatchesB)
 
 
 @pytest.mark.parametrize("scipy_lazy", [False, True])
@@ -2504,7 +2592,7 @@ def test_val_ds_samples_adjacent_patches_before_negative_construction(
     assert spacing.padding_mode == "zeros"
 
 
-def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
+def test_train_ds_applies_sampler_requested_spacing(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
     cfg.train.data_pipeline.spacing.train.mode = "cont"
     metadata_path = _write_dummy_metadata(tmp_path)
@@ -2520,22 +2608,23 @@ def test_train_ds_continuous_spacing_is_grouped(tmp_path, monkeypatch):
     spacing = next(
         transform
         for transform in ds.batch_transform.transforms
-        if isinstance(transform, RandomContinuousSpacingGroupedB)
+        if isinstance(transform, RequestedSpacingB)
     )
-    spacing.set_random_state(seed=0)
     batch = [
-        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": 0},
-        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": 0},
-        {"c1": make_metatensor(), "c2": make_metatensor(), "group_idx": 1},
+        {
+            "c1": make_metatensor(),
+            "c2": make_metatensor(),
+            "requested_spacing": (1.75, 1.75, 1.75),
+        }
+        for _ in range(3)
     ]
 
     batch = spacing(batch)
 
-    assert torch.equal(batch[0]["spacing"], batch[1]["spacing"])
-    assert not torch.equal(batch[0]["spacing"], batch[2]["spacing"])
-    assert torch.all(batch[0]["spacing"] >= 0.75)
-    assert torch.all(batch[0]["spacing"] <= 5.0)
-    assert torch.unique(batch[0]["spacing"]).numel() == 1
+    assert all(
+        torch.equal(sample["spacing"], torch.tensor([1.75, 1.75, 1.75]))
+        for sample in batch
+    )
 
 
 def test_train_ds_original_spacing_is_unchanged(tmp_path, monkeypatch):
@@ -2558,7 +2647,13 @@ def test_train_ds_original_spacing_is_unchanged(tmp_path, monkeypatch):
     )
     c1 = make_metatensor(spacing=(0.8, 1.2, 2.5))
     c2 = make_metatensor(spacing=(0.8, 1.2, 2.5))
-    batch = [{"c1": c1, "c2": c2}]
+    batch = [
+        {
+            "c1": c1,
+            "c2": c2,
+            "requested_spacing": (0.8, 1.2, 2.5),
+        }
+    ]
 
     transformed = spacing(batch)
 
@@ -2569,29 +2664,6 @@ def test_train_ds_original_spacing_is_unchanged(tmp_path, monkeypatch):
     )
     assert not transformed[0]["c1"].pending_operations
     assert not transformed[0]["c2"].pending_operations
-
-
-def test_continuous_spacing_log_uniform_samples_in_log_space():
-    transform = RandomContinuousSpacingGroupedB(
-        keys=["c1"],
-        group_key="group_idx",
-        pixdim_min=[0.75, 0.75, 0.75],
-        pixdim_max=[5.0, 5.0, 5.0],
-        spacing_key="spacing",
-        isotropic=True,
-        distribution="log_uniform",
-        padding_mode="zeros",
-        lazy=True,
-    )
-    transform.set_random_state(seed=0)
-    batch = [{"c1": make_metatensor(), "group_idx": 0}]
-
-    sampled = transform(batch)[0]["spacing"][0]
-    expected = np.exp(
-        np.random.RandomState(0).uniform(np.log(0.75), np.log(5.0))
-    )
-
-    torch.testing.assert_close(sampled, torch.tensor(expected, dtype=torch.float32))
 
 
 def test_val_ds_discrete_spacing_assignment_is_grouped(tmp_path, monkeypatch):
@@ -2637,7 +2709,6 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     cfg = _minimal_cfg(scipy_lazy=False)
     cfg.train.data_pipeline.grouping.group_size = -1
     cfg.train.micro_batch_size = 64
-    cfg.train.train_loader_kwargs.batch_size = 32
     cfg.train.effective_val_batch_size = 16
     cfg.train.val_loader_kwargs.batch_size = 8
     metadata_path = _write_dummy_metadata(tmp_path)
@@ -2658,24 +2729,25 @@ def test_group_size_minus_one_uses_each_loader_batch_size(tmp_path, monkeypatch)
     train_group = next(
         transform
         for transform in train_ds.batch_transform.transforms
-        if isinstance(transform, AddGroupIndexB)
+        if isinstance(transform, PatchGroupB)
     )
     val_group = next(
         transform
         for transform in val_ds.batch_transform.transforms
         if isinstance(transform, AddGroupIndexB)
     )
-    assert train_group.group_size == 32
+    assert train_group.target_group_size == 64
+    assert train_group.group_key == "group_idx"
     assert val_group.group_size == 8
 
 
 def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.grouping.group_size = cfg.train.data_pipeline.patching.count
+    cfg.train.data_pipeline.patching.count = cfg.train.micro_batch_size
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
-    with pytest.raises(AssertionError, match="at least twice patching.count"):
+    with pytest.raises(AssertionError, match="at least two source volumes"):
         get_train_ds(
             cfg=_training_cfg(cfg),
             seed=cfg.seed,
@@ -2684,6 +2756,54 @@ def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypa
         )
 
 
+def test_train_ds_wires_single_fixed_patch_group(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    ds = get_train_ds(
+        cfg=_training_cfg(cfg),
+        seed=cfg.seed,
+        split="train",
+        group_size=cfg.train.data_pipeline.grouping.group_size,
+    )
+
+    patch_group_transform = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, PatchGroupB)
+    )
+    batch = [
+        {
+            "c1": make_metatensor((1, 16, 16, 16)),
+            "c2": make_metatensor((1, 16, 16, 16)),
+            "requested_spacing": (2.0, 2.0, 2.0),
+        }
+        for _ in range(4)
+    ]
+
+    transformed = ds.batch_transform(batch)
+
+    assert patch_group_transform.target_group_size == 4
+    assert patch_group_transform.group_key == "group_idx"
+    assert len(transformed) == 4
+    assert {sample["group_idx"] for sample in transformed} == {0}
+    assert {sample["source_volume_count"] for sample in transformed} == {4}
+
+
+def test_train_ds_patch_group_requires_two_source_volumes(tmp_path, monkeypatch):
+    cfg = _minimal_cfg(scipy_lazy=False)
+    cfg.train.data_pipeline.patching.count = 4
+    metadata_path = _write_dummy_metadata(tmp_path)
+    _stub_base_ds(monkeypatch)
+
+    with pytest.raises(AssertionError, match="at least two source volumes"):
+        get_train_ds(
+            cfg=_training_cfg(cfg),
+            seed=cfg.seed,
+            split="train",
+            group_size=cfg.train.data_pipeline.grouping.group_size,
+        )
 def test_train_and_val_ds_can_use_all_negative_construction(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
     cfg.train.data_pipeline.neg_construction.mode = "all"
@@ -2769,14 +2889,15 @@ def _make_batch_transform_dataset():
                     (1, 16, 16, 16), rng=np.random.default_rng(i + 10)
                 ),
                 "id": i,
+                "requested_spacing": (1.0, 1.0, 1.0),
             }
         )
 
     batch_transforms = [
         AddGroupIndexB(key="group_idx", group_size=1),
-        SpacingB(
+        RequestedSpacingB(
             keys=["c1", "c2"],
-            pixdim=[1.0, 1.0, 1.0],
+            request_key="requested_spacing",
             spacing_key="spacing",
             padding_mode="zeros",
         ),
@@ -2824,6 +2945,237 @@ def _make_batch_transform_loader(num_workers, persistent_workers=False):
     )
 
 
+def _make_spacing_sampler(generator_seed=0):
+    geometries = [
+        {
+            "spatial_size": [size, size, size],
+            "affine": np.eye(4).tolist(),
+        }
+        for size in [64] * 10 + [32] * 10
+    ]
+    return SpacingAwareBatchSampler(
+        geometries=geometries,
+        spacing_mode="const",
+        const_spacing=[2.0, 2.0, 2.0],
+        discrete_spacings=[[2.0, 2.0, 2.0]],
+        continuous_spacing_min=[2.0, 2.0, 2.0],
+        continuous_spacing_max=[2.0, 2.0, 2.0],
+        continuous_isotropic=True,
+        continuous_distribution="uniform",
+        patch_size=[16, 16, 16],
+        patch_count=8,
+        target_patch_count=16,
+        generator=torch.Generator().manual_seed(generator_seed),
+    )
+
+
+def test_spacing_sampler_uses_exact_monai_shape_and_volume_capacity():
+    geometry = {
+        "spatial_size": [64, 64, 64],
+        "affine": np.eye(4).tolist(),
+    }
+
+    assert resampled_spatial_shape(geometry, spacing=[2.0, 2.0, 2.0]) == (
+        32,
+        32,
+        32,
+    )
+    assert patch_capacity(
+        geometry,
+        spacing=[2.0, 2.0, 2.0],
+        patch_size=[16, 16, 16],
+        patch_count=16,
+    ) == 8
+
+
+def test_spacing_sampler_plans_original_resolution_without_resampling():
+    geometry = {
+        "spatial_size": [64, 64, 64],
+        "affine": np.diag([0.8, 1.2, 2.5, 1.0]).tolist(),
+    }
+    sampler = SpacingAwareBatchSampler(
+        geometries=[geometry] * 4,
+        spacing_mode="original",
+        const_spacing=[2.0, 2.0, 2.0],
+        discrete_spacings=[[2.0, 2.0, 2.0]],
+        continuous_spacing_min=[0.75, 0.75, 0.75],
+        continuous_spacing_max=[5.0, 5.0, 5.0],
+        continuous_isotropic=True,
+        continuous_distribution="uniform",
+        patch_size=[16, 16, 16],
+        patch_count=8,
+        target_patch_count=16,
+        generator=torch.Generator().manual_seed(0),
+    )
+    batches = list(sampler)
+
+    assert original_spacing(geometry) == pytest.approx((0.8, 1.2, 2.5))
+    assert original_patch_capacity(geometry, [16, 16, 16], 8) == 8
+    assert len(batches) == 2
+    assert all(len(batch) == 2 for batch in batches)
+    assert all(
+        request.spacing == pytest.approx((0.8, 1.2, 2.5))
+        for batch in batches
+        for request in batch
+    )
+
+
+def test_spacing_sampler_plans_minimal_complete_variable_source_batches():
+    sampler = _make_spacing_sampler()
+    batches = list(sampler)
+    visited_indices = []
+
+    assert len(batches) == len(sampler)
+    assert len({len(batch) for batch in batches}) > 1
+    for batch in batches:
+        spacings = {request.spacing for request in batch}
+        assert spacings == {(2.0, 2.0, 2.0)}
+        capacities = [
+            patch_capacity(
+                sampler.geometries[request.index],
+                request.spacing,
+                sampler.patch_size,
+                sampler.patch_count,
+            )
+            for request in batch
+        ]
+        assert sum(capacities) >= sampler.target_patch_count
+        assert sum(capacities[:-1]) < sampler.target_patch_count
+        visited_indices.extend(request.index for request in batch)
+
+    assert len(visited_indices) == len(set(visited_indices))
+
+
+def test_spacing_sampler_draws_one_uniform_isotropic_spacing_per_batch():
+    sampler = SpacingAwareBatchSampler(
+        geometries=[
+            {
+                "spatial_size": [160, 160, 160],
+                "affine": np.eye(4).tolist(),
+            }
+            for _ in range(40)
+        ],
+        spacing_mode="cont",
+        const_spacing=[2.0, 2.0, 2.0],
+        discrete_spacings=[[2.0, 2.0, 2.0]],
+        continuous_spacing_min=[0.75, 0.75, 0.75],
+        continuous_spacing_max=[5.0, 5.0, 5.0],
+        continuous_isotropic=True,
+        continuous_distribution="uniform",
+        patch_size=[32, 32, 32],
+        patch_count=4,
+        target_patch_count=8,
+        generator=torch.Generator().manual_seed(4),
+    )
+    batches = list(sampler)
+    sampled_spacings = []
+
+    for batch in batches:
+        assert len({request.spacing for request in batch}) == 1
+        spacing = batch[0].spacing
+        assert spacing[0] == spacing[1] == spacing[2]
+        assert 0.75 <= spacing[0] <= 5.0
+        sampled_spacings.append(spacing)
+
+    assert len(set(sampled_spacings)) > 1
+
+
+def test_spacing_sampler_iterator_state_restores_remaining_batches_and_next_epoch():
+    first_sampler = _make_spacing_sampler(generator_seed=12)
+    first_iterator = iter(first_sampler)
+    next(first_iterator)
+    next(first_iterator)
+    state = first_iterator.state_dict()
+    expected_remaining = list(first_iterator)
+
+    restored_sampler = _make_spacing_sampler(generator_seed=999)
+    restored_iterator = iter(restored_sampler)
+    restored_iterator.load_state_dict(state)
+    actual_remaining = list(restored_iterator)
+
+    assert actual_remaining == expected_remaining
+    assert list(restored_sampler) == list(first_sampler)
+
+
+def _make_adaptive_batch_transform_loader(num_workers, persistent_workers):
+    base = [
+        {
+            "c1": make_metatensor(
+                (1, 16, 16, 16), rng=np.random.default_rng(i)
+            ),
+            "c2": make_metatensor(
+                (1, 16, 16, 16), rng=np.random.default_rng(i + 20)
+            ),
+            "id": i,
+        }
+        for i in range(12)
+    ]
+    batch_transforms = [
+        RequestedSpacingB(
+            keys=["c1", "c2"],
+            request_key="requested_spacing",
+            spacing_key="spacing",
+            padding_mode="zeros",
+            lazy=True,
+        ),
+        PatchGroupB(
+            patch_transform=RandomNonOverlappingPatchesB(
+                keys=["c1", "c2"],
+                patch_size=[8, 8, 8],
+                count=2,
+                lazy=True,
+            ),
+            target_group_size=4,
+        ),
+        AddAllNegativeIndicesB(key="neg_indices", group_key="group_idx"),
+    ]
+    post_transforms = [
+        mT.ResizeWithPadOrCropd(
+            keys=["c1", "c2"],
+            spatial_size=[8, 8, 8],
+            lazy=True,
+        ),
+        mT.EnsureTyped(["c1", "c2"], track_meta=False),
+    ]
+    ds = SpacingBatchTransformDataset(
+        base_dataset=_ListBaseDataset(base),
+        pre_transform=None,
+        batch_transform=mT.Compose(batch_transforms, map_items=False, lazy=None),
+        post_transform=mT.Compose(post_transforms, lazy=None),
+        scipy_lazy=False,
+        resolve_io="slab",
+        spacing_request_key="requested_spacing",
+    )
+    sampler = SpacingAwareBatchSampler(
+        geometries=[
+            {
+                "spatial_size": [16, 16, 16],
+                "affine": np.eye(4).tolist(),
+            }
+            for _ in base
+        ],
+        spacing_mode="const",
+        const_spacing=[1.0, 1.0, 1.0],
+        discrete_spacings=[[1.0, 1.0, 1.0]],
+        continuous_spacing_min=[1.0, 1.0, 1.0],
+        continuous_spacing_max=[1.0, 1.0, 1.0],
+        continuous_isotropic=True,
+        continuous_distribution="uniform",
+        patch_size=[8, 8, 8],
+        patch_count=2,
+        target_patch_count=4,
+        generator=torch.Generator().manual_seed(0),
+    )
+    return StatefulDataLoader(
+        ds,
+        batch_sampler=sampler,
+        collate_fn=ds.get_collate_fn(),
+        num_workers=num_workers,
+        persistent_workers=persistent_workers,
+        pin_memory=False,
+    )
+
+
 class TestBatchTransformDataLoader:
     @pytest.mark.parametrize("num_workers", [0, 2])
     def test_final_batch_schema_and_resolved_tensors(self, num_workers):
@@ -2844,6 +3196,52 @@ class TestBatchTransformDataLoader:
 
         assert batch["c1"].shape == (4, 1, 8, 8, 8)
         assert torch.all((batch["neg_indices"] >= 0) & (batch["neg_indices"] < 4))
+
+    @pytest.mark.parametrize("num_workers", [0, 2])
+    def test_adaptive_batches_return_fixed_groups_across_worker_counts(
+        self,
+        num_workers,
+    ):
+        loader = _make_adaptive_batch_transform_loader(
+            num_workers=num_workers,
+            persistent_workers=num_workers > 0,
+        )
+
+        for _ in range(2):
+            batches = list(loader)
+            assert len(batches) == 6
+            for batch in batches:
+                assert batch["c1"].shape == (4, 1, 8, 8, 8)
+                assert batch["c2"].shape == (4, 1, 8, 8, 8)
+                assert batch["id"].unique().numel() == 2
+                assert torch.equal(
+                    batch["source_volume_count"], torch.full((4,), 2)
+                )
+                assert batch["neg_indices"].shape == (4, 3)
+
+    @pytest.mark.parametrize("num_workers", [0, 2])
+    def test_adaptive_loader_restores_spacing_batch_sampler_position(
+        self,
+        num_workers,
+    ):
+        loader = _make_adaptive_batch_transform_loader(
+            num_workers=num_workers,
+            persistent_workers=num_workers > 0,
+        )
+        iterator = iter(loader)
+        next(iterator)
+        next(iterator)
+        state = loader.state_dict()
+        expected_ids = [batch["id"].tolist() for batch in iterator]
+
+        restored = _make_adaptive_batch_transform_loader(
+            num_workers=num_workers,
+            persistent_workers=num_workers > 0,
+        )
+        restored.load_state_dict(state)
+        actual_ids = [batch["id"].tolist() for batch in restored]
+
+        assert actual_ids == expected_ids
 
 
 def _boxes_from_locations(locations, patch_size):
@@ -2905,6 +3303,54 @@ def test_sample_patches_keeps_volume_patches_in_same_group():
     assert len(flattened) == 4
     assert [sample["patch_id"] for sample in flattened] == [0, 1, 0, 1]
     assert [sample["group_idx"] for sample in flattened] == [0, 0, 1, 1]
+
+
+def test_patch_group_consumes_the_planned_source_volumes():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, size, size, size)),
+            "volume_id": volume_id,
+        }
+        for volume_id, size in enumerate([16, 8, 8])
+    ]
+    transform = PatchGroupB(
+        patch_transform=RandomNonOverlappingPatchesB(
+            keys=["c1"],
+            patch_size=[8, 8, 8],
+            count=4,
+            lazy=True,
+        ),
+        target_group_size=6,
+    )
+    transform.set_random_state(seed=0)
+
+    flattened = transform(batch_list)
+
+    assert len(flattened) == 6
+    assert [sample["volume_id"] for sample in flattened] == [0, 0, 0, 0, 1, 2]
+    assert {sample["group_idx"] for sample in flattened} == {0}
+    assert {sample["source_volume_count"] for sample in flattened} == {3}
+
+
+def test_patch_group_fails_when_planned_batch_cannot_fill_target():
+    batch_list = [
+        {
+            "c1": make_metatensor((1, 8, 8, 8)),
+        }
+        for _ in range(3)
+    ]
+    transform = PatchGroupB(
+        patch_transform=RandomNonOverlappingPatchesB(
+            keys=["c1"],
+            patch_size=[8, 8, 8],
+            count=2,
+            lazy=True,
+        ),
+        target_group_size=4,
+    )
+
+    with pytest.raises(AssertionError, match="produced 3 patches"):
+        transform(batch_list)
 
 
 def test_many_patches_from_two_volumes_give_balanced_negative_sources():
@@ -3034,97 +3480,6 @@ def test_sample_patches_undersized_shape_caps_count_at_one():
     flattened = transform(batch_list)
 
     assert len(flattened) == 1
-
-
-def test_sample_patches_dynamic_count_can_leave_empty_group_slots():
-    batch_list = [
-        {
-            "c1": make_metatensor((1, 8, 8, 8)),
-            "group_idx": 0,
-            "spacing": torch.tensor([4.0, 4.0, 4.0]),
-        }
-    ]
-    transform = RandomNonOverlappingPatchesB(
-        keys=["c1"],
-        patch_size=[8, 8, 8],
-        count=2,
-        lazy=True,
-    )
-    transform.set_random_state(seed=0)
-
-    flattened = transform(batch_list)
-
-    assert len(flattened) == 1
-    assert flattened[0]["patch_id"] == 0
-
-
-def test_two_low_capacity_volumes_still_form_valid_negative_group():
-    batch_list = [
-        {
-            "c1": make_metatensor((1, 8, 8, 8)),
-            "group_idx": 0,
-        }
-        for _ in range(2)
-    ]
-    patch_transform = RandomNonOverlappingPatchesB(
-        keys=["c1"],
-        patch_size=[8, 8, 8],
-        count=16,
-        lazy=True,
-    )
-    add_negatives = AddAllNegativeIndicesB(
-        key="neg_indices",
-        group_key="group_idx",
-    )
-
-    flattened = add_negatives(patch_transform(batch_list))
-
-    assert len(flattened) == 2
-    assert torch.stack([sample["neg_indices"] for sample in flattened]).tolist() == [
-        [1],
-        [0],
-    ]
-
-
-def test_fill_patch_groups_duplicates_to_target_group_size():
-    batch_list = [
-        {
-            "c1": make_metatensor((1, 8, 8, 8)),
-            "group_idx": 0,
-            "spacing": torch.tensor([4.0, 4.0, 4.0]),
-        }
-    ]
-    patch_transform = RandomNonOverlappingPatchesB(
-        keys=["c1"],
-        patch_size=[8, 8, 8],
-        count=2,
-        lazy=True,
-    )
-    patch_transform.set_random_state(seed=0)
-    fill_transform = FillPatchGroupsB(
-        group_key="group_idx",
-        target_group_size=4,
-    )
-
-    flattened = fill_transform(patch_transform(batch_list))
-
-    assert len(flattened) == 4
-    assert [sample["patch_id"] for sample in flattened] == [0, 1, 2, 3]
-    assert flattened[0]["c1"] is not flattened[1]["c1"]
-    assert (
-        flattened[0]["c1"].as_tensor().data_ptr()
-        == flattened[1]["c1"].as_tensor().data_ptr()
-    )
-    assert flattened[0]["patch_location"].tolist() == flattened[1]["patch_location"].tolist()
-    flattened[0]["c1"].push_pending_operation(
-        {
-            "class": "test",
-            "lazy_shape": (8, 8, 8),
-            "lazy_affine": torch.eye(4, dtype=torch.float64),
-        }
-    )
-    assert len(flattened[0]["c1"].pending_operations) == 2
-    assert len(flattened[1]["c1"].pending_operations) == 1
 
 
 def test_sample_patches_uses_same_location_for_modalities():

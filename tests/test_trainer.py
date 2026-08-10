@@ -97,7 +97,6 @@ def _trainer_cfg(
                 "effective_train_batch_size": 2,
                 "micro_batch_size": 2,
                 "train_loader_kwargs": {
-                    "batch_size": 2,
                 },
                 "trainer_kwargs": {
                     "accumulate_grad_batches": 1,
@@ -455,6 +454,7 @@ def test_training_step_logs_raw_loss_and_returns_sample_weighted_loss():
         "neg_indices": torch.tensor([[1], [0]]),
         "group_idx": torch.tensor([0, 0]),
         "is_positive_pair": torch.tensor([True, True]),
+        "source_volume_count": torch.tensor([2, 2]),
     }
 
     optimization_loss = trainer.training_step(batch=batch, batch_idx=0)
@@ -463,6 +463,7 @@ def test_training_step_logs_raw_loss_and_returns_sample_weighted_loss():
     torch.testing.assert_close(logged["train/optimization_loss"], optimization_loss)
     assert "train/bce_loss_per_pair" in logged
     assert logged["train/micro_batch_size"] == 2.0
+    assert logged["train/source_volume_count"] == 2.0
 
 
 def test_validation_progress_bar_shows_auroc_instead_of_bce_loss():
