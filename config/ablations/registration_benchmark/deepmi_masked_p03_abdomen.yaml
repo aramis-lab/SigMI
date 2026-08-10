@@ -3,7 +3,7 @@
 # ROI-aware abdomen registration using the p=0.3 masked-training checkpoint.
 defaults:
   - override /eval/registration/metric: deepmi
-  - override /eval/registration/solver: locor_nocoarse
+  - override /eval/registration/solver: locor
 
 eval:
   registration:
