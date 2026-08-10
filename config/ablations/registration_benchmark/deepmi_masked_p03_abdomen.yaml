@@ -1,0 +1,17 @@
+# @package _global_
+
+# ROI-aware abdomen registration using the p=0.3 masked-training checkpoint.
+defaults:
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: locor_nocoarse
+
+eval:
+  registration:
+    solver:
+      use_masks: true
+    metric:
+      minimum_mask_fraction: 0.25
+  target:
+    run_id: 20260809_011005_siglip_train_aug_masking_p03
+    checkpoint_glob: "last-*.ckpt"
+    hydra_run_dir: ${eval.target.hydra_multirun_dir}/0_${eval.target.run_id}

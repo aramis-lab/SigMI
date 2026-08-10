@@ -85,6 +85,29 @@ def test_learn2reg_anatomix_benchmark_gets_dataset_selection_from_command():
     assert list(cfg.eval.registration.dataset.transform_types) == ["provided"]
 
 
+def test_masked_deepmi_abdomen_profile_uses_roi_masks_and_new_checkpoint():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "+ablations/registration_benchmark=deepmi_masked_p03_abdomen",
+                "eval.split=test",
+                "eval.registration.dataset.transform_types=[provided]",
+            ],
+        )
+
+    assert cfg.eval.registration.data.name == "learn2reg-abdomen-mrct-2021"
+    assert cfg.eval.registration.metric.name == "deepmi"
+    assert cfg.eval.registration.metric.minimum_mask_fraction == 0.25
+    assert cfg.eval.registration.solver.name == "locor"
+    assert cfg.eval.registration.solver.use_masks is True
+    assert len(cfg.eval.registration.solver.dense_stages) == 3
+    assert cfg.eval.target.run_id == "20260809_011005_siglip_train_aug_masking_p03"
+    assert cfg.eval.target.checkpoint_glob == "last-*.ckpt"
+
+
 def test_learn2reg_registration_dataset_resolves_fixed_pair_annotations(
     tmp_path,
 ):

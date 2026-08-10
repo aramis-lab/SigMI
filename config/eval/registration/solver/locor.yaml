@@ -1,4 +1,5 @@
 name: locor
+use_masks: false
 visualization_step_indices: [79, 159, 239, 279, 319, 359]
 learning_rate_multiplier: 1.0
 bidirectional_for_symmetric_metrics: false # if false the effective influence of the regularization term is doubled for symmetric metrics

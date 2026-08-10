@@ -56,11 +56,16 @@ class _StageImageParameters:
     smoothing_truncate: float
 
 
-def _locor_sample_mapping(sample, role):
-    """wrap one xyz image on the full native field of view for locor."""
+def _locor_sample_mapping(sample, role, use_masks):
+    """wrap one xyz image and optionally its registration-validity mask."""
+    mask = None
+    if use_masks:
+        mask = sample[f"{role}_mask"]
+        assert mask is not None, f"LoCoR {role} mask is required when use_masks=true"
+        mask = mask.detach().cpu().bool()
     return tensor_to_mapping(
         image=sample[role].detach().cpu().float(),
-        mask=None,
+        mask=mask,
         spacing_xyz=sample["spacing_xyz"],
     )
 
@@ -137,8 +142,17 @@ class LocorSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         device = self.device
-        reference = _locor_sample_mapping(sample, role="fixed")
-        moving = _locor_sample_mapping(sample, role="moving")
+        use_masks = self.registration_cfg.solver.use_masks
+        reference = _locor_sample_mapping(
+            sample,
+            role="fixed",
+            use_masks=use_masks,
+        )
+        moving = _locor_sample_mapping(
+            sample,
+            role="moving",
+            use_masks=use_masks,
+        )
         parameters = _build_parameters(
             solver_cfg=self.registration_cfg.solver,
             reference=reference,

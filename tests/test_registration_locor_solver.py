@@ -45,6 +45,7 @@ def _registration_cfg():
         {
             "solver": {
                 "name": "locor",
+                "use_masks": False,
                 "learning_rate_multiplier": 1.0,
                 "bidirectional_for_symmetric_metrics": False,
                 "base_dense_learning_rate": 0.04,
@@ -99,7 +100,7 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
     )
 
 
-def test_locor_mapping_uses_full_xyz_field_of_view():
+def test_locor_mapping_ignores_registration_mask_when_disabled():
     fixed = torch.zeros((1, 1, 4, 5, 6))
     fixed_mask = torch.zeros_like(fixed, dtype=torch.bool)
     fixed_mask[:, :, 1:3, 1:4, 1:5] = True
@@ -109,7 +110,7 @@ def test_locor_mapping_uses_full_xyz_field_of_view():
         "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
     }
 
-    mapping = _locor_sample_mapping(sample, role="fixed")
+    mapping = _locor_sample_mapping(sample, role="fixed", use_masks=False)
     values, mask = mapping.sample().generate()
 
     assert values.shape == fixed.shape
@@ -118,3 +119,20 @@ def test_locor_mapping_uses_full_xyz_field_of_view():
         mapping.coordinate_system.grid_spacing_cpu(),
         sample["spacing_xyz"],
     )
+
+
+def test_locor_mapping_passes_registration_mask_when_enabled():
+    fixed = torch.zeros((1, 1, 4, 5, 6))
+    fixed_mask = torch.zeros_like(fixed, dtype=torch.bool)
+    fixed_mask[:, :, 1:3, 1:4, 1:5] = True
+    sample = {
+        "fixed": fixed,
+        "fixed_mask": fixed_mask,
+        "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
+    }
+
+    mapping = _locor_sample_mapping(sample, role="fixed", use_masks=True)
+    values, mask = mapping.sample().generate()
+
+    assert values.shape == fixed.shape
+    assert torch.equal(mask, fixed_mask)
