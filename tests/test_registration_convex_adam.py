@@ -4,6 +4,7 @@ import sys
 from time import perf_counter
 
 from hydra import compose, initialize_config_dir
+import numpy as np
 from omegaconf import OmegaConf
 import pytest
 import torch
@@ -119,6 +120,56 @@ def test_convex_adam_dumps_coupled_convex_and_final_states():
     assert solution["history"][-1]["stage_step"] == 1
 
 
+def test_convex_adam_passes_solver_owned_stage_visualization_dirs(tmp_path):
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(32))
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    metric = CountingMetric()
+
+    ConvexAdamSolver(
+        registration_cfg=_solver_registration_cfg(n_iterations=1),
+        device="cpu",
+        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+    ).register(
+        metric=metric,
+        sample=_sample(fixed, moving),
+        sample_dir=tmp_path,
+    )
+
+    assert metric.visualization_dirs == [
+        tmp_path / "metric_stages" / "convex",
+        tmp_path / "metric_stages" / "adam",
+        None,
+    ]
+    assert (tmp_path / "metric_stages" / "convex").is_dir()
+    assert (tmp_path / "metric_stages" / "adam").is_dir()
+
+
+def test_convex_adam_deepmi_dumps_convex_and_adam_stage_artifacts(tmp_path):
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(33))
+    moving = torch.roll(fixed, shifts=1, dims=4)
+
+    ConvexAdamSolver(
+        registration_cfg=_solver_registration_cfg(n_iterations=1),
+        device="cpu",
+        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+    ).register(
+        metric=DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
+        sample=_sample(fixed, moving),
+        sample_dir=tmp_path,
+    )
+
+    for stage in ("convex", "adam"):
+        stage_dir = tmp_path / "metric_stages" / stage
+        assert (stage_dir / "overlap_crop.png").is_file()
+        assert (stage_dir / "overlap_crop.npz").is_file()
+        assert (stage_dir / "patch_pairs.png").is_file()
+        assert (stage_dir / "patch_pairs.npz").is_file()
+    convex = np.load(tmp_path / "metric_stages" / "convex" / "overlap_crop.npz")
+    adam = np.load(tmp_path / "metric_stages" / "adam" / "overlap_crop.npz")
+    np.testing.assert_allclose(convex["spacing_xyz"], [1.0, 1.0, 1.0])
+    np.testing.assert_allclose(adam["spacing_xyz"], [2.0, 2.0, 2.0])
+
+
 def _sample(fixed, moving):
     return {
         "sample_id": "reproduction",
@@ -159,10 +210,18 @@ class CountingMetric(RegistrationMetric):
 
     def __init__(self):
         self.loss_calls = 0
+        self.visualization_dirs = []
 
-    def loss(self, fixed, warped_moving, cache_key=0):
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
         _ = cache_key
         self.loss_calls += 1
+        self.visualization_dirs.append(visualization_dir)
         fixed_values, moving_values, _ = self._sample_image_pair_and_valid_mask(
             fixed,
             warped_moving,
@@ -196,6 +255,7 @@ def _deepmi_cfg():
             "minimum_mask_fraction": 0.0,
             "loss_mode": "sliding_window",
             "embedding_score": "cosine",
+            "visualization": {"n_patch_pairs": 3, "random_seed": 0},
             "sliding_window": {
                 "stride": [1, 1, 1],
                 "sampling_mode": "full",

@@ -22,7 +22,10 @@ from torch.optim import Adam
 from tqdm import tqdm
 
 from eval.registration.metrics.interface import RegistrationMetric, tensor_to_mapping
-from eval.registration.solvers.interface import RegistrationSolver
+from eval.registration.solvers.interface import (
+    RegistrationSolver,
+    metric_stage_visualization_dir,
+)
 from eval.registration.locor_upstream.affine_transformation import (
     AffineTransformationTypeDefinition,
 )
@@ -177,6 +180,7 @@ class LocorSolver(RegistrationSolver):
             bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             debug_steps=debug_steps,
             devices=[device],
+            sample_dir=sample_dir,
         )
         moving = moving.cast(device=deformation_to_moving.device).modify_sampler(
             LinearInterpolator(extrapolation_mode="zeros")
@@ -209,6 +213,7 @@ def register_locor(
     bidirectional_for_symmetric_metrics: bool,
     debug_steps: set[int],
     devices: Sequence[torch_device] | None = None,
+    sample_dir=None,
 ) -> tuple[
     tuple[GridComposableMapping, GridComposableMapping],
     list[dict],
@@ -232,6 +237,7 @@ def register_locor(
         history=history,
         debug_steps=debug_steps,
         debug_warped=debug_warped,
+        sample_dir=sample_dir,
     )
     return tuple(deformations), history, debug_warped, mean_patch_count
 
@@ -247,6 +253,7 @@ def _register(
     history: list[dict],
     debug_steps: set[int],
     debug_warped: list[dict],
+    sample_dir,
 ):
     if device.type == "cuda":
         set_cuda_device(device)
@@ -306,6 +313,8 @@ def _register(
             history=history,
             debug_steps=debug_steps,
             debug_warped=debug_warped,
+            sample_dir=sample_dir,
+            stage_name="affine",
         )
 
     for index, dense_stage_parameters in enumerate(parameters.dense_stage_parameters):
@@ -323,6 +332,7 @@ def _register(
             debug_steps=debug_steps,
             debug_warped=debug_warped,
             stage_name=f"dense_{index + 1}",
+            sample_dir=sample_dir,
         )
 
     output_deformations: list[GridComposableMapping] = []
@@ -356,6 +366,8 @@ def _register_affine(
     history: list[dict],
     debug_steps: set[int],
     debug_warped: list[dict],
+    sample_dir,
+    stage_name: str,
 ) -> tuple[list[SymmetricDeformationModel], list[float]]:
     affine_parameters = AffineTransformationParameters(
         n_dims=len(reference.coordinate_system.spatial_shape),
@@ -381,6 +393,16 @@ def _register_affine(
         initial_deformations=initial_deformations,
         bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
     )
+    visualization_dirs = {
+        direction_index: metric_stage_visualization_dir(
+            sample_dir=sample_dir,
+            stage_name=stage_name,
+            direction_index=(
+                direction_index if len(direction_items) > 1 else None
+            ),
+        )
+        for direction_index, _ in direction_items
+    }
     for direction_index, (
         (reference_initialized, _),
         _,
@@ -427,6 +449,11 @@ def _register_affine(
                     cache_key=direction_index,
                     weight=1.0 / n_directions,
                     retain_graph=direction_position < n_directions - 1,
+                    visualization_dir=(
+                        visualization_dirs[direction_index]
+                        if stage_step == 0
+                        else None
+                    ),
                 )
                 similarity_losses.append(similarity_loss)
                 patch_counts.append(patch_count)
@@ -491,6 +518,7 @@ def _register_dense(
     debug_steps: set[int],
     debug_warped: list[dict],
     stage_name: str,
+    sample_dir,
 ) -> tuple[list[SymmetricDeformationModel], list[float]]:
     deformation_coordinates = reference.coordinate_system.cast(device=device)
     deformation_sampling_coordinates = deformation_coordinates.reformat(
@@ -527,6 +555,16 @@ def _register_dense(
         initial_deformations=initial_deformations,
         bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
     )
+    visualization_dirs = {
+        direction_index: metric_stage_visualization_dir(
+            sample_dir=sample_dir,
+            stage_name=stage_name,
+            direction_index=(
+                direction_index if len(direction_items) > 1 else None
+            ),
+        )
+        for direction_index, _ in direction_items
+    }
     for direction_index, (
         (reference_initialized, _),
         _,
@@ -585,6 +623,11 @@ def _register_dense(
                     cache_key=direction_index,
                     weight=1.0 / n_directions,
                     retain_graph=True,
+                    visualization_dir=(
+                        visualization_dirs[direction_index]
+                        if stage_step == 0
+                        else None
+                    ),
                 )
                 patch_counts.append(patch_count)
 

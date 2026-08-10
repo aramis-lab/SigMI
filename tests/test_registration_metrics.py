@@ -2,6 +2,7 @@ from itertools import product
 from weakref import ref
 
 from composable_mapping import CoordinateSystem, samplable_volume
+import numpy as np
 from omegaconf import OmegaConf
 import pytest
 import torch
@@ -45,6 +46,10 @@ def _deepmi_sliding_window_cfg(
             "minimum_mask_fraction": minimum_mask_fraction,
             "loss_mode": loss_mode,
             "embedding_score": embedding_score,
+            "visualization": {
+                "n_patch_pairs": 3,
+                "random_seed": 0,
+            },
             "sliding_window": {
                 "stride": list(stride),
                 "sampling_mode": sampling_mode,
@@ -198,8 +203,14 @@ class RecordingMetric(RegistrationMetric):
     def __init__(self):
         self.input_shape = None
 
-    def loss(self, fixed, warped_moving, cache_key=0):
-        _ = cache_key
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
+        _ = cache_key, visualization_dir
         fixed_values, moving_values, _ = self._sample_image_pair_and_valid_mask(
             fixed,
             warped_moving,
@@ -371,7 +382,7 @@ def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad()
     assert torch.isfinite(moving.grad).all()
 
 
-def test_deepmi_sliding_window_filters_patches_outside_the_fixed_mask():
+def test_deepmi_sliding_window_filters_patches_outside_the_common_valid_mask():
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
@@ -383,17 +394,85 @@ def test_deepmi_sliding_window_filters_patches_outside_the_fixed_mask():
         (1, 1, 4, 4, 4),
         generator=torch.Generator().manual_seed(35),
     )
-    mask = torch.zeros((1, 1, 4, 4, 4), dtype=torch.bool)
-    mask[:, :, :2] = True
-    fixed_mapping = _mapping(fixed, mask)
+    fixed_mask = torch.ones((1, 1, 4, 4, 4), dtype=torch.bool)
+    moving_mask = torch.zeros((1, 1, 4, 4, 4), dtype=torch.bool)
+    moving_mask[:, :, :2] = True
+    fixed_mapping = _mapping(fixed, fixed_mask)
+    moving_mapping = _mapping(fixed, moving_mask)
 
     metric.init_fixed(fixed_mapping)
     _, patch_count = metric.loss(
         fixed=fixed_mapping,
-        warped_moving=fixed_mapping,
+        warped_moving=moving_mapping,
     )
 
     assert patch_count == 4
+
+
+def test_deepmi_rechecks_common_valid_mask_on_every_loss_call():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            minimum_mask_fraction=0.5,
+        ),
+        model=CountingEmbeddingModel(),
+    )
+    fixed = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(36),
+    )
+    full_mask = torch.ones_like(fixed, dtype=torch.bool)
+    half_mask = full_mask.clone()
+    half_mask[:, :, 2:] = False
+    fixed_mapping = _mapping(fixed, full_mask)
+
+    metric.init_fixed(fixed_mapping)
+    _, full_patch_count = metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=_mapping(fixed, full_mask),
+    )
+    _, half_patch_count = metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=_mapping(fixed, half_mask),
+    )
+
+    assert full_patch_count == 8
+    assert half_patch_count == 4
+
+
+def test_deepmi_visualization_dumps_overlap_crop_and_actual_patch_pairs(tmp_path):
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(stride=(2, 2, 2)),
+        model=CountingEmbeddingModel(),
+    )
+    fixed = torch.arange(64, dtype=torch.float32).reshape(1, 1, 4, 4, 4)
+    moving = torch.flip(fixed, dims=(4,))
+    fixed_mask = torch.zeros_like(fixed, dtype=torch.bool)
+    fixed_mask[:, :, 1:, :, :] = True
+    moving_mask = torch.zeros_like(moving, dtype=torch.bool)
+    moving_mask[:, :, :, :, :3] = True
+    fixed_mapping = _mapping(fixed, fixed_mask)
+    moving_mapping = _mapping(moving, moving_mask)
+    visualization_dir = tmp_path / "deepmi_stage"
+    visualization_dir.mkdir()
+
+    metric.init_fixed(fixed_mapping)
+    metric.loss(
+        fixed=fixed_mapping,
+        warped_moving=moving_mapping,
+        visualization_dir=visualization_dir,
+    )
+
+    assert (visualization_dir / "overlap_crop.png").is_file()
+    assert (visualization_dir / "overlap_crop.npz").is_file()
+    assert (visualization_dir / "patch_pairs.png").is_file()
+    assert (visualization_dir / "patch_pairs.npz").is_file()
+    overlap = dict(np.load(visualization_dir / "overlap_crop.npz"))
+    patches = dict(np.load(visualization_dir / "patch_pairs.npz"))
+    assert overlap["fixed"].shape == (3, 4, 3)
+    assert patches["fixed"].shape == (3, 1, 2, 2, 2)
+    assert patches["warped_moving"].shape == (3, 1, 2, 2, 2)
+    assert patches["valid_mask"].shape == (3, 1, 2, 2, 2)
 
 
 def test_deepmi_local_costs_prefer_the_known_patch_displacement():

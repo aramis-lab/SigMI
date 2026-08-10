@@ -12,8 +12,14 @@ class SSDMetric(SpatialFeatureSSDMetric):
         self.channel_mode = metric_channel_mode(metric_cfg)
         self._initialize_local_cost(metric_cfg.local_cost)
 
-    def loss(self, fixed, warped_moving, cache_key=0):
-        _ = cache_key
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
+        _ = cache_key, visualization_dir
         fixed_values, moving_values, valid_mask = (
             self._sample_image_pair_and_valid_mask(fixed, warped_moving)
         )

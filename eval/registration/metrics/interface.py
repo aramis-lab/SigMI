@@ -265,7 +265,13 @@ class RegistrationMetric:
         """prepare fixed-image state that can be reused across loss calls."""
         _ = fixed, cache_key
 
-    def loss(self, fixed, warped_moving, cache_key=0):
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
         """score one fixed and transformed-moving mapping pair."""
         raise NotImplementedError
 
@@ -276,12 +282,14 @@ class RegistrationMetric:
         weight=1.0,
         cache_key=0,
         retain_graph=False,
+        visualization_dir=None,
     ):
         """compute a weighted loss and backpropagate it."""
         loss, patch_count = self.loss(
             fixed=fixed,
             warped_moving=warped_moving,
             cache_key=cache_key,
+            visualization_dir=visualization_dir,
         )
         (weight * loss).backward(retain_graph=retain_graph)
         return loss.detach(), patch_count
@@ -291,6 +299,13 @@ class RegistrationMetric:
         return []
 
     def _sample_image_pair_and_valid_mask(self, fixed, warped_moving):
+        fixed_values, moving_values, _, _, valid_mask = (
+            self._sample_image_pair_and_masks(fixed, warped_moving)
+        )
+        return fixed_values, moving_values, valid_mask.to(fixed_values.dtype)
+
+    def _sample_image_pair_and_masks(self, fixed, warped_moving):
+        """sample one pair and retain both masks plus their intersection."""
         fixed_values, fixed_mask = mapping_values_and_mask(fixed)
         moving_values, moving_mask = warped_moving.sample_to(
             fixed.coordinate_system
@@ -299,10 +314,14 @@ class RegistrationMetric:
             cast_mask=False,
         )
         assert moving_mask is not None
-        valid_mask = (fixed_mask & moving_mask[:, :1].bool()).to(fixed_values.dtype)
+        fixed_mask = fixed_mask[:, :1].bool()
+        moving_mask = moving_mask[:, :1].bool()
+        valid_mask = fixed_mask & moving_mask
         return (
             self._selected_mapping_channels(fixed_values),
             self._selected_mapping_channels(moving_values),
+            fixed_mask,
+            moving_mask,
             valid_mask,
         )
 

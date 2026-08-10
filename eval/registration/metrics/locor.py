@@ -249,7 +249,14 @@ class LocorMetric(RegistrationMetric):
                 jitter=False,
             )[0, 0]
 
-    def loss(self, fixed, warped_moving, cache_key=0):
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
+        _ = visualization_dir
         loss_map = self._loss_map(
             direction_index=int(cache_key),
             fixed=fixed,

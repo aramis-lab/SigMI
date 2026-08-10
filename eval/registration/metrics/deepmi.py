@@ -12,6 +12,10 @@ from eval.registration.metrics.interface import (
     mapping_values_and_mask,
     metric_channel_mode,
 )
+from eval.registration.metrics.deepmi_visualization import (
+    save_deepmi_patch_pairs,
+    save_deepmi_stage_images,
+)
 
 EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
 SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
@@ -205,6 +209,8 @@ class DeepMIMetric(RegistrationMetric):
             "spatial_shape": spatial_shape,
             "next_phase_index": 0,
             "loss_mode": loss_mode,
+            "fixed": fixed.detach(),
+            "fixed_mask": fixed_mask.detach(),
         }
         if loss_mode == "sliding_window":
             cache["sampling_mode"] = sampling_mode
@@ -221,7 +227,7 @@ class DeepMIMetric(RegistrationMetric):
                 patch_phases = [
                     self._filter_patch_slices(
                         patch_slices=patch_slices,
-                        fixed_mask=fixed_mask,
+                        valid_mask=fixed_mask,
                         patch_size=patch_size,
                     )
                     for patch_slices in patch_phases
@@ -239,8 +245,6 @@ class DeepMIMetric(RegistrationMetric):
             if random_seed is None:
                 random_seed = int(torch.randint(0, 2**31, ()).item())
             cache["random_seed"] = random_seed
-            cache["fixed"] = fixed.detach()
-            cache["fixed_mask"] = fixed_mask.detach()
             cache["fixed_embeddings_by_center"] = {}
         if self.model.architecture in EMBEDDING_ARCHITECTURES:
             if loss_mode == "resize":
@@ -292,19 +296,30 @@ class DeepMIMetric(RegistrationMetric):
                 random_seed=random_seed,
             )
 
-    def _loss_values(self, fixed, warped_moving, cache_key):
+    def _loss_values(
+        self,
+        fixed,
+        warped_moving,
+        valid_mask,
+        cache_key,
+        visualization_dir,
+    ):
         loss_mode = self.metric_cfg.loss_mode
         if loss_mode == "resize":
             return self._resize_loss(
                 fixed=fixed,
                 warped_moving=warped_moving,
+                valid_mask=valid_mask,
                 cache_key=cache_key,
+                visualization_dir=visualization_dir,
             )
         if loss_mode in ("sliding_window", "random_patches"):
             return self._patch_aggregate_loss(
                 fixed=fixed,
                 warped_moving=warped_moving,
+                valid_mask=valid_mask,
                 cache_key=cache_key,
+                visualization_dir=visualization_dir,
             )
         raise ValueError(f"Unsupported DeepMI registration loss_mode: {loss_mode}")
 
@@ -315,20 +330,27 @@ class DeepMIMetric(RegistrationMetric):
         weight=1.0,
         cache_key=0,
         retain_graph=False,
+        valid_mask=None,
+        visualization_dir=None,
     ):
+        assert valid_mask is not None
         loss_mode = self.metric_cfg.loss_mode
         if loss_mode in ("sliding_window", "random_patches"):
             return self._patch_aggregate_loss_and_backward(
                 fixed=fixed,
                 warped_moving=warped_moving,
+                valid_mask=valid_mask,
                 weight=weight,
                 cache_key=cache_key,
                 retain_graph=retain_graph,
+                visualization_dir=visualization_dir,
             )
         loss, patch_count = self._resize_loss(
             fixed=fixed,
             warped_moving=warped_moving,
+            valid_mask=valid_mask,
             cache_key=cache_key,
+            visualization_dir=visualization_dir,
         )
         (weight * loss).backward(retain_graph=retain_graph)
         return loss.detach(), patch_count
@@ -341,36 +363,62 @@ class DeepMIMetric(RegistrationMetric):
         backward,
         weight,
         retain_graph,
+        visualization_dir,
     ):
-        reference_values, registered_values, valid_mask = (
-            self._sample_image_pair_and_valid_mask(fixed, warped_moving)
-        )
+        (
+            reference_values,
+            registered_values,
+            fixed_mask,
+            warped_moving_mask,
+            valid_mask,
+        ) = self._sample_image_pair_and_masks(fixed, warped_moving)
+        if visualization_dir is not None:
+            save_deepmi_stage_images(
+                visualization_dir=visualization_dir,
+                fixed=reference_values,
+                warped_moving=registered_values,
+                fixed_mask=fixed_mask,
+                warped_moving_mask=warped_moving_mask,
+                spacing_xyz=fixed.coordinate_system.grid_spacing_cpu(),
+            )
+        valid_values = valid_mask.to(reference_values.dtype)
         channel_losses = []
         channel_patch_counts = []
         n_channels = reference_values.shape[1]
         for channel_index in range(n_channels):
-            fixed = None
+            fixed_values = None
             if self.model.architecture == "paired_channel":
-                fixed = reference_values[:, channel_index : channel_index + 1]
-                fixed = fixed * valid_mask.to(reference_values.dtype)
-            warped_moving = registered_values[:, channel_index : channel_index + 1]
-            warped_moving = warped_moving * valid_mask.to(registered_values.dtype)
+                fixed_values = reference_values[
+                    :, channel_index : channel_index + 1
+                ]
+                fixed_values = fixed_values * valid_values
+            moving_values = registered_values[
+                :, channel_index : channel_index + 1
+            ]
+            moving_values = moving_values * valid_values
             channel_cache_key = (
                 cache_key if n_channels == 1 else (cache_key, channel_index)
             )
+            channel_visualization_dir = (
+                visualization_dir if channel_index == 0 else None
+            )
             if backward:
                 channel_loss, patch_count = self._loss_values_and_backward(
-                    fixed=fixed,
-                    warped_moving=warped_moving,
+                    fixed=fixed_values,
+                    warped_moving=moving_values,
+                    valid_mask=valid_mask,
                     weight=weight / n_channels,
                     cache_key=channel_cache_key,
                     retain_graph=retain_graph or channel_index + 1 < n_channels,
+                    visualization_dir=channel_visualization_dir,
                 )
             else:
                 channel_loss, patch_count = self._loss_values(
-                    fixed=fixed,
-                    warped_moving=warped_moving,
+                    fixed=fixed_values,
+                    warped_moving=moving_values,
+                    valid_mask=valid_mask,
                     cache_key=channel_cache_key,
+                    visualization_dir=channel_visualization_dir,
                 )
             channel_losses.append(channel_loss)
             channel_patch_counts.append(patch_count)
@@ -379,7 +427,13 @@ class DeepMIMetric(RegistrationMetric):
             sum(channel_patch_counts) / len(channel_patch_counts),
         )
 
-    def loss(self, fixed, warped_moving, cache_key=0):
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
         return self._mapping_loss(
             fixed=fixed,
             warped_moving=warped_moving,
@@ -387,6 +441,7 @@ class DeepMIMetric(RegistrationMetric):
             backward=False,
             weight=1.0,
             retain_graph=False,
+            visualization_dir=visualization_dir,
         )
 
     def loss_and_backward(
@@ -396,6 +451,7 @@ class DeepMIMetric(RegistrationMetric):
         weight=1.0,
         cache_key=0,
         retain_graph=False,
+        visualization_dir=None,
     ):
         return self._mapping_loss(
             fixed=fixed,
@@ -404,9 +460,17 @@ class DeepMIMetric(RegistrationMetric):
             backward=True,
             weight=weight,
             retain_graph=retain_graph,
+            visualization_dir=visualization_dir,
         )
 
-    def _resize_loss(self, fixed, warped_moving, cache_key):
+    def _resize_loss(
+        self,
+        fixed,
+        warped_moving,
+        valid_mask,
+        cache_key,
+        visualization_dir,
+    ):
         moving_patch = self._model_patch(warped_moving)
         if self.model.architecture in EMBEDDING_ARCHITECTURES:
             self._validate_fixed_cache(
@@ -418,18 +482,49 @@ class DeepMIMetric(RegistrationMetric):
                 fixed_emb=self.fixed_cache[cache_key]["embeddings"],
                 moving_emb=moving_emb,
             )
-            return loss, 1
-        fixed_patch = self._model_patch(fixed)
-        loss = self._patch_loss(fixed_patch=fixed_patch, moving_patch=moving_patch)
+            fixed_patch = self._model_patch(self.fixed_cache[cache_key]["fixed"])
+        else:
+            fixed_patch = self._model_patch(fixed)
+            loss = self._patch_loss(
+                fixed_patch=fixed_patch,
+                moving_patch=moving_patch,
+            )
+        if visualization_dir is not None:
+            valid_patch = F.interpolate(
+                valid_mask.float(),
+                size=tuple(int(v) for v in self.metric_cfg.patch_size),
+                mode="nearest",
+            ).bool()
+            save_deepmi_patch_pairs(
+                visualization_dir=visualization_dir,
+                fixed_patches=fixed_patch,
+                moving_patches=moving_patch,
+                valid_mask_patches=valid_patch,
+                patch_slices=[
+                    tuple(
+                        slice(0, int(size))
+                        for size in warped_moving.shape[2:]
+                    )
+                ],
+            )
         return loss, 1
 
-    def _patch_aggregate_loss(self, fixed, warped_moving, cache_key):
+    def _patch_aggregate_loss(
+        self,
+        fixed,
+        warped_moving,
+        valid_mask,
+        cache_key,
+        visualization_dir,
+    ):
         loss = warped_moving.new_tensor(0.0)
         patch_count = 0
         batch_losses = self._patch_aggregate_batch_losses(
             fixed=fixed,
             warped_moving=warped_moving,
+            valid_mask=valid_mask,
             cache_key=cache_key,
+            visualization_dir=visualization_dir,
         )
         for batch_loss, batch_weight, _, batch_patch_count in batch_losses:
             loss = loss + batch_loss * batch_weight
@@ -443,6 +538,8 @@ class DeepMIMetric(RegistrationMetric):
         weight,
         cache_key,
         retain_graph,
+        valid_mask,
+        visualization_dir,
     ):
         detached_loss = warped_moving.new_tensor(0.0)
         patch_count = 0
@@ -454,7 +551,9 @@ class DeepMIMetric(RegistrationMetric):
         ) in self._patch_aggregate_batch_losses(
             fixed=fixed,
             warped_moving=warped_moving,
+            valid_mask=valid_mask,
             cache_key=cache_key,
+            visualization_dir=visualization_dir,
         ):
             (weight * batch_weight * batch_loss).backward(
                 retain_graph=retain_graph or not is_last_batch
@@ -463,7 +562,14 @@ class DeepMIMetric(RegistrationMetric):
             patch_count += batch_patch_count
         return detached_loss, patch_count
 
-    def _patch_aggregate_batch_losses(self, fixed, warped_moving, cache_key):
+    def _patch_aggregate_batch_losses(
+        self,
+        fixed,
+        warped_moving,
+        valid_mask,
+        cache_key,
+        visualization_dir,
+    ):
         if fixed is not None:
             assert fixed.shape == warped_moving.shape, "local patch images must match"
         patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
@@ -480,7 +586,7 @@ class DeepMIMetric(RegistrationMetric):
             )
             patch_slices = self._filter_patch_slices(
                 patch_slices=patch_slices,
-                fixed_mask=cache["fixed_mask"],
+                valid_mask=valid_mask,
                 patch_size=patch_size,
             )
             phase = self._build_patch_phases(
@@ -494,7 +600,7 @@ class DeepMIMetric(RegistrationMetric):
             )
             patch_slices = self._filter_patch_slices(
                 patch_slices=patch_slices,
-                fixed_mask=cache["fixed_mask"],
+                valid_mask=valid_mask,
                 patch_size=patch_size,
             )
             phase = self._build_patch_phases(
@@ -503,11 +609,70 @@ class DeepMIMetric(RegistrationMetric):
             )[0]
         else:
             phase_index = cache["next_phase_index"] % len(cache["patch_phases"])
-            phase = cache["patch_phases"][phase_index]
+            cached_phases = cache["patch_phases"]
+            filtered_patch_phases = [
+                self._filter_patch_slices(
+                    patch_slices=cached_phase["patch_slices"],
+                    valid_mask=valid_mask,
+                    patch_size=patch_size,
+                )
+                for cached_phase in cached_phases
+            ]
+            phases = self._build_patch_phases(
+                patch_phases=filtered_patch_phases,
+                batch_size=int(self.metric_cfg.patch_batch_size),
+            )
+            phase = phases[phase_index]
+            assert len(phase["patch_slices"]) > 0, (
+                "DeepMI mask filtering must retain a patch in the active phase"
+            )
+            cached_phase = cached_phases[phase_index]
+            patch_slices = phase["patch_slices"]
+            if "embeddings" in cached_phase:
+                indices_by_patch = {
+                    patch: index
+                    for index, patch in enumerate(cached_phase["patch_slices"])
+                }
+                phase["embeddings"] = cached_phase["embeddings"][
+                    [indices_by_patch[patch] for patch in patch_slices]
+                ]
         cache["next_phase_index"] += 1
+        if visualization_dir is not None:
+            assert int(self.metric_cfg.visualization.n_patch_pairs) > 0
+            n_patch_pairs = min(
+                int(self.metric_cfg.visualization.n_patch_pairs),
+                len(phase["patch_slices"]),
+            )
+            selected_slices = Random(
+                int(self.metric_cfg.visualization.random_seed)
+            ).sample(phase["patch_slices"], k=n_patch_pairs)
+            fixed_source = cache["fixed"] if fixed is None else fixed
+            save_deepmi_patch_pairs(
+                visualization_dir=visualization_dir,
+                fixed_patches=self._patch_grid_from_slices(
+                    image=fixed_source,
+                    patch_slices=selected_slices,
+                    patch_size=patch_size,
+                ),
+                moving_patches=self._patch_grid_from_slices(
+                    image=warped_moving,
+                    patch_slices=selected_slices,
+                    patch_size=patch_size,
+                ),
+                valid_mask_patches=self._patch_grid_from_slices(
+                    image=valid_mask,
+                    patch_slices=selected_slices,
+                    patch_size=patch_size,
+                ),
+                patch_slices=selected_slices,
+            )
         for start, batch_slices, batch_weight, is_last_batch in phase["patch_batches"]:
             if self.model.architecture in EMBEDDING_ARCHITECTURES:
-                if "fixed_embeddings_by_center" in cache:
+                if "embeddings" in phase:
+                    fixed_emb = phase["embeddings"][
+                        start : start + len(batch_slices)
+                    ]
+                else:
                     center_keys = [
                         tuple(
                             axis_slice.start + patch_size_value // 2
@@ -539,15 +704,13 @@ class DeepMIMetric(RegistrationMetric):
                             missing_by_center,
                             missing_embeddings,
                         ):
-                            fixed_embeddings_by_center[center_key] = embedding.unsqueeze(0)
+                            fixed_embeddings_by_center[center_key] = (
+                                embedding.unsqueeze(0)
+                            )
                     fixed_emb = torch.cat(
                         [fixed_embeddings_by_center[key] for key in center_keys],
                         dim=0,
                     )
-                else:
-                    fixed_emb = phase["embeddings"][
-                        start : start + len(batch_slices)
-                    ]
                 moving_batch = self._patch_grid_from_slices(
                     image=warped_moving,
                     patch_slices=batch_slices,
@@ -803,8 +966,8 @@ class DeepMIMetric(RegistrationMetric):
             )
         return phases
 
-    def _filter_patch_slices(self, patch_slices, fixed_mask, patch_size):
-        """keep patches with enough fixed-image valid-region support."""
+    def _filter_patch_slices(self, patch_slices, valid_mask, patch_size):
+        """keep patches with enough support in the supplied validity mask."""
         minimum_fraction = float(self.metric_cfg.minimum_mask_fraction)
         assert 0.0 <= minimum_fraction <= 1.0
         if minimum_fraction == 0.0:
@@ -814,15 +977,18 @@ class DeepMIMetric(RegistrationMetric):
         for start in range(0, len(patch_slices), batch_size):
             batch_slices = patch_slices[start : start + batch_size]
             mask_patches = self._patch_grid_from_slices(
-                image=fixed_mask.float(),
+                image=valid_mask.float(),
                 patch_slices=batch_slices,
                 patch_size=patch_size,
             )
             fractions = mask_patches.mean(dim=(1, 2, 3, 4))
             kept_slices.extend(
                 patch
-                for patch, fraction in zip(batch_slices, fractions)
-                if float(fraction) >= minimum_fraction
+                for patch, keep in zip(
+                    batch_slices,
+                    (fractions >= minimum_fraction).tolist(),
+                )
+                if keep
             )
         return kept_slices
 

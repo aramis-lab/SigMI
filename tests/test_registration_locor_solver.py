@@ -3,6 +3,7 @@ import torch
 
 from data.registration_transforms import identity_affine
 from eval.registration.metrics.locor import LocorMetric
+from eval.registration.metrics.ssd import SSDMetric
 from eval.registration.solvers.locor import LocorSolver
 from eval.registration.solvers.locor import _locor_sample_mapping
 
@@ -65,6 +66,42 @@ def _registration_cfg():
     )
 
 
+def _ssd_cfg():
+    return OmegaConf.create(
+        {
+            "name": "ssd",
+            "requires_checkpoint": False,
+            "channel_mode": "first",
+            "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
+        }
+    )
+
+
+class VisualizationRecordingSSDMetric(SSDMetric):
+    def __init__(self):
+        super().__init__(_ssd_cfg())
+        self.visualization_dirs = []
+
+    def loss_and_backward(
+        self,
+        fixed,
+        warped_moving,
+        weight=1.0,
+        cache_key=0,
+        retain_graph=False,
+        visualization_dir=None,
+    ):
+        self.visualization_dirs.append(visualization_dir)
+        return super().loss_and_backward(
+            fixed=fixed,
+            warped_moving=warped_moving,
+            weight=weight,
+            cache_key=cache_key,
+            retain_graph=retain_graph,
+            visualization_dir=visualization_dir,
+        )
+
+
 def test_locor_solver_uses_the_mapping_metric_boundary():
     fixed = torch.rand(
         (1, 1, 8, 10, 12),
@@ -98,6 +135,50 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
         solution["debug_warped"][0]["displacement"],
         solution["displacement"],
     )
+
+
+def test_locor_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
+    fixed = torch.rand(
+        (1, 1, 8, 10, 12),
+        generator=torch.Generator().manual_seed(22),
+    )
+    sample = {
+        "sample_id": "locor-stage-visualization",
+        "fixed": fixed,
+        "moving": torch.roll(fixed, shifts=1, dims=4),
+        "fixed_mask": None,
+        "moving_mask": None,
+        "spacing_xyz": torch.ones(3),
+        "initial_affine": identity_affine(),
+    }
+    registration_cfg = _registration_cfg()
+    registration_cfg.solver.dense_stages = [
+        {
+            "n_iterations": 1,
+            "deformation_learning_rate_multiplier": 1.0,
+            "spline_grid_spacing_multiplier": 4.0,
+            "deformation_sampling_spacing_multiplier": 1.0,
+            "image_sampling_spacing_multiplier": 1.0,
+            "sampling_coordinates_padding": None,
+        }
+    ]
+    metric = VisualizationRecordingSSDMetric()
+
+    LocorSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+    ).register(
+        metric=metric,
+        sample=sample,
+        sample_dir=tmp_path,
+    )
+
+    assert metric.visualization_dirs == [
+        tmp_path / "metric_stages" / "affine",
+        tmp_path / "metric_stages" / "dense_1",
+    ]
+    assert (tmp_path / "metric_stages" / "affine").is_dir()
+    assert (tmp_path / "metric_stages" / "dense_1").is_dir()
 
 
 def test_locor_mapping_ignores_registration_mask_when_disabled():

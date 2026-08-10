@@ -18,6 +18,7 @@ from eval.registration.metrics.interface import (
 )
 from eval.registration.solvers.interface import (
     RegistrationSolver,
+    metric_stage_visualization_dir,
     preprocess_metric_inputs,
 )
 
@@ -288,7 +289,6 @@ class ConvexAdamSolver(RegistrationSolver):
         self.convex_stage_metric = convex_stage_metric
 
     def register(self, metric, sample, sample_dir):
-        _ = sample_dir
         solver_cfg = self.registration_cfg.solver
         use_mask = sample["fixed_mask"] is not None
         assert use_mask == (sample["moving_mask"] is not None)
@@ -363,8 +363,16 @@ class ConvexAdamSolver(RegistrationSolver):
         metric_optimizers = metric.optimizers()
         initial_warped = _warp_mapping(moving, displacement, use_mask=use_mask)
         metric.init_fixed(fixed)
+        convex_visualization_dir = metric_stage_visualization_dir(
+            sample_dir=sample_dir,
+            stage_name="convex",
+        )
         with torch.no_grad():
-            initial_loss, initial_patch_count = metric.loss(fixed, initial_warped)
+            initial_loss, initial_patch_count = metric.loss(
+                fixed,
+                initial_warped,
+                visualization_dir=convex_visualization_dir,
+            )
         patch_counts.append(float(initial_patch_count))
         history.append(
             {
@@ -393,6 +401,10 @@ class ConvexAdamSolver(RegistrationSolver):
 
         n_iterations = int(solver_cfg.n_iterations)
         if n_iterations > 0:
+            adam_visualization_dir = metric_stage_visualization_dir(
+                sample_dir=sample_dir,
+                stage_name="adam",
+            )
             metric.init_fixed(fixed_adam)
             displacement_low = F.interpolate(
                 displacement,
@@ -472,6 +484,9 @@ class ConvexAdamSolver(RegistrationSolver):
                     fixed=fixed_adam,
                     warped_moving=warped_moving,
                     retain_graph=True,
+                    visualization_dir=(
+                        adam_visualization_dir if iteration == 0 else None
+                    ),
                 )
                 regularization.backward()
                 optimizer.step()

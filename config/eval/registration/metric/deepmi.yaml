@@ -8,6 +8,10 @@ minimum_mask_fraction: 0.0
 loss_mode: sliding_window # resize | sliding_window | random_patches
 embedding_score: cosine # cosine | p_joint
 
+visualization:
+  n_patch_pairs: 8
+  random_seed: 0
+
 sliding_window:
   # SRWCR uses a window width of 4 * stride, giving the same 75% overlap.
   stride: [24, 24, 24]
