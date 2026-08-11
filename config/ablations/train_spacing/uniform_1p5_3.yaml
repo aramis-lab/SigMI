@@ -1,0 +1,14 @@
+# @package _global_
+
+train:
+  data_pipeline:
+    spacing:
+      train:
+        mode: cont
+        cont:
+          pixdim_min: [1.5, 1.5, 1.5]
+          pixdim_max: [3.0, 3.0, 3.0]
+          distribution: uniform
+    train_aug:
+      adjust_contrast:
+        prob: 0.0
