@@ -65,16 +65,14 @@ def _pad_registration_sample(sample, multiple):
     return padded, padding
 
 
-def _displacement_candidates_xyz(half_width, device, dtype):
-    """enumerate xyz voxel offsets for the coupled-convex search."""
-    offsets = torch.arange(
-        -half_width,
-        half_width + 1,
-        device=device,
-        dtype=dtype,
-    )
-    x, y, z = torch.meshgrid(offsets, offsets, offsets, indexing="ij")
-    return torch.stack([x, y, z]).reshape(3, -1, 1)
+def _upstream_displacement_candidates(half_width, device, dtype):
+    """reproduce the candidate-vector ordering used by upstream ConvexAdam."""
+    return F.affine_grid(
+        half_width
+        * torch.eye(3, 4, device=device, dtype=dtype).unsqueeze(0),
+        (1, 1, 2 * half_width + 1, 2 * half_width + 1, 2 * half_width + 1),
+        align_corners=True,
+    ).permute(0, 4, 1, 2, 3).reshape(3, -1, 1)
 
 
 def _anatomix_coupled_convex(
@@ -141,7 +139,7 @@ def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
 
     fixed_stage = cast_mapping(fixed, dtype)
     moving_stage = cast_mapping(moving, dtype)
-    displacement_candidates = _displacement_candidates_xyz(
+    displacement_candidates = _upstream_displacement_candidates(
         disp_hw,
         fixed_values.device,
         dtype,
@@ -391,7 +389,7 @@ class ConvexAdamSolver(RegistrationSolver):
                         padding,
                     ).detach().cpu(),
                     "displacement": (
-                        _crop_spatial(displacement, padding)[0]
+                        _crop_spatial(displacement, padding)[0, [2, 1, 0]]
                         .contiguous()
                         .cpu()
                         .float()
@@ -516,7 +514,7 @@ class ConvexAdamSolver(RegistrationSolver):
                                 padding,
                             ).detach().cpu(),
                             "displacement": (
-                                _crop_spatial(displacement, padding)[0]
+                                _crop_spatial(displacement, padding)[0, [2, 1, 0]]
                                 .contiguous()
                                 .cpu()
                                 .float()
@@ -554,12 +552,15 @@ class ConvexAdamSolver(RegistrationSolver):
                 {
                     "step": history[-1]["step"],
                     "warped_moving": warped_output.detach().cpu(),
-                    "displacement": displacement[0].contiguous().cpu().float(),
+                    "displacement": (
+                        displacement[0, [2, 1, 0]].contiguous().cpu().float()
+                    ),
                 }
             )
+        displacement_xyz = displacement[:, [2, 1, 0]]
         return {
             "affine": sample["initial_affine"].clone(),
-            "displacement": displacement[0].contiguous().cpu().float(),
+            "displacement": displacement_xyz[0].contiguous().cpu().float(),
             "warped_moving": warped_output.detach().cpu(),
             "history": history,
             "debug_warped": debug_warped,

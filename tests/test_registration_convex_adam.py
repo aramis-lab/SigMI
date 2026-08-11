@@ -30,7 +30,7 @@ from eval.registration.metrics.ssd import SSDMetric
 from eval.registration.solvers.convex_adam import (
     ConvexAdamSolver,
     _cost_volume,
-    _displacement_candidates_xyz,
+    _upstream_displacement_candidates,
     _initial_displacement,
     _padding_to_multiple,
 )
@@ -372,7 +372,7 @@ def test_convex_adam_uses_override_metric_for_convex_stage():
 
     assert metric.loss_calls >= 2
     assert {row["stage"] for row in solution["history"]} == {"convex", "adam"}
-    assert solution["displacement"].shape == (3, 12, 10, 8)
+    assert solution["displacement"].shape == (3, 8, 10, 12)
     assert torch.isfinite(solution["displacement"]).all()
 
 
@@ -400,14 +400,14 @@ def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
         sample_dir=None,
     )
 
-    assert solution["displacement"].shape == (3, 11, 10, 8)
+    assert solution["displacement"].shape == (3, 8, 10, 11)
     assert solution["warped_moving"].shape == fixed.shape
     assert all(
         row["warped_moving"].shape == fixed.shape
         for row in solution["debug_warped"]
     )
     assert all(
-        row["displacement"].shape == (3, 11, 10, 8)
+        row["displacement"].shape == (3, 8, 10, 11)
         for row in solution["debug_warped"]
     )
     assert torch.isfinite(solution["displacement"]).all()
@@ -454,7 +454,7 @@ def test_locor_static_fit_then_reinitializes_for_joint_optimization():
         direction_index=0,
         fixed=fixed,
         moving=moving,
-        displacement_mesh=_displacement_candidates_xyz(
+        displacement_mesh=_upstream_displacement_candidates(
             1,
             mapping_values(fixed).device,
             mapping_values(fixed).dtype,
@@ -524,7 +524,7 @@ def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_ru
     grid_spacing = 2
     displacement_half_width = 1
     spatial_shape = tuple(int(value) for value in fixed_features.shape[2:])
-    mesh = _displacement_candidates_xyz(
+    mesh = _upstream_displacement_candidates(
         displacement_half_width,
         fixed_features.device,
         fixed_features.dtype,
