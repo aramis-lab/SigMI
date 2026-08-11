@@ -104,6 +104,8 @@ def test_lumir_config_uses_fixed_test_pairs_metrics_and_export():
         )
     registration_cfg = cfg.eval.registration
     assert registration_cfg.data.metadata.generate is False
+    assert registration_cfg.data.metadata.dir.endswith("/ds/lumir")
+    assert registration_cfg.data.metadata.filename == "dataset_metadata.json"
     assert registration_cfg.data.metadata.file.endswith(
         "/ds/lumir/dataset_metadata.json"
     )
@@ -114,6 +116,24 @@ def test_lumir_config_uses_fixed_test_pairs_metrics_and_export():
     assert registration_cfg.evaluation.skip_missing_annotations is True
     assert registration_cfg.exports.lumir_learn2reg_2025.enabled is True
     assert "registration" not in registration_cfg.data
+
+
+def test_lumir_metadata_filename_override_resolves_in_dataset_dir():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=lumir",
+                "eval.registration.data.metadata.filename="
+                "dataset_metadata_fold_1.json",
+            ],
+        )
+
+    assert cfg.eval.registration.data.metadata.file.endswith(
+        "/ds/lumir/dataset_metadata_fold_1.json"
+    )
 
 
 def test_lumir_dataset_loads_one_fixed_pair_without_materialization(tmp_path):

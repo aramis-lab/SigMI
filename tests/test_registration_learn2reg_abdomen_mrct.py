@@ -35,6 +35,10 @@ def test_learn2reg_config_uses_canonical_training_inventory():
 
     registration_cfg = cfg.eval.registration
     assert registration_cfg.data.metadata.generate is False
+    assert registration_cfg.data.metadata.dir.endswith(
+        "/ds/learn2reg_abdomen_mrct_2021"
+    )
+    assert registration_cfg.data.metadata.filename == "dataset_metadata.json"
     assert registration_cfg.data.metadata.file.endswith(
         "/ds/learn2reg_abdomen_mrct_2021/dataset_metadata.json"
     )
@@ -73,6 +77,27 @@ def test_learn2reg_anatomix_config_uses_named_paper_split():
     assert cfg.eval.registration.data.metadata.file.endswith(
         "/ds/learn2reg_abdomen_mrct_2021/"
         "dataset_metadata_anatomix_split.json"
+    )
+    assert (
+        cfg.eval.registration.data.metadata.filename
+        == "dataset_metadata_anatomix_split.json"
+    )
+
+
+def test_learn2reg_metadata_filename_override_resolves_in_dataset_dir():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "eval.registration.data.metadata.filename="
+                "dataset_metadata_fold_2.json",
+            ],
+        )
+
+    assert cfg.eval.registration.data.metadata.file.endswith(
+        "/ds/learn2reg_abdomen_mrct_2021/dataset_metadata_fold_2.json"
     )
 
 
@@ -130,11 +155,32 @@ def test_masked_deepmi_abdomen_profile_uses_roi_masks_and_new_checkpoint():
     )
     assert cfg.eval.registration.metric.name == "deepmi"
     assert cfg.eval.registration.metric.minimum_mask_fraction == 0.25
+    assert cfg.eval.registration.metric.zero_outside_mask is True
     assert cfg.eval.registration.solver.name == "locor"
     assert cfg.eval.registration.solver.use_masks is True
     assert len(cfg.eval.registration.solver.dense_stages) == 5
     assert cfg.eval.target.run_id == "20260809_011005_siglip_train_aug_masking_p03"
     assert cfg.eval.target.checkpoint_glob == "last-*.ckpt"
+
+
+def test_masked_bbox_unmasked_values_profile_retains_mask_selection():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data="
+                "learn2reg-abdomen-mrct-2021-anatomix",
+                "+ablations/registration_benchmark="
+                "deepmi_masked_bbox_unmasked_values_abdomen",
+                "eval.split=test",
+                "eval.registration.dataset.transform_types=[provided]",
+            ],
+        )
+
+    assert cfg.eval.registration.solver.use_masks is True
+    assert cfg.eval.registration.metric.minimum_mask_fraction == 0.25
+    assert cfg.eval.registration.metric.zero_outside_mask is False
 
 
 def test_learn2reg_registration_dataset_resolves_fixed_pair_annotations(

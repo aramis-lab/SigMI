@@ -8,7 +8,9 @@ root_dir: ${project_root}/ds/lumir
 
 metadata:
   # produced explicitly by utils.scripts.convert_lumir_metadata
-  file: ${project_root}/ds/lumir/dataset_metadata.json
+  dir: ${..root_dir}
+  filename: dataset_metadata.json
+  file: ${.dir}/${.filename}
   generate: false
   force_overwrite: false
 

@@ -65,6 +65,40 @@ released paired subjects as training data. Use
 `learn2reg-abdomen-mrct-2021-anatomix` when reproducing the paper's explicit
 one-validation/seven-test split.
 
+### Category-aware registration folds
+
+Generate complete fold metadata beside an existing dataset JSON. Within every
+included category, fold `i` takes source positions `i, i+k, i+2k, ...` as
+validation and uses the remaining eligible pairs as test. The generated JSONs
+record the stride, source checksum, category sizes, and exact assignments.
+
+```bash
+# abdomen: four folds with two validation pairs each
+pixi run python -m utils.scripts.create_registration_folds \
+    ds/learn2reg_abdomen_mrct_2021/dataset_metadata.json \
+    --source-split train \
+    --n-folds 4
+
+# LUMIR: three folds with three validation pairs from each local category
+pixi run python -m utils.scripts.create_registration_folds \
+    ds/lumir/dataset_metadata.json \
+    --source-split test \
+    --n-folds 3 \
+    --exclude-category in_domain_landmark
+```
+
+The output files are named `dataset_metadata_fold_0.json`, etc. Select or
+sweep them without repeating the dataset directory:
+
+```bash
+eval.registration.data.metadata.filename=dataset_metadata_fold_0.json,dataset_metadata_fold_1.json,dataset_metadata_fold_2.json
+```
+
+For fold HPO, also set `eval.registration.dataset.split=val` and
+`eval.registration.dataset.n_samples=null`; the existing HPO profiles otherwise
+cap tuning at three pairs. Run final registration from the same fold JSON with
+`eval.registration.dataset.split=test`.
+
 ### Run a script on slurm
 
 ```bash

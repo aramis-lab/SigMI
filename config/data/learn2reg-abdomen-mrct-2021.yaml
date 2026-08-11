@@ -8,7 +8,9 @@ root_dir: ${project_root}/ds/learn2reg_abdomen_mrct_2021
 
 metadata:
   # canonical released inventory: all eight paired subjects belong to train.
-  file: ${..root_dir}/dataset_metadata.json
+  dir: ${..root_dir}
+  filename: dataset_metadata.json
+  file: ${.dir}/${.filename}
   generate: false
   force_overwrite: false
 
