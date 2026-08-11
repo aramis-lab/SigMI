@@ -1,0 +1,11 @@
+# @package _global_
+
+# Use ROI masks for the LoCoR bbox and patch rejection without zeroing image values.
+defaults:
+  - deepmi_masked_p03_abdomen
+  - _self_
+
+eval:
+  registration:
+    metric:
+      zero_outside_mask: false

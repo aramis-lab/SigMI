@@ -10,7 +10,7 @@ import torch
 from eval.registration.metrics.interface import tensor_to_mapping
 from eval.registration.metrics.locor import LocorMetric
 import eval.registration.metrics.locor as modular_metric
-from eval.registration.solvers.locor import register_locor
+from eval.registration.solvers.locor import _StageImageParameters, register_locor
 import eval.registration.solvers.locor as modular_solver
 from eval.registration.upstream_parity.common import (
     ComparisonReport,
@@ -45,6 +45,7 @@ def _metric_cfg():
                 "smoothing_std": 2.0 / 3.0,
                 "smoothing_truncate": 4.0,
             },
+            "stage_smoothing": {"truncate": 4.0},
             "static_feature_extractor_fit": {
                 "enabled": False,
                 "n_iterations": 0,
@@ -97,8 +98,13 @@ def _make_pair(spatial_size):
     )
 
 
-def _image_parameters(config_parameters, image):
+def _image_parameters(config_parameters, image, modular):
     spacing = image.coordinate_system.grid_spacing_cpu()
+    if modular:
+        return _StageImageParameters(
+            image_sampling_spacing=2.0 * spacing,
+            sampling_coordinates_padding=None,
+        )
     return config_parameters.ImageParameters(
         image_sampling_spacing=2.0 * spacing,
         similarity_sliding_window_stride=[2, 2, 2],
@@ -131,8 +137,16 @@ def _parameters(
         n_iterations=n_iterations,
         feature_learning_rate=0.01,
         transformation_learning_rate=0.005,
-        reference_image_parameters=_image_parameters(config_parameters, reference),
-        moving_image_parameters=_image_parameters(config_parameters, moving),
+        reference_image_parameters=_image_parameters(
+            config_parameters,
+            reference,
+            modular,
+        ),
+        moving_image_parameters=_image_parameters(
+            config_parameters,
+            moving,
+            modular,
+        ),
         transformation_type=affine_transformation.AffineTransformationTypeDefinition.full(),
     )
     dense_stages = []
@@ -148,10 +162,12 @@ def _parameters(
                 reference_image_parameters=_image_parameters(
                     config_parameters,
                     reference,
+                    modular,
                 ),
                 moving_image_parameters=_image_parameters(
                     config_parameters,
                     moving,
+                    modular,
                 ),
                 reference_regularization_parameters=config_parameters.RegularizationParameters(
                     weight=1.0,

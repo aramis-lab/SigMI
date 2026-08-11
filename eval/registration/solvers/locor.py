@@ -21,7 +21,10 @@ from torch.nn import Module
 from torch.optim import Adam
 from tqdm import tqdm
 
-from eval.registration.metrics.interface import RegistrationMetric, tensor_to_mapping
+from eval.registration.metrics.interface import (
+    RegistrationMetric,
+    tensor_to_mapping,
+)
 from eval.registration.solvers.interface import (
     RegistrationSolver,
     metric_stage_visualization_dir,
@@ -56,7 +59,6 @@ class _StageImageParameters:
 
     image_sampling_spacing: Sequence[int | float] | torch.Tensor
     sampling_coordinates_padding: int | None
-    smoothing_truncate: float
 
 
 def _locor_sample_mapping(sample, role, use_masks):
@@ -114,13 +116,11 @@ def _initialize_metric_registration_stage(
             reference_stage,
             role="fixed",
             sampling_spacing=sampling_spacing,
-            smoothing_truncate=reference_parameters.smoothing_truncate,
         )
         moving_stage = metric.preprocess_stage(
             moving_stage,
             role="moving",
             sampling_spacing=sampling_spacing,
-            smoothing_truncate=reference_parameters.smoothing_truncate,
         )
         deformation_to_moving, _ = initial_deformation.build_full_deformation(
             deformation_coordinates
@@ -275,13 +275,11 @@ def _register(
         reference.cast(device=device),
         role="fixed",
         sampling_spacing=initialization_sampling_spacing,
-        smoothing_truncate=initialization_image_parameters.smoothing_truncate,
     )
     initialization_moving = metric.preprocess_stage(
         moving.cast(device=device),
         role="moving",
         sampling_spacing=initialization_sampling_spacing,
-        smoothing_truncate=initialization_image_parameters.smoothing_truncate,
     )
     metric.initialize(
         fixed=initialization_reference,
@@ -768,12 +766,10 @@ def _build_parameters(solver_cfg, reference, moving):
             ),
             reference_image_parameters=_image_parameters(
                 spacing=reference_spacing,
-                solver_cfg=solver_cfg,
                 stage_cfg=solver_cfg.affine,
             ),
             moving_image_parameters=_image_parameters(
                 spacing=moving_spacing,
-                solver_cfg=solver_cfg,
                 stage_cfg=solver_cfg.affine,
             ),
             transformation_type=AffineTransformationTypeDefinition.full(),
@@ -800,12 +796,10 @@ def _build_parameters(solver_cfg, reference, moving):
                 ),
                 reference_image_parameters=_image_parameters(
                     spacing=reference_spacing,
-                    solver_cfg=solver_cfg,
                     stage_cfg=dense_cfg,
                 ),
                 moving_image_parameters=_image_parameters(
                     spacing=moving_spacing,
-                    solver_cfg=solver_cfg,
                     stage_cfg=dense_cfg,
                 ),
                 reference_regularization_parameters=RegularizationParameters(
@@ -831,10 +825,9 @@ def _build_parameters(solver_cfg, reference, moving):
     )
 
 
-def _image_parameters(spacing, solver_cfg, stage_cfg):
+def _image_parameters(spacing, stage_cfg):
     sampling_spacing = float(stage_cfg.image_sampling_spacing_multiplier) * spacing
     return _StageImageParameters(
         image_sampling_spacing=sampling_spacing,
         sampling_coordinates_padding=stage_cfg.sampling_coordinates_padding,
-        smoothing_truncate=float(solver_cfg.image_smoothing_truncate),
     )

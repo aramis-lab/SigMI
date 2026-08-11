@@ -12,9 +12,6 @@ import torch
 import torch.nn.functional as F
 
 from eval.registration.convex_adam_upstream.convex_adam_utils import correlate
-from eval.registration.locor_upstream.gaussian_sampler import GaussianSampler
-
-
 def tensor_to_mapping(image, mask, spacing_xyz):
     """wrap one project-format tensor in the canonical registration mapping."""
     assert image.ndim == 5 and image.shape[0] == 1
@@ -113,38 +110,11 @@ def shift_with_zeros(image, displacement):
     return output
 
 
-def _smoothed_channels_mapping(image, sampling_spacing, truncate_at_n_stds):
-    """apply the historical stage smoothing without adding descriptors."""
-    voxel_size = image.coordinate_system.grid_spacing_cpu()
-    smoothing_stds = 2.0 * sampling_spacing / voxel_size / 6.0
-    smoothing_stds[sampling_spacing / voxel_size <= 1.0 + 1e-3] = 1e-6
-    smoothing_sampler = GaussianSampler(
-        truncate_at=[truncate_at_n_stds * std for std in smoothing_stds],
-        std=smoothing_stds.tolist(),
-    )
+def _stage_mapping(image):
+    """crop a preprocessed mapping to LoCoR's interior stage grid."""
     values, mask = mapping_values_and_mask(image)
-    values = values * mask
-    smoothed_values = (
-        samplable_volume(
-            values,
-            coordinate_system=image.coordinate_system,
-            sampler=smoothing_sampler,
-        )
-        .sample()
-        .generate_values()
-    )
-    smoothed_mask = (
-        samplable_volume(
-            mask.to(image.dtype),
-            coordinate_system=image.coordinate_system,
-            sampler=smoothing_sampler,
-        )
-        .sample()
-        .generate_values()
-    )
-    smoothed_values = smoothed_values / (smoothed_mask + 1e-6)
-    smoothed_image = samplable_volume(
-        smoothed_values,
+    stage_image = samplable_volume(
+        values,
         coordinate_system=image.coordinate_system,
         mask=mask,
         sampler=LinearInterpolator(limit_direction=LimitDirection.average()),
@@ -153,10 +123,10 @@ def _smoothed_channels_mapping(image, sampling_spacing, truncate_at_n_stds):
         reference=Center(),
         spatial_shape=OriginalShape() - 2,
     )
-    smoothed_values, smoothed_mask = smoothed_image.sample_to(coordinates).generate()
+    values, mask = stage_image.sample_to(coordinates).generate()
     return samplable_volume(
-        smoothed_values,
-        mask=smoothed_mask,
+        values,
+        mask=mask,
         coordinate_system=coordinates,
     )
 
@@ -175,7 +145,7 @@ class RegistrationMetric:
     is_symmetric = False
     channel_mode = "first"
 
-    def normalize(self, image, role):
+    def _preprocess_mapping(self, image, role):
         """apply the metric's native-value preparation on the same grid."""
         values, mask = mapping_values_and_mask(image)
         processed = self._preprocess_values(values, role=role, mask=mask)
@@ -183,7 +153,17 @@ class RegistrationMetric:
 
     def preprocess(self, image, role):
         """prepare one mapping while retaining its coordinates and mask."""
-        return self.normalize(image, role=role)
+        return self._preprocess_mapping(image, role=role)
+
+    def preprocess_stage(
+        self,
+        image,
+        role,
+        sampling_spacing,
+    ):
+        """prepare one mapping on LoCoR's stage grid without smoothing it."""
+        _ = sampling_spacing
+        return _stage_mapping(self.preprocess(image, role=role))
 
     def _preprocess_values(self, image, role, mask):
         _ = role, mask
@@ -192,21 +172,6 @@ class RegistrationMetric:
         image_max = image.amax()
         assert image_max > image_min, "registration images must be non-constant"
         return (image - image_min) / (image_max - image_min)
-
-    def preprocess_stage(
-        self,
-        image,
-        role,
-        sampling_spacing,
-        smoothing_truncate,
-    ):
-        """prepare one image for a solver-owned multiresolution stage."""
-        image = self.preprocess(image, role=role)
-        return _smoothed_channels_mapping(
-            image,
-            sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=smoothing_truncate,
-        )
 
     def initialize(self, fixed, moving, trainable):
         """initialize metric-owned state for one fixed and moving pair."""

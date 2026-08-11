@@ -37,6 +37,7 @@ class LocorMetric(RegistrationMetric):
     is_symmetric = False
 
     def __init__(self, metric_cfg):
+        self.stage_smoothing_truncate = float(metric_cfg.stage_smoothing.truncate)
         self.channel_mode = metric_channel_mode(metric_cfg)
         self.n_features = int(metric_cfg.feature_extractor.n_features)
         self.n_hidden_features = [
@@ -86,16 +87,13 @@ class LocorMetric(RegistrationMetric):
         image,
         role,
         sampling_spacing,
-        smoothing_truncate,
     ):
-        """use upstream LoCoR smoothing for its native multiresolution solver."""
-        normalized = self.normalize(image, role=role)
-        values, mask = mapping_values_and_mask(normalized)
-        intensity = mapping_from_values(values[:, :1], normalized, mask)
+        """apply upstream LoCoR stage smoothing and gradient extraction."""
+        normalized = self._preprocess_mapping(image, role=role)
         return _smoothed_mapping(
-            intensity,
+            normalized,
             sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=smoothing_truncate,
+            truncate_at_n_stds=self.stage_smoothing_truncate,
         )
 
     def _initialize_feature_extractors(self, channels, device, dtype):

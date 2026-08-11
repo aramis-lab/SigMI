@@ -2,6 +2,10 @@ name: locor
 requires_checkpoint: false
 channel_mode: all # first | all
 
+stage_smoothing:
+  # source: upstream LoCoR ImageParameters default.
+  truncate: 4.0
+
 # source: third_party/locor/src/locor/default_config.py at d1b6705.
 feature_extractor:
   n_features: 5

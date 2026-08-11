@@ -1,0 +1,18 @@
+# @package _global_
+
+defaults:
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: locor
+
+eval:
+  registration:
+    metric:
+      loss_mode: sliding_window
+      embedding_score: cosine
+      sliding_window:
+        stride: [24, 24, 24]
+        sampling_mode: jitter
+  target:
+    run_id: 20260809_005352_siglip_train_aug_followup_inclusive_weak_smoothing
+    checkpoint_glob: "last-96000-v1.ckpt"
+    hydra_run_dir: ${eval.target.hydra_multirun_dir}/0_${eval.target.run_id}

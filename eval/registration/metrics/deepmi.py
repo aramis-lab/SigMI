@@ -3,12 +3,15 @@ import logging
 from math import prod
 from random import Random, sample
 
+from composable_mapping import samplable_volume
 from monai.data.utils import dense_patch_slices, iter_patch_slices
 import torch
 import torch.nn.functional as F
 
 from eval.registration.metrics.interface import (
     RegistrationMetric,
+    _stage_mapping,
+    mapping_from_values,
     mapping_values,
     mapping_values_and_mask,
     metric_channel_mode,
@@ -17,11 +20,45 @@ from eval.registration.metrics.deepmi_visualization import (
     save_deepmi_patch_pairs,
     save_deepmi_stage_images,
 )
+from eval.registration.locor_upstream.gaussian_sampler import GaussianSampler
 
 EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
 SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
 
 logger = logging.getLogger(__name__)
+
+
+def _smoothed_stage_mapping(image, sampling_spacing, smoothing_truncate):
+    """apply DeepMI's optional Gaussian blur before building its stage grid."""
+    voxel_size = image.coordinate_system.grid_spacing_cpu()
+    smoothing_stds = 2.0 * sampling_spacing / voxel_size / 6.0
+    smoothing_stds[sampling_spacing / voxel_size <= 1.0 + 1e-3] = 1e-6
+    smoothing_sampler = GaussianSampler(
+        truncate_at=[smoothing_truncate * std for std in smoothing_stds],
+        std=smoothing_stds.tolist(),
+    )
+    values, mask = mapping_values_and_mask(image)
+    values = (
+        samplable_volume(
+            values,
+            coordinate_system=image.coordinate_system,
+            sampler=smoothing_sampler,
+        )
+        .sample()
+        .generate_values()
+    )
+    spatial_support = (
+        samplable_volume(
+            torch.ones_like(mask, dtype=image.dtype),
+            coordinate_system=image.coordinate_system,
+            sampler=smoothing_sampler,
+        )
+        .sample()
+        .generate_values()
+    )
+    return _stage_mapping(
+        mapping_from_values(values / (spatial_support + 1e-6), image, mask)
+    )
 
 
 def _control_grid_patch_slices(spatial_shape, patch_size, sampling_spacing):
@@ -66,6 +103,9 @@ class DeepMIMetric(RegistrationMetric):
         self.model = model
         self.channel_mode = metric_channel_mode(metric_cfg)
         self.embedding_score = metric_cfg.embedding_score
+        self.zero_outside_mask = metric_cfg.zero_outside_mask
+        self.stage_smoothing = metric_cfg.stage_smoothing.enabled
+        self.stage_smoothing_truncate = float(metric_cfg.stage_smoothing.truncate)
         assert self.embedding_score in [
             "cosine",
             "p_joint",
@@ -78,14 +118,38 @@ class DeepMIMetric(RegistrationMetric):
         self.local_cost_moving_embeddings_by_center = {}
         self.local_cost_images = ()
 
+    def preprocess_stage(
+        self,
+        image,
+        role,
+        sampling_spacing,
+    ):
+        """optionally smooth DeepMI inputs on the LoCoR stage grid."""
+        preprocessed = self.preprocess(image, role=role)
+        if not self.stage_smoothing:
+            return _stage_mapping(preprocessed)
+        return _smoothed_stage_mapping(
+            preprocessed,
+            sampling_spacing=sampling_spacing,
+            smoothing_truncate=self.stage_smoothing_truncate,
+        )
+
     def initialize(self, fixed, moving, trainable):
         _ = trainable
         self.local_cost_grid_cache = {}
         self.local_cost_embedding_cache = {}
         self.local_cost_moving_embeddings_by_center = {}
-        fixed = mapping_values(fixed).float()
-        moving = mapping_values(moving).float()
+        fixed_values, fixed_mask = mapping_values_and_mask(fixed)
+        moving_values, moving_mask = mapping_values_and_mask(moving)
+        fixed = self._apply_mask_to_values(fixed_values.float(), fixed_mask)
+        moving = self._apply_mask_to_values(moving_values.float(), moving_mask)
         self.local_cost_images = ((fixed, moving), (moving, fixed))
+
+    def _apply_mask_to_values(self, values, mask):
+        """apply DeepMI's configured image-value mask policy."""
+        if self.zero_outside_mask:
+            return values * mask.to(values.dtype)
+        return values
 
     def local_costs(
         self,
@@ -277,6 +341,10 @@ class DeepMIMetric(RegistrationMetric):
     def init_fixed(self, fixed, cache_key=0):
         reference_values, reference_mask = mapping_values_and_mask(fixed)
         reference_values = self._selected_mapping_channels(reference_values)
+        reference_values = self._apply_mask_to_values(
+            reference_values,
+            reference_mask,
+        )
         random_seed = None
         loss_mode = self.metric_cfg.loss_mode
         sampling_mode = self.metric_cfg.sliding_window.sampling_mode
@@ -286,7 +354,6 @@ class DeepMIMetric(RegistrationMetric):
             random_seed = int(torch.randint(0, 2**31, ()).item())
         for channel_index in range(reference_values.shape[1]):
             fixed = reference_values[:, channel_index : channel_index + 1]
-            fixed = fixed * reference_mask.to(reference_values.dtype)
             channel_cache_key = (
                 cache_key
                 if reference_values.shape[1] == 1
@@ -384,7 +451,6 @@ class DeepMIMetric(RegistrationMetric):
                 warped_moving_mask=warped_moving_mask,
                 spacing_xyz=fixed.coordinate_system.grid_spacing_cpu(),
             )
-        valid_values = valid_mask.to(reference_values.dtype)
         channel_losses = []
         channel_patch_counts = []
         n_channels = reference_values.shape[1]
@@ -394,11 +460,17 @@ class DeepMIMetric(RegistrationMetric):
                 fixed_values = reference_values[
                     :, channel_index : channel_index + 1
                 ]
-                fixed_values = fixed_values * valid_values
+                fixed_values = self._apply_mask_to_values(
+                    fixed_values,
+                    valid_mask,
+                )
             moving_values = registered_values[
                 :, channel_index : channel_index + 1
             ]
-            moving_values = moving_values * valid_values
+            moving_values = self._apply_mask_to_values(
+                moving_values,
+                valid_mask,
+            )
             channel_cache_key = (
                 cache_key if n_channels == 1 else (cache_key, channel_index)
             )
