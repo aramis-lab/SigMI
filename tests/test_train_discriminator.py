@@ -3,11 +3,38 @@ from pathlib import Path
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
+from lightning.fabric.plugins.io import TorchCheckpointIO
 from omegaconf import OmegaConf
 from torch.utils.data import default_collate
 
+from data.batch_transform import SpacingBatchIndex
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
 from train_discriminator import _get_callbacks, _get_dataloaders
+
+
+def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
+    checkpoint_path = tmp_path / "hpc.ckpt"
+    checkpoint_io = TorchCheckpointIO()
+    checkpoint_io.save_checkpoint(
+        {
+            "global_step": 1000,
+            "batch_index": SpacingBatchIndex(
+                index=3,
+                spacing=(1.0, 2.0, 3.0),
+            ),
+        },
+        checkpoint_path,
+    )
+
+    checkpoint = checkpoint_io.load_checkpoint(
+        checkpoint_path,
+        weights_only=False,
+    )
+
+    assert checkpoint["batch_index"] == SpacingBatchIndex(
+        index=3,
+        spacing=(1.0, 2.0, 3.0),
+    )
 
 
 def test_default_config_resolves_validation_sampling_and_schedule():

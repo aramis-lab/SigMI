@@ -30,7 +30,11 @@ def load_discriminator_from_snapshot(snapshot_path, checkpoint_path, config_path
     ) as discriminator_module:
         discriminator = discriminator_module.Discriminator(cfg)
 
-    checkpoint = torch.load(checkpoint_path, map_location="cpu")
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location="cpu",
+        weights_only=False,
+    )
     state_dict = checkpoint["state_dict"]
     discriminator_state_dict = {
         key[len("discriminator.") :]: value

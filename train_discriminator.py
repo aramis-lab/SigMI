@@ -326,6 +326,7 @@ def main(cfg):
             train_dataloaders=train_loader,
             val_dataloaders=val_loader,
             ckpt_path=resume_ckpt_path,
+            weights_only=False,
         )
 
 
