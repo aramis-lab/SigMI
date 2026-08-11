@@ -23,7 +23,7 @@ def _save_nifti(path, values):
     nib.save(nib.Nifti1Image(values, np.eye(4)), path)
 
 
-def test_learn2reg_config_uses_fixed_anatomix_split_and_evaluation():
+def test_learn2reg_config_uses_canonical_training_inventory():
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
         cfg = compose(
             config_name="pipeline",
@@ -55,6 +55,27 @@ def test_learn2reg_config_uses_fixed_anatomix_split_and_evaluation():
     assert modality_configs["mr_roi_mask"].mask_format == "nonzero_labelmap"
 
 
+def test_learn2reg_anatomix_config_uses_named_paper_split():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data="
+                "learn2reg-abdomen-mrct-2021-anatomix",
+            ],
+        )
+
+    assert (
+        cfg.eval.registration.data.name
+        == "learn2reg-abdomen-mrct-2021-anatomix"
+    )
+    assert cfg.eval.registration.data.metadata.file.endswith(
+        "/ds/learn2reg_abdomen_mrct_2021/"
+        "dataset_metadata_anatomix_split.json"
+    )
+
+
 def test_registration_benchmark_profiles_do_not_select_datasets():
     benchmark_dir = CONFIG_DIR / "ablations/registration_benchmark"
     for profile_path in benchmark_dir.glob("*.yaml"):
@@ -71,14 +92,18 @@ def test_learn2reg_anatomix_benchmark_gets_dataset_selection_from_command():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "data@eval.registration.data="
+                "learn2reg-abdomen-mrct-2021-anatomix",
                 "+ablations/registration_benchmark=convex_adam_anatomix",
                 "eval.split=test",
                 "eval.registration.dataset.transform_types=[provided]",
             ],
         )
 
-    assert cfg.eval.registration.data.name == "learn2reg-abdomen-mrct-2021"
+    assert (
+        cfg.eval.registration.data.name
+        == "learn2reg-abdomen-mrct-2021-anatomix"
+    )
     assert cfg.eval.registration.metric.name == "anatomix"
     assert cfg.eval.registration.solver.name == "convex_adam"
     assert cfg.eval.registration.dataset.split == "test"
@@ -91,14 +116,18 @@ def test_masked_deepmi_abdomen_profile_uses_roi_masks_and_new_checkpoint():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "data@eval.registration.data="
+                "learn2reg-abdomen-mrct-2021-anatomix",
                 "+ablations/registration_benchmark=deepmi_masked_p03_abdomen",
                 "eval.split=test",
                 "eval.registration.dataset.transform_types=[provided]",
             ],
         )
 
-    assert cfg.eval.registration.data.name == "learn2reg-abdomen-mrct-2021"
+    assert (
+        cfg.eval.registration.data.name
+        == "learn2reg-abdomen-mrct-2021-anatomix"
+    )
     assert cfg.eval.registration.metric.name == "deepmi"
     assert cfg.eval.registration.metric.minimum_mask_fraction == 0.25
     assert cfg.eval.registration.solver.name == "locor"

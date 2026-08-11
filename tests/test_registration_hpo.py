@@ -243,7 +243,8 @@ def test_learn2reg_anatomix_hpo_uses_exact_constrained_grid():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "data@eval.registration.data="
+                "learn2reg-abdomen-mrct-2021-anatomix",
                 "+ablations/registration_hpo="
                 "learn2reg_abdomen_mrct_convex_adam_anatomix",
             ],
@@ -305,7 +306,8 @@ def test_constrained_grid_hpo_selects_best_feasible_trial(
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "data@eval.registration.data="
+                "learn2reg-abdomen-mrct-2021-anatomix",
                 "+ablations/registration_hpo="
                 "learn2reg_abdomen_mrct_convex_adam_anatomix",
             ],

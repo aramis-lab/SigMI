@@ -58,6 +58,13 @@ pixi run python eval_registration.py \
 The unzipped submission tree is written under
 `registration_eval/exports/lumir_learn2reg_2025/`. Zip it manually for upload.
 
+### Learn2Reg abdomen MR-CT 2021 metadata
+
+The canonical `learn2reg-abdomen-mrct-2021` data config treats all eight
+released paired subjects as training data. Use
+`learn2reg-abdomen-mrct-2021-anatomix` when reproducing the paper's explicit
+one-validation/seven-test split.
+
 ### Run a script on slurm
 
 ```bash

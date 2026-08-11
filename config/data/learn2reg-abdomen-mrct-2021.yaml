@@ -7,7 +7,7 @@ name: learn2reg-abdomen-mrct-2021
 root_dir: ${project_root}/ds/learn2reg_abdomen_mrct_2021
 
 metadata:
-  # fixed 1-val/7-test split matching the Anatomix registration experiments.
+  # canonical released inventory: all eight paired subjects belong to train.
   file: ${..root_dir}/dataset_metadata.json
   generate: false
   force_overwrite: false

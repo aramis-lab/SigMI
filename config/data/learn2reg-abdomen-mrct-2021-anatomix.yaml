@@ -1,0 +1,9 @@
+defaults:
+  - learn2reg-abdomen-mrct-2021
+  - _self_
+
+name: learn2reg-abdomen-mrct-2021-anatomix
+
+metadata:
+  # explicit 1-val/7-test split matching the Anatomix registration experiments.
+  file: ${..root_dir}/dataset_metadata_anatomix_split.json
