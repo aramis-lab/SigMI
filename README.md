@@ -99,6 +99,17 @@ For fold HPO, also set `eval.registration.dataset.split=val` and
 cap tuning at three pairs. Run final registration from the same fold JSON with
 `eval.registration.dataset.split=test`.
 
+Aggregate the completed fold registration multirun with:
+
+```bash
+pixi run areg <multirun-id>
+```
+
+In addition to the per-run report, this writes
+`areg_results/fold_aggregate.csv` with metrics pooled over all fold test sample
+evaluations. It reports both the number of evaluations and unique sample IDs
+because test complements repeat samples across folds.
+
 ### Run a script on slurm
 
 ```bash

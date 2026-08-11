@@ -23,7 +23,9 @@ from eval.registration.locor_upstream.registration import (
     _normalize,
     _smoothed_mapping,
 )
-from eval.registration.solvers.locor import _active_direction_items
+from eval.registration.solvers.locor import (
+    _active_direction_items,
+)
 
 
 def _deepmi_sliding_window_cfg(
@@ -35,6 +37,8 @@ def _deepmi_sliding_window_cfg(
     loss_mode="sliding_window",
     random_patch_count_coefficient=8.0,
     minimum_mask_fraction=0.0,
+    zero_outside_mask=True,
+    stage_smoothing=True,
 ):
     return OmegaConf.create(
         {
@@ -44,6 +48,11 @@ def _deepmi_sliding_window_cfg(
             "patch_size": [2, 2, 2],
             "patch_batch_size": 4,
             "minimum_mask_fraction": minimum_mask_fraction,
+            "zero_outside_mask": zero_outside_mask,
+            "stage_smoothing": {
+                "enabled": stage_smoothing,
+                "truncate": 4.0,
+            },
             "loss_mode": loss_mode,
             "embedding_score": embedding_score,
             "visualization": {
@@ -82,6 +91,7 @@ def _locor_cfg():
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
+            "stage_smoothing": {"truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -219,7 +229,7 @@ class RecordingMetric(RegistrationMetric):
         return (moving_values - fixed_values).square().mean(), 1
 
 
-def test_default_preprocessing_normalizes_and_smooths_without_adding_channels():
+def test_default_stage_preprocessing_does_not_smooth_metric_channels():
     values = torch.rand(
         (1, 1, 10, 10, 10),
         generator=torch.Generator().manual_seed(14),
@@ -239,25 +249,51 @@ def test_default_preprocessing_normalizes_and_smooths_without_adding_channels():
     )
 
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    smoothing_truncate = 4.0
-    expected_stage = _smoothed_mapping(
-        expected_normalized,
-        sampling_spacing=sampling_spacing,
-        truncate_at_n_stds=smoothing_truncate,
-    )
     actual_stage = metric.preprocess_stage(
-        actual_normalized,
+        mapping,
         role="fixed",
         sampling_spacing=sampling_spacing,
-        smoothing_truncate=smoothing_truncate,
     )
     actual_values = actual_stage.sample().generate_values()
-    expected_values = expected_stage.sample().generate_values()
+    expected_values = expected_normalized.sample().generate_values()[
+        :, :, 1:-1, 1:-1, 1:-1
+    ]
     assert actual_values.shape[1] == values.shape[1]
-    torch.testing.assert_close(actual_values, expected_values[:, :1])
+    torch.testing.assert_close(actual_values, expected_values)
 
 
-def test_locor_mapping_preprocessing_delegates_to_upstream_smoothing():
+def test_locor_stage_smoothing_does_not_apply_deepmi_mask_policy():
+    values = torch.ones((1, 1, 6, 6, 6), dtype=torch.float32)
+    mask = torch.zeros_like(values, dtype=torch.bool)
+    mask[:, :, ::2] = True
+    values[~mask] = 9.0
+    mapping = _mapping(values, mask)
+    sampling_spacing = torch.ones(3)
+
+    stage_values = {}
+    stage_masks = {}
+    for zero_outside_mask in (True, False):
+        metric = DeepMIMetric(
+            _deepmi_sliding_window_cfg(
+                zero_outside_mask=zero_outside_mask,
+            ),
+            CountingEmbeddingModel(),
+        )
+        stage = metric.preprocess_stage(
+            mapping,
+            role="fixed",
+            sampling_spacing=sampling_spacing,
+        )
+        stage_values[zero_outside_mask], stage_masks[zero_outside_mask] = (
+            mapping_values_and_mask(stage)
+        )
+
+    torch.testing.assert_close(stage_masks[True], stage_masks[False])
+    torch.testing.assert_close(stage_values[True], stage_values[False])
+    assert stage_values[False][~stage_masks[False]].gt(0.0).all()
+
+
+def test_locor_metric_stage_preprocessing_matches_upstream():
     values = torch.rand(
         (1, 1, 10, 10, 10),
         generator=torch.Generator().manual_seed(25),
@@ -270,29 +306,22 @@ def test_locor_mapping_preprocessing_delegates_to_upstream_smoothing():
     metric = LocorMetric(_locor_cfg())
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
     smoothing_truncate = 4.0
-    normalized_mapping = metric.preprocess(mapping, role="fixed")
-    native_stage = metric.preprocess_stage(
+    normalized = metric._preprocess_mapping(mapping, role="fixed")
+    actual_stage = metric.preprocess_stage(
         mapping,
         role="fixed",
         sampling_spacing=sampling_spacing,
-        smoothing_truncate=smoothing_truncate,
     )
-    assert normalized_mapping.sample().generate_values().shape[1] == 2
-    assert native_stage.sample().generate_values().shape[1] == 2
-    native_normalized = metric.normalize(mapping, role="fixed")
-    normalized_values, normalized_mask = mapping_values_and_mask(native_normalized)
-    expected_native_stage = _smoothed_mapping(
-        mapping_from_values(
-            normalized_values[:, :1],
-            native_normalized,
-            normalized_mask,
-        ),
+    expected_stage = _smoothed_mapping(
+        normalized,
         sampling_spacing=sampling_spacing,
         truncate_at_n_stds=smoothing_truncate,
     )
+    assert normalized.sample().generate_values().shape[1] == 1
+    assert actual_stage.sample().generate_values().shape[1] == 2
     torch.testing.assert_close(
-        native_stage.sample().generate_values(),
-        expected_native_stage.sample().generate_values(),
+        actual_stage.sample().generate_values(),
+        expected_stage.sample().generate_values(),
     )
 
 
@@ -306,6 +335,44 @@ def test_registration_metric_symmetry_contract():
     assert not mlp_deepmi.is_symmetric
     assert SSDMetric.is_symmetric
     assert not LocorMetric.is_symmetric
+
+
+def test_deepmi_can_disable_stage_smoothing_without_changing_the_stage_grid():
+    values = torch.rand(
+        (1, 1, 8, 8, 8),
+        generator=torch.Generator().manual_seed(27),
+    )
+    mapping = _mapping(values, torch.ones_like(values, dtype=torch.bool))
+    sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
+    stages = {}
+    for stage_smoothing in (True, False):
+        metric = DeepMIMetric(
+            _deepmi_sliding_window_cfg(stage_smoothing=stage_smoothing),
+            CountingEmbeddingModel(),
+        )
+        stages[stage_smoothing] = metric.preprocess_stage(
+            mapping,
+            role="fixed",
+            sampling_spacing=sampling_spacing,
+        )
+
+    smoothed_values, smoothed_mask = mapping_values_and_mask(stages[True])
+    unsmoothed_values, unsmoothed_mask = mapping_values_and_mask(stages[False])
+    expected_unsmoothed = RegistrationMetric().preprocess(
+        mapping,
+        role="fixed",
+    ).sample().generate_values()[:, :, 1:-1, 1:-1, 1:-1]
+    assert (
+        stages[True].coordinate_system.spatial_shape
+        == stages[False].coordinate_system.spatial_shape
+    )
+    torch.testing.assert_close(
+        stages[True].coordinate_system.grid_spacing_cpu(),
+        stages[False].coordinate_system.grid_spacing_cpu(),
+    )
+    torch.testing.assert_close(smoothed_mask, unsmoothed_mask)
+    torch.testing.assert_close(unsmoothed_values, expected_unsmoothed)
+    assert not torch.allclose(smoothed_values, unsmoothed_values)
 
 
 def test_locor_direction_selection_respects_symmetry_override():
@@ -382,11 +449,15 @@ def test_deepmi_sliding_window_encodes_overlapping_pairs_and_keeps_moving_grad()
     assert torch.isfinite(moving.grad).all()
 
 
-def test_deepmi_sliding_window_filters_patches_outside_the_common_valid_mask():
+@pytest.mark.parametrize("zero_outside_mask", [True, False])
+def test_deepmi_sliding_window_filters_patches_outside_the_common_valid_mask(
+    zero_outside_mask,
+):
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
             minimum_mask_fraction=0.5,
+            zero_outside_mask=zero_outside_mask,
         ),
         model=CountingEmbeddingModel(),
     )
@@ -407,6 +478,52 @@ def test_deepmi_sliding_window_filters_patches_outside_the_common_valid_mask():
     )
 
     assert patch_count == 4
+
+
+def test_deepmi_can_retain_values_outside_mask_for_kept_patches():
+    class RecordingEmbeddingModel(CountingEmbeddingModel):
+        def __init__(self):
+            super().__init__()
+            self.encoded_batches = []
+
+        def encode(self, imgs):
+            self.encoded_batches.append(imgs.detach().clone())
+            return super().encode(imgs)
+
+    image = torch.ones((1, 1, 4, 4, 4), dtype=torch.float32)
+    mask = torch.zeros_like(image, dtype=torch.bool)
+    mask[:, :, ::2] = True
+    image[~mask] = 9.0
+
+    encoded_values = {}
+    local_cost_values = {}
+    for zero_outside_mask in (True, False):
+        model = RecordingEmbeddingModel()
+        metric = DeepMIMetric(
+            _deepmi_sliding_window_cfg(
+                stride=(2, 2, 2),
+                minimum_mask_fraction=0.5,
+                zero_outside_mask=zero_outside_mask,
+            ),
+            model=model,
+        )
+        mapping = _mapping(image, mask)
+
+        metric.initialize(mapping, mapping, trainable=False)
+        local_cost_values[zero_outside_mask] = metric.local_cost_images[0][0]
+        metric.init_fixed(mapping)
+        _, patch_count = metric.loss(mapping, mapping)
+
+        assert patch_count == 8
+        encoded_values[zero_outside_mask] = torch.cat(
+            model.encoded_batches,
+            dim=0,
+        )
+
+    assert not encoded_values[True].eq(9.0).any()
+    assert encoded_values[False].eq(9.0).any()
+    assert not local_cost_values[True].eq(9.0).any()
+    assert local_cost_values[False].eq(9.0).any()
 
 
 def test_deepmi_minimum_mask_fraction_keeps_most_valid_patch_if_all_fail(caplog):

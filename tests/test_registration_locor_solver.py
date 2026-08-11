@@ -14,6 +14,7 @@ def _metric_cfg():
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
+            "stage_smoothing": {"truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -50,7 +51,6 @@ def _registration_cfg():
                 "learning_rate_multiplier": 1.0,
                 "bidirectional_for_symmetric_metrics": False,
                 "base_dense_learning_rate": 0.04,
-                "image_smoothing_truncate": 4.0,
                 "regularization_base_weight": 400.0,
                 "affine": {
                     "enabled": True,

@@ -1,10 +1,13 @@
 import argparse
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
 from omegaconf import OmegaConf
+
+from eval.registration.evaluations import aggregate_registration_metrics
 
 
 OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
@@ -15,6 +18,9 @@ STRATIFIED_DICE_PATTERNS = (
     "_id_dice_mean",
     "_ood_dice_mean",
     "_multimodal_dice_mean",
+)
+FOLD_METADATA_FILENAME = re.compile(
+    r"(?P<source_stem>.+)_fold_(?P<fold_index>\d+)\.json"
 )
 SOURCE_LABEL_CONFIG_KEYS = [
     "discriminator.architecture",
@@ -38,6 +44,7 @@ REGISTRATION_SETTING_KEYS = [
     "eval.registration.solver.name",
     "eval.registration.evaluation.format",
     "eval.registration.data.name",
+    "eval.registration.data.metadata.filename",
     "eval.registration.dataset.synthesize_moving_image",
     "eval.registration.dataset.transform_types",
     "eval.registration.dataset.n_samples",
@@ -535,6 +542,132 @@ def _sample_stats(sample_metrics):
     return stats
 
 
+def _fold_identity(analysis):
+    filename = analysis.eval_config.get(
+        "eval.registration.data.metadata.filename",
+        "",
+    )
+    match = FOLD_METADATA_FILENAME.fullmatch(str(filename))
+    if match is None:
+        return None
+    return (
+        f"{match.group('source_stem')}.json",
+        int(match.group("fold_index")),
+    )
+
+
+def _fold_group_key(analysis, source_filename):
+    dataset_split = analysis.eval_overrides.get(
+        "eval.registration.dataset.split",
+        analysis.eval_config.get("eval.registration.dataset.split", ""),
+    )
+    return (
+        analysis.eval_multirun_name,
+        analysis.label,
+        analysis.source_multirun_name,
+        analysis.source_run_name,
+        _setting_name(analysis.eval_overrides, analysis.eval_config),
+        source_filename,
+        dataset_split,
+        analysis.eval_config.get("seed", ""),
+    )
+
+
+def _sample_metric_rows(sample_metrics):
+    return [
+        {
+            key: value
+            for key, value in row.items()
+            if not pd.isna(value)
+        }
+        for row in sample_metrics.to_dict("records")
+    ]
+
+
+def _pooled_fold_summary(analyses):
+    assert all(analysis.status == "ok" for analysis in analyses)
+    assert all(len(analysis.sample_metrics) > 0 for analysis in analyses)
+    evaluation_formats = {
+        analysis.eval_config["eval.registration.evaluation.format"]
+        for analysis in analyses
+    }
+    assert len(evaluation_formats) == 1
+
+    rows = [
+        row
+        for analysis in analyses
+        for row in _sample_metric_rows(analysis.sample_metrics)
+    ]
+    evaluated_rows = [row for row in rows if row["local_metrics_computed"]]
+    runtimes = [row["registration_runtime_seconds"] for row in rows]
+    patch_counts = [
+        row["mean_original_resolution_patch_count"] for row in rows
+    ]
+    summary = {
+        "num_sample_evaluations": len(rows),
+        "num_unique_samples": len({str(row["sample_id"]) for row in rows}),
+        "num_local_metric_samples": len(evaluated_rows),
+        "num_skipped_local_metric_samples": len(rows) - len(evaluated_rows),
+        "registration_runtime_mean_seconds": float(pd.Series(runtimes).mean()),
+        "registration_runtime_median_seconds": float(
+            pd.Series(runtimes).median()
+        ),
+        "registration_runtime_total_seconds": float(sum(runtimes)),
+        "macro_mean_original_resolution_patch_count": float(
+            pd.Series(patch_counts).mean()
+        ),
+    }
+    if len(evaluated_rows) > 0:
+        summary.update(
+            aggregate_registration_metrics(
+                evaluation_format=evaluation_formats.pop(),
+                rows=evaluated_rows,
+            )
+        )
+    return summary
+
+
+def _fold_aggregate_rows(analyses):
+    grouped = {}
+    for analysis in analyses:
+        fold_identity = _fold_identity(analysis)
+        if fold_identity is None or analysis.status != "ok":
+            continue
+        source_filename, fold_index = fold_identity
+        key = _fold_group_key(analysis, source_filename)
+        grouped.setdefault(key, []).append((fold_index, analysis))
+
+    rows = []
+    for key, fold_analyses in sorted(grouped.items()):
+        if len(fold_analyses) < 2:
+            continue
+        fold_analyses.sort(key=lambda item: item[0])
+        fold_indices = [fold_index for fold_index, _ in fold_analyses]
+        assert len(fold_indices) == len(set(fold_indices))
+        assert fold_indices == list(range(fold_indices[-1] + 1))
+        analyses_for_group = [analysis for _, analysis in fold_analyses]
+        first = analyses_for_group[0]
+        row = {
+            "eval_multirun": _short_multirun_name(first.eval_multirun_name),
+            "label": first.label,
+            "source_multirun": _short_multirun_name(
+                first.source_multirun_name
+            ),
+            "source_run": _short_run_id(first.source_run_name),
+            "registration_setting": _setting_name(
+                first.eval_overrides,
+                first.eval_config,
+            ),
+            "source_metadata_filename": key[5],
+            "dataset_split": key[6],
+            "folds": ",".join(str(index) for index in fold_indices),
+            "num_folds": len(fold_indices),
+        }
+        row.update(_pooled_fold_summary(analyses_for_group))
+        rows.append(row)
+    return rows
+
+
 def _combined_summary_rows(analyses):
     rows = []
     for analysis in analyses:
@@ -906,7 +1039,13 @@ def _selection_report_line(selection, labels_by_eval_run_dir):
     return f"- `{multirun_name}`: `{selection.multirun_dir}`"
 
 
-def _write_report(output_dir, selections, analyses, combined_summary_df):
+def _write_report(
+    output_dir,
+    selections,
+    analyses,
+    combined_summary_df,
+    fold_aggregate_df,
+):
     report_path = output_dir / RESULTS_DIR_NAME / "report.md"
     report_dir = report_path.parent
     missing = combined_summary_df[combined_summary_df["status"] != "ok"]
@@ -944,6 +1083,20 @@ def _write_report(output_dir, selections, analyses, combined_summary_df):
         "",
         _registration_settings_table(analyses),
         "",
+        "## Cross-Fold Aggregate",
+        "",
+        (
+            "Metrics are pooled over fold test sample evaluations. Repeated "
+            "sample IDs are retained because each occurrence uses a different "
+            "fold-selected hyperparameter set."
+        ),
+        "",
+        (
+            _markdown_table(fold_aggregate_df)
+            if len(fold_aggregate_df) > 0
+            else "No multi-fold groups found."
+        ),
+        "",
         "## Combined Summary",
         "",
         _markdown_table(combined_summary_df),
@@ -975,6 +1128,7 @@ def _write_report(output_dir, selections, analyses, combined_summary_df):
             "## CSV Exports",
             "",
             "- [combined_summary.csv](combined_summary.csv)",
+            "- [fold_aggregate.csv](fold_aggregate.csv)",
             "",
         ]
     )
@@ -995,7 +1149,15 @@ def main():
 
     combined_summary_df = pd.DataFrame(_combined_summary_rows(analyses))
     combined_summary_df.to_csv(results_dir / "combined_summary.csv", index=False)
-    _write_report(output_dir, selections, analyses, combined_summary_df)
+    fold_aggregate_df = pd.DataFrame(_fold_aggregate_rows(analyses))
+    fold_aggregate_df.to_csv(results_dir / "fold_aggregate.csv", index=False)
+    _write_report(
+        output_dir,
+        selections,
+        analyses,
+        combined_summary_df,
+        fold_aggregate_df,
+    )
 
     print(f"wrote {results_dir / 'report.md'}")
 

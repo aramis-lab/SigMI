@@ -1,12 +1,14 @@
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from utils.scripts.analyze_multi import _analyze_runs, _best_rows, _summary_rows
 from utils.scripts.analyze_registration import (
     RegistrationRunAnalysis,
     _comparison_table,
     _comparison_metric_columns,
+    _fold_aggregate_rows,
     _normalize_registration_config,
     _normalize_registration_overrides,
     _resolve_config_text,
@@ -64,6 +66,87 @@ def test_areg_reports_runtime_and_optional_patch_counts():
     assert metrics["registration_runtime_mean_seconds"] == 4.0
     assert stats["registration_runtime_seconds_std"] == 1.0
     assert stats["mean_original_resolution_patch_count_std"] == 2.0
+
+
+def test_areg_pools_category_aware_fold_sample_metrics():
+    configs = [
+        {
+            "seed": 42,
+            "eval.registration.metric.name": "deepmi",
+            "eval.registration.solver.name": "locor",
+            "eval.registration.evaluation.format": (
+                "learn2reg_abdomen_mrct_2021"
+            ),
+            "eval.registration.data.name": "learn2reg-abdomen-mrct-2021",
+            "eval.registration.data.metadata.filename": (
+                f"dataset_metadata_fold_{fold_index}.json"
+            ),
+            "eval.registration.dataset.split": "test",
+            "eval.registration.dataset.transform_types": "['provided']",
+            "eval.registration.dataset.n_samples": None,
+        }
+        for fold_index in range(2)
+    ]
+    fold_metrics = [
+        pd.DataFrame(
+            {
+                "sample_id": ["a", "b"],
+                "local_metrics_computed": [True, True],
+                "registration_runtime_seconds": [1.0, 3.0],
+                "mean_original_resolution_patch_count": [10.0, 12.0],
+                "learn2reg_abdomen_mrct_dice": [0.6, 0.8],
+                "learn2reg_abdomen_mrct_initial_dice": [0.4, 0.5],
+                "learn2reg_abdomen_mrct_folds_percent": [0.0, 0.2],
+            }
+        ),
+        pd.DataFrame(
+            {
+                "sample_id": ["b", "c"],
+                "local_metrics_computed": [True, True],
+                "registration_runtime_seconds": [2.0, 4.0],
+                "mean_original_resolution_patch_count": [14.0, 16.0],
+                "learn2reg_abdomen_mrct_dice": [0.7, 0.9],
+                "learn2reg_abdomen_mrct_initial_dice": [0.5, 0.6],
+                "learn2reg_abdomen_mrct_folds_percent": [0.1, 0.3],
+            }
+        ),
+    ]
+    analyses = [
+        RegistrationRunAnalysis(
+            eval_run_dir=None,
+            eval_multirun_name="fold_eval",
+            eval_run_name=f"{fold_index}_fold_eval",
+            source_run_dir=None,
+            source_multirun_name="",
+            source_run_name="",
+            label="deepmi",
+            status="ok",
+            eval_overrides={},
+            eval_config=configs[fold_index],
+            source_overrides={},
+            source_config={},
+            summary={},
+            sample_metrics=fold_metrics[fold_index],
+        )
+        for fold_index in range(2)
+    ]
+
+    rows = _fold_aggregate_rows(analyses)
+
+    assert len(rows) == 1
+    aggregate = rows[0]
+    assert aggregate["source_metadata_filename"] == "dataset_metadata.json"
+    assert aggregate["dataset_split"] == "test"
+    assert aggregate["folds"] == "0,1"
+    assert aggregate["num_folds"] == 2
+    assert aggregate["num_sample_evaluations"] == 4
+    assert aggregate["num_unique_samples"] == 3
+    assert aggregate["learn2reg_abdomen_mrct_dice_mean"] == pytest.approx(0.75)
+    assert aggregate["learn2reg_abdomen_mrct_dice_median"] == pytest.approx(
+        0.75
+    )
+    assert aggregate["registration_runtime_mean_seconds"] == 2.5
+    assert aggregate["registration_runtime_total_seconds"] == 10.0
 
 
 def test_areg_normalizes_pre_data_refactor_registration_schema():

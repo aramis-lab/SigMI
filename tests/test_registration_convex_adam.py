@@ -253,6 +253,8 @@ def _deepmi_cfg():
             "patch_size": [2, 2, 2],
             "patch_batch_size": 4,
             "minimum_mask_fraction": 0.0,
+            "zero_outside_mask": True,
+            "stage_smoothing": {"enabled": True, "truncate": 4.0},
             "loss_mode": "sliding_window",
             "embedding_score": "cosine",
             "visualization": {"n_patch_pairs": 3, "random_seed": 0},
@@ -273,6 +275,7 @@ def _locor_cfg(static_iterations=1):
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
+            "stage_smoothing": {"truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -301,7 +304,10 @@ def _locor_cfg(static_iterations=1):
 
 
 def _cross_solver_metrics():
-    common = {"requires_checkpoint": False, "channel_mode": "first"}
+    common = {
+        "requires_checkpoint": False,
+        "channel_mode": "first",
+    }
     return {
         "ssd": SSDMetric(
             OmegaConf.create(
