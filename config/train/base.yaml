@@ -76,7 +76,7 @@ checkpoint:
     - monitor: step
       every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: max
-      save_top_k: 1
+      save_top_k: 3
       filename: "last-{step}"
       auto_insert_metric_name: false
     - monitor: val/bce_loss

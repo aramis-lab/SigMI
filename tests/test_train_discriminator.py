@@ -36,6 +36,8 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.checkpoint.every_n_train_steps == (
         cfg.train.trainer_kwargs.max_steps // cfg.train.num_validation_epochs
     )
+    assert cfg.train.checkpoint.kwargs_list[0].monitor == "step"
+    assert cfg.train.checkpoint.kwargs_list[0].save_top_k == 3
     extensive_cfg = cfg.train.extensive_validation
     assert extensive_cfg.start_step == 80000
     assert extensive_cfg.every_n_train_steps == 2000
