@@ -970,7 +970,7 @@ class DeepMIMetric(RegistrationMetric):
         """keep patches with enough support in the supplied validity mask."""
         minimum_fraction = float(self.metric_cfg.minimum_mask_fraction)
         assert 0.0 <= minimum_fraction <= 1.0
-        if minimum_fraction == 0.0:
+        if minimum_fraction == 0.0 or len(patch_slices) == 1:
             return patch_slices
         batch_size = int(self.metric_cfg.patch_batch_size)
         kept_slices = []

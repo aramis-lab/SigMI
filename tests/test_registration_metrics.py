@@ -409,6 +409,30 @@ def test_deepmi_sliding_window_filters_patches_outside_the_common_valid_mask():
     assert patch_count == 4
 
 
+def test_deepmi_minimum_mask_fraction_does_not_remove_a_single_patch():
+    metric = DeepMIMetric(
+        _deepmi_sliding_window_cfg(
+            stride=(2, 2, 2),
+            minimum_mask_fraction=0.5,
+        ),
+        model=CountingEmbeddingModel(),
+    )
+    image = torch.rand(
+        (1, 1, 2, 2, 2),
+        generator=torch.Generator().manual_seed(37),
+    )
+    full_mask = torch.ones_like(image, dtype=torch.bool)
+    empty_mask = torch.zeros_like(image, dtype=torch.bool)
+
+    metric.init_fixed(_mapping(image, full_mask))
+    _, patch_count = metric.loss(
+        fixed=_mapping(image, full_mask),
+        warped_moving=_mapping(image, empty_mask),
+    )
+
+    assert patch_count == 1
+
+
 def test_deepmi_rechecks_common_valid_mask_on_every_loss_call():
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
