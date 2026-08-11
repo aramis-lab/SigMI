@@ -3,7 +3,6 @@ import json
 import random
 import re
 import shutil
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -82,12 +81,10 @@ def _split_metadata(samples, sample_variants_enabled):
     return split_metadata
 
 
-def _sampling_geometry(path):
+def _sampling_geometry(image):
     """record canonical geometry needed to plan spacing-aware batches."""
-    image = nib.as_closest_canonical(nib.load(path))
-    assert len(image.shape) == 3, (
-        f"Expected 3D image shape, got {image.shape} for {path}"
-    )
+    image = nib.as_closest_canonical(image)
+    assert len(image.shape) == 3, f"Expected 3D image shape, got {image.shape}"
     return {
         "spatial_size": [int(value) for value in image.shape],
         "affine": np.asarray(image.affine, dtype=np.float64).tolist(),
@@ -170,14 +167,7 @@ def create_metadata(data_cfg, seed, metadata_path=None):
             f"Expected 3D image shape, got {spatial_size} for {relfile}"
         )
         sample["spatial_size"] = spatial_size
-        canonical_image = nib.as_closest_canonical(image)
-        sample["sampling_geometry"] = {
-            "spatial_size": [int(value) for value in canonical_image.shape],
-            "affine": np.asarray(
-                canonical_image.affine,
-                dtype=np.float64,
-            ).tolist(),
-        }
+        sample["sampling_geometry"] = _sampling_geometry(image)
         _update_size_stats(dataset_size_stats, spatial_size)
         _update_size_stats(category_size_stats[sample["category"]], spatial_size)
 
@@ -251,49 +241,6 @@ def ensure_metadata(data_cfg, seed):
         if data_cfg.metadata.force_overwrite or not path.exists():
             return create_metadata(data_cfg, seed=seed, metadata_path=path)
         return json.loads(path.read_text())
-
-
-def _metadata_samples(metadata):
-    for category in metadata["categories"].values():
-        for split in category["splits"].values():
-            yield from split["samples"]
-
-
-def ensure_sampling_geometry(data_cfg, seed):
-    """add canonical geometry to generated metadata once when batching needs it."""
-    metadata = ensure_metadata(data_cfg, seed)
-    samples = list(_metadata_samples(metadata))
-    present = ["sampling_geometry" in sample for sample in samples]
-    assert all(present) or not any(present), (
-        "dataset metadata has partially populated sampling_geometry"
-    )
-    if all(present):
-        return metadata
-
-    assert data_cfg.metadata.generate, (
-        "spacing-aware batching requires sampling_geometry in fixed metadata"
-    )
-    path = Path(data_cfg.metadata.file)
-    lock_path = path.parent / f"{path.name}.lock"
-    root = Path(data_cfg.root_dir)
-    with FileLock(lock_path):
-        metadata = json.loads(path.read_text())
-        samples = list(_metadata_samples(metadata))
-        present = ["sampling_geometry" in sample for sample in samples]
-        assert all(present) or not any(present), (
-            "dataset metadata has partially populated sampling_geometry"
-        )
-        if not all(present):
-            paths = [
-                root / next(iter(sample["modality_relfiles"].values()))
-                for sample in samples
-            ]
-            with ThreadPoolExecutor(max_workers=min(8, len(paths))) as executor:
-                geometries = executor.map(_sampling_geometry, paths)
-                for sample, geometry in zip(samples, geometries):
-                    sample["sampling_geometry"] = geometry
-            path.write_text(json.dumps(metadata, indent=4))
-    return metadata
 
 
 def reset_cache(data_cfg):
@@ -392,7 +339,16 @@ def get_sampling_geometries(data_cfg, seed, split: Split):
     assert not data_cfg.preprocessing.crop_foreground.enabled, (
         "spacing-aware batching does not support crop_foreground"
     )
-    metadata = ensure_sampling_geometry(data_cfg, seed)
+    metadata = ensure_metadata(data_cfg, seed)
+    split_samples = [
+        sample
+        for category in metadata["categories"].values()
+        for sample in category["splits"][split]["samples"]
+    ]
+    assert all("sampling_geometry" in sample for sample in split_samples), (
+        "spacing-aware batching requires sampling_geometry; regenerate "
+        f"{data_cfg.metadata.file} with the current metadata creator"
+    )
     modality_subsets = OmegaConf.to_container(
         data_cfg.modality_sampling,
         resolve=True,

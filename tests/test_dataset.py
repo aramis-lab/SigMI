@@ -46,7 +46,6 @@ from data.dataset import (
     _sampling_geometry,
     create_metadata,
     ensure_metadata,
-    ensure_sampling_geometry,
     get_sampling_geometries,
     get_persistent_dataset,
 )
@@ -1232,10 +1231,7 @@ def test_fixed_metadata_is_loaded_without_generation(tmp_path, monkeypatch):
     assert ensure_metadata(cfg, seed=42) == expected
 
 
-def test_sampling_geometry_is_added_once_to_existing_generated_metadata(tmp_path):
-    image_path = tmp_path / "sample.nii.gz"
-    affine = np.diag([1.5, 2.0, 2.5, 1.0])
-    nib.save(nib.Nifti1Image(np.zeros((8, 9, 10)), affine), image_path)
+def test_sampling_geometry_requires_current_metadata(tmp_path):
     metadata_path = tmp_path / "metadata.json"
     metadata_path.write_text(
         json.dumps(
@@ -1249,7 +1245,7 @@ def test_sampling_geometry_is_added_once_to_existing_generated_metadata(tmp_path
                                         "id": 0,
                                         "orig_id": "sample",
                                         "category": "default",
-                                        "modality_relfiles": {"c1": image_path.name},
+                                        "modality_relfiles": {"c1": "sample.nii.gz"},
                                     }
                                 ]
                             },
@@ -1263,23 +1259,17 @@ def test_sampling_geometry_is_added_once_to_existing_generated_metadata(tmp_path
     )
     cfg = OmegaConf.create(
         {
-            "root_dir": str(tmp_path),
             "metadata": {
                 "file": str(metadata_path),
-                "generate": True,
+                "generate": False,
                 "force_overwrite": False,
             },
+            "preprocessing": {"crop_foreground": {"enabled": False}},
         }
     )
 
-    metadata = ensure_sampling_geometry(cfg, seed=0)
-    geometry = metadata["categories"]["default"]["splits"]["train"][
-        "samples"
-    ][0]["sampling_geometry"]
-
-    assert geometry["spatial_size"] == [8, 9, 10]
-    np.testing.assert_array_equal(geometry["affine"], affine)
-    assert ensure_sampling_geometry(cfg, seed=0) == metadata
+    with pytest.raises(AssertionError, match="regenerate"):
+        get_sampling_geometries(cfg, seed=0, split="train")
 
 
 def test_sampling_geometry_matches_persistent_ras_orientation(tmp_path):
@@ -1294,7 +1284,7 @@ def test_sampling_geometry_matches_persistent_ras_orientation(tmp_path):
     )
     nib.save(nib.Nifti1Image(np.zeros((8, 9, 10)), affine), image_path)
 
-    geometry = _sampling_geometry(image_path)
+    geometry = _sampling_geometry(nib.load(image_path))
     sample = mT.Compose(
         [
             mT.LoadImaged(["c1"]),
@@ -1382,6 +1372,10 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
     samples = metadata["categories"]["default"]["splits"]["train"]["samples"]
     assert metadata["total_n_samples"] == 1
     assert samples[0]["orig_id"] == "UPENN-GBM-00001"
+    assert samples[0]["sampling_geometry"] == {
+        "spatial_size": [8, 9, 10],
+        "affine": np.eye(4).tolist(),
+    }
     assert samples[0]["modality_relfiles"] == {
         "t1": (
             "images_structural_unstripped/UPENN-GBM-00001_11/"
