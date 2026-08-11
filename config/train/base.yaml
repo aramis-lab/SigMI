@@ -159,6 +159,7 @@ extensive_validation:
 
     dataset:
       synthesize_moving_image: ${train.extensive_validation.registration.data.registration_integration.synthesize_moving_image}
+      annotated_only: ${train.extensive_validation.registration.data.registration_integration.annotated_only}
       split: val
       transform_types: ["deformable"]
       sample_ids: null

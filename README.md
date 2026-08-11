@@ -38,10 +38,11 @@ evaluation cases. The downloadable `simplelabelsVal` maps provide coarse local
 Dice/HD95 checks; the leaderboard evaluates the same exported fields with
 hidden fine labels and landmarks.
 
-LUMIR enables `evaluation.skip_missing_annotations`, so registration and
-submission export still cover every official pair. Local metrics are computed
-only for pairs whose downloaded label maps are available; skipped pairs and
-their missing annotations are recorded in the per-sample and summary metrics.
+LUMIR metadata retains every official pair for leaderboard export, while local
+registration defaults to `dataset.annotated_only=true`. Set
+`eval.registration.dataset.annotated_only=false` to register and export every
+official pair. Missing local annotations then skip metric computation but not
+registration or export.
 
 For example, inspect the resolved LUMIR/LoCoR registration config with:
 

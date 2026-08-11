@@ -160,6 +160,7 @@ def test_learn2reg_registration_dataset_resolves_fixed_pair_annotations(
     )
     selection_cfg = SimpleNamespace(
         synthesize_moving_image=False,
+        annotated_only=False,
         split="val",
         transform_types=["provided"],
         n_samples=None,

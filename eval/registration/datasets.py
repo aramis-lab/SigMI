@@ -73,6 +73,16 @@ def _fixed_registration_rows(data_cfg, selection_cfg, seed):
     return resolved_rows
 
 
+def _has_ground_truth(row):
+    has_label_maps = (
+        "fixed_label_map_path" in row and "moving_label_map_path" in row
+    )
+    has_landmarks = (
+        "reference_landmarks" in row and "target_landmarks" in row
+    )
+    return has_label_maps or has_landmarks
+
+
 class RegistrationDataset:
     """load registration pairs and their optional evaluation annotations.
 
@@ -92,6 +102,11 @@ class RegistrationDataset:
                 data_cfg,
                 selection_cfg,
                 seed,
+            )
+        if selection_cfg.annotated_only:
+            self.rows = [row for row in self.rows if _has_ground_truth(row)]
+            assert len(self.rows) > 0, (
+                "registration annotated_only filter matched no rows"
             )
         if selection_cfg.sample_ids is not None:
             assert selection_cfg.n_samples is None, (

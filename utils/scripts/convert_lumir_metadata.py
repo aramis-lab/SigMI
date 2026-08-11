@@ -8,7 +8,9 @@ _LUMIR_NAME = re.compile(
     r"LUMIRMRI_(?P<subject_id>\d{4})_(?P<modality_id>\d{4})\.nii\.gz"
 )
 _EVALUATION_TASKS = {
-    "LUMIR25_VAL_LUMIR24_Landmark_evaluation_config.json": "landmark",
+    "LUMIR25_VAL_LUMIR24_Landmark_evaluation_config.json": (
+        "in_domain_landmark"
+    ),
     "LUMIR25_VAL_LUMIR24_Segmentation_evaluation_config.json": (
         "in_domain_segmentation"
     ),
@@ -25,6 +27,13 @@ def _relative_path(value):
     return str(value).removeprefix("./")
 
 
+def _label_relative_path(image_relative_path):
+    return image_relative_path.replace(
+        "imagesVal/",
+        "simplelabelsVal/",
+    )
+
+
 def _image_identity(relative_path):
     match = _LUMIR_NAME.fullmatch(Path(relative_path).name)
     assert match is not None, f"unexpected LUMIR image name: {relative_path}"
@@ -34,10 +43,7 @@ def _image_identity(relative_path):
 def _sample(relative_path, sample_id, category, spatial_size, root):
     identity = _image_identity(relative_path)
     modality_relfiles = {"t1": relative_path}
-    label_relative_path = relative_path.replace(
-        "imagesVal/",
-        "simplelabelsVal/",
-    )
+    label_relative_path = _label_relative_path(relative_path)
     if (root / label_relative_path).exists():
         modality_relfiles["simple_labels"] = label_relative_path
     return {
@@ -126,19 +132,19 @@ def convert_lumir_metadata(source_path, output_path, evaluation_config_dir):
     ]
 
     registration_pairs = []
-    for index, pair in enumerate(validation_pairs):
+    for pair_index, pair in enumerate(validation_pairs):
         fixed_identity = _image_identity(pair["fixed"])
         moving_identity = _image_identity(pair["moving"])
         sample_id = (
             f"{fixed_identity['subject_id']}_{fixed_identity['modality_id']}"
             f"--{moving_identity['subject_id']}_{moving_identity['modality_id']}"
         )
-        fixed_label = pair["fixed"].replace("imagesVal/", "simplelabelsVal/")
-        moving_label = pair["moving"].replace("imagesVal/", "simplelabelsVal/")
+        fixed_label = _label_relative_path(pair["fixed"])
+        moving_label = _label_relative_path(pair["moving"])
         row = {
             "sample_id": sample_id,
             "orig_id": sample_id,
-            "pair_index": index,
+            "pair_index": pair_index,
             "category": evaluation_task_by_sample_id[sample_id],
             "transform_type": "provided",
             "fixed_relfile": pair["fixed"],

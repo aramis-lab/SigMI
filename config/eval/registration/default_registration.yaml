@@ -12,6 +12,7 @@ visualization:
 
 dataset:
   synthesize_moving_image: ${eval.registration.data.registration_integration.synthesize_moving_image}
+  annotated_only: ${eval.registration.data.registration_integration.annotated_only}
   split: ${oc.select:eval.registration.data.registration_integration.default_split,${eval.split}}
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null

@@ -34,6 +34,7 @@ def test_registration_dataset_keeps_native_xyz_tensor_order(
     )
     selection_cfg = SimpleNamespace(
         synthesize_moving_image=False,
+        annotated_only=False,
         n_samples=None,
         sample_ids=None,
     )
@@ -84,6 +85,7 @@ def test_registration_dataset_loads_selected_synthetic_pair(
     selection_cfg = SimpleNamespace(
         split="val",
         synthesize_moving_image=True,
+        annotated_only=False,
         transform_types=["deformable"],
         n_samples=None,
         sample_ids=None,
@@ -133,6 +135,7 @@ def test_fixed_registration_pair_has_no_ground_truth_moving_image(
     )
     selection_cfg = SimpleNamespace(
         synthesize_moving_image=False,
+        annotated_only=False,
         n_samples=None,
         sample_ids=None,
     )
@@ -162,6 +165,7 @@ def test_registration_dataset_selects_explicit_ids_in_configured_order(
     )
     selection_cfg = SimpleNamespace(
         synthesize_moving_image=False,
+        annotated_only=False,
         n_samples=None,
         sample_ids=["case_c", "case_a"],
     )
@@ -173,3 +177,41 @@ def test_registration_dataset_selects_explicit_ids_in_configured_order(
     )
 
     assert [row["sample_id"] for row in dataset.rows] == ["case_c", "case_a"]
+
+
+def test_registration_dataset_selects_only_annotated_rows(monkeypatch):
+    rows = [
+        {"sample_id": "unannotated"},
+        {
+            "sample_id": "label_maps",
+            "fixed_label_map_path": "fixed-labels.nii.gz",
+            "moving_label_map_path": "moving-labels.nii.gz",
+        },
+        {
+            "sample_id": "landmarks",
+            "reference_landmarks": [[0.0, 0.0, 0.0]],
+            "target_landmarks": [[0.0, 0.0, 0.0]],
+        },
+    ]
+    monkeypatch.setattr(
+        datasets,
+        "_fixed_registration_rows",
+        lambda data_cfg, selection_cfg, seed: rows,
+    )
+    selection_cfg = SimpleNamespace(
+        synthesize_moving_image=False,
+        annotated_only=True,
+        n_samples=None,
+        sample_ids=None,
+    )
+
+    dataset = RegistrationDataset(
+        data_cfg=SimpleNamespace(),
+        selection_cfg=selection_cfg,
+        seed=42,
+    )
+
+    assert [row["sample_id"] for row in dataset.rows] == [
+        "label_maps",
+        "landmarks",
+    ]

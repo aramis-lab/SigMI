@@ -24,32 +24,36 @@ def _save_nifti(path, values, affine=None):
     nib.save(nib.Nifti1Image(values, affine), path)
 
 
-def test_lumir_converter_maps_official_validation_to_fixed_test_pairs(tmp_path):
+def test_lumir_converter_keeps_pairs_without_ground_truth_for_export(tmp_path):
+    segmentation_pair = {
+        "fixed": "./imagesVal/LUMIRMRI_3455_0000.nii.gz",
+        "moving": "./imagesVal/LUMIRMRI_3454_0000.nii.gz",
+    }
+    landmark_pair = {
+        "fixed": "./imagesVal/LUMIRMRI_3485_0000.nii.gz",
+        "moving": "./imagesVal/LUMIRMRI_3484_0000.nii.gz",
+    }
     source = {
         "name": "LUMIR",
         "release": "0.1",
         "numTraining": 1,
-        "numValidation": 1,
+        "numValidation": 2,
         "tensorImageShape": {"0": [6, 7, 8]},
         "training": [
             {"image": "./imagesTr/LUMIRMRI_0000_0000.nii.gz"},
         ],
-        "validation": [
-            {
-                "fixed": "./imagesVal/LUMIRMRI_3455_0000.nii.gz",
-                "moving": "./imagesVal/LUMIRMRI_3454_0000.nii.gz",
-            }
-        ],
+        "validation": [landmark_pair, segmentation_pair],
     }
     source_path = tmp_path / "LUMIR25_dataset.json"
     source_path.write_text(json.dumps(source))
     evaluation_config_dir = tmp_path / "evaluation_configs"
     evaluation_config_dir.mkdir()
-    evaluation_pairs = source["validation"]
     evaluation_configs = {
-        "LUMIR25_VAL_LUMIR24_Landmark_evaluation_config.json": [],
+        "LUMIR25_VAL_LUMIR24_Landmark_evaluation_config.json": [
+            landmark_pair
+        ],
         "LUMIR25_VAL_LUMIR24_Segmentation_evaluation_config.json": (
-            evaluation_pairs
+            [segmentation_pair]
         ),
         "LUMIR25_VAL_HighField_Segmentation_evaluation_config.json": [],
         "LUMIR25_VAL_MultiModal_Segmentation_evaluation_config.json": [],
@@ -71,10 +75,16 @@ def test_lumir_converter_maps_official_validation_to_fixed_test_pairs(tmp_path):
     splits = metadata["categories"]["default"]["splits"]
     assert splits["train"]["n_samples"] == 1
     assert splits["val"]["n_samples"] == 0
-    assert splits["test"]["n_samples"] == 2
+    assert splits["test"]["n_samples"] == 4
     assert metadata["registration_pairs"]["val"] == []
-    pair = metadata["registration_pairs"]["test"][0]
+    assert len(metadata["registration_pairs"]["test"]) == 2
+    landmark = metadata["registration_pairs"]["test"][0]
+    assert landmark["category"] == "in_domain_landmark"
+    assert "fixed_label_map_relfile" not in landmark
+    assert "moving_label_map_relfile" not in landmark
+    pair = metadata["registration_pairs"]["test"][1]
     assert pair["sample_id"] == "3455_0000--3454_0000"
+    assert pair["pair_index"] == 1
     assert pair["category"] == "in_domain_segmentation"
     assert pair["transform_type"] == "provided"
     assert pair["fixed_label_map_relfile"].startswith("simplelabelsVal/")
@@ -98,6 +108,7 @@ def test_lumir_config_uses_fixed_test_pairs_metrics_and_export():
         "/ds/lumir/dataset_metadata.json"
     )
     assert registration_cfg.dataset.synthesize_moving_image is False
+    assert registration_cfg.dataset.annotated_only is True
     assert registration_cfg.dataset.split == "test"
     assert registration_cfg.evaluation.format == "lumir_learn2reg_2025"
     assert registration_cfg.evaluation.skip_missing_annotations is True
@@ -160,6 +171,7 @@ def test_lumir_dataset_loads_one_fixed_pair_without_materialization(tmp_path):
     selection_cfg = SimpleNamespace(
         split="test",
         synthesize_moving_image=False,
+        annotated_only=False,
         transform_types=["rigid", "affine", "deformable"],
         n_samples=None,
         sample_ids=None,
@@ -279,7 +291,7 @@ def test_lumir_aggregation_reports_official_task_strata():
             "in_domain_segmentation",
             "out_of_domain_segmentation",
             "multimodal_segmentation",
-            "landmark",
+            "in_domain_landmark",
         )
     ):
         row = {
@@ -288,7 +300,7 @@ def test_lumir_aggregation_reports_official_task_strata():
             "mean_original_resolution_patch_count": 10.0,
             "lumir_non_diffeomorphic_volume_percent": float(index),
         }
-        if task != "landmark":
+        if task != "in_domain_landmark":
             row["lumir_public_dice"] = 0.7 + 0.1 * index
             row["lumir_public_hd95_voxels"] = 3.0 - index
         rows.append(row)

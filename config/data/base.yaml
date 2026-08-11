@@ -7,6 +7,7 @@ metadata:
 
 registration_integration:
   synthesize_moving_image: true
+  annotated_only: true
   evaluation_format: landmark_tre
   skip_missing_annotations: false
   exports:
