@@ -46,7 +46,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         == 11
     )
     registration_cfg = extensive_cfg.registration
-    assert registration_cfg.enabled is True
+    assert registration_cfg.enabled is False
     registration_selection = registration_cfg.dataset
     assert registration_selection.sample_ids is None
     assert registration_selection.n_samples == 10
@@ -62,7 +62,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert registration_cfg.visualization.max_samples == 10
     assert registration_cfg.visualization.step_indices == [79, 159, 239, 279, 319, 359]
     controlled_cfg = extensive_cfg.controlled_deformation
-    assert controlled_cfg.enabled is True
+    assert controlled_cfg.enabled is False
     assert controlled_cfg.data.name == "synthetic"
     assert controlled_cfg.dataset.split == "val"
     assert controlled_cfg.dataset.n_samples is None
@@ -639,6 +639,8 @@ def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
         cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     OmegaConf.resolve(cfg)
 
+    cfg.train.extensive_validation.registration.enabled = True
+    cfg.train.extensive_validation.controlled_deformation.enabled = True
     callbacks = _get_callbacks(cfg, tmp_path)
     monitors = {
         callback.monitor

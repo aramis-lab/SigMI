@@ -894,7 +894,7 @@ class DiscriminatorTrainer(L.LightningModule):
                 prog_bar=False,
                 logger=True,
             )
-        if cadence_reached:
+        if registration_should_run or controlled_should_run:
             checkpoint_name = extensive_cfg.checkpoint_filename.format(
                 step=self.global_step
             )

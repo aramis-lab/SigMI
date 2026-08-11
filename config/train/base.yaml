@@ -154,7 +154,7 @@ extensive_validation:
   artifact_dir: ${local_logging.extensive_validation.dir}
 
   registration:
-    enabled: true
+    enabled: false
     artifact_dir: registration
 
     dataset:
@@ -186,7 +186,7 @@ extensive_validation:
       step_indices: ${train.extensive_validation.registration.solver.visualization_step_indices}
 
   controlled_deformation:
-    enabled: true
+    enabled: false
     split: val
     artifact_dir: controlled_deformation
     dataset:

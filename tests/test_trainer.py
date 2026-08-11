@@ -698,6 +698,39 @@ def test_extensive_validation_runs_both_evaluations_on_one_cadence(
     assert logged["val/controlled_deformation_evaluated"][0] == 0.0
 
 
+def test_extensive_validation_saves_no_checkpoint_when_disabled(tmp_path):
+    cfg = _trainer_cfg()
+    cfg.train.extensive_validation = {
+        "start_step": 1000,
+        "every_n_train_steps": 1000,
+        "checkpoint_dir": "checkpoints",
+        "checkpoint_filename": "extensive-validation-{step}.ckpt",
+        "artifact_dir": "extensive_validation",
+        "registration": {"enabled": False},
+        "controlled_deformation": {"enabled": False},
+    }
+    checkpoint_paths = []
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeMLPHeadDiscriminator(),
+    )
+    trainer._trainer = type(
+        "Trainer",
+        (),
+        {
+            "default_root_dir": str(tmp_path),
+            "global_step": 1000,
+            "sanity_checking": False,
+            "save_checkpoint": lambda _, path: checkpoint_paths.append(Path(path)),
+        },
+    )()
+    trainer.log = lambda *args, **kwargs: None
+
+    trainer._maybe_run_extensive_validation()
+
+    assert checkpoint_paths == []
+
+
 def test_discriminator_loss_normalization_comes_from_config():
     trainer = DiscriminatorTrainer(
         cfg=_trainer_cfg(
