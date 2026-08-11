@@ -1,4 +1,5 @@
 from itertools import product
+import logging
 from math import prod
 from random import Random, sample
 
@@ -19,6 +20,8 @@ from eval.registration.metrics.deepmi_visualization import (
 
 EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
 SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
+
+logger = logging.getLogger(__name__)
 
 
 def _control_grid_patch_slices(spatial_shape, patch_size, sampling_spacing):
@@ -970,10 +973,11 @@ class DeepMIMetric(RegistrationMetric):
         """keep patches with enough support in the supplied validity mask."""
         minimum_fraction = float(self.metric_cfg.minimum_mask_fraction)
         assert 0.0 <= minimum_fraction <= 1.0
-        if minimum_fraction == 0.0 or len(patch_slices) == 1:
+        if minimum_fraction == 0.0:
             return patch_slices
         batch_size = int(self.metric_cfg.patch_batch_size)
         kept_slices = []
+        valid_fractions = []
         for start in range(0, len(patch_slices), batch_size):
             batch_slices = patch_slices[start : start + batch_size]
             mask_patches = self._patch_grid_from_slices(
@@ -982,6 +986,7 @@ class DeepMIMetric(RegistrationMetric):
                 patch_size=patch_size,
             )
             fractions = mask_patches.mean(dim=(1, 2, 3, 4))
+            valid_fractions.extend(fractions.tolist())
             kept_slices.extend(
                 patch
                 for patch, keep in zip(
@@ -990,6 +995,17 @@ class DeepMIMetric(RegistrationMetric):
                 )
                 if keep
             )
+        if not kept_slices:
+            best_index = max(
+                range(len(valid_fractions)),
+                key=valid_fractions.__getitem__,
+            )
+            logger.warning(
+                f"DeepMI minimum_mask_fraction={minimum_fraction:.3f} rejected "
+                f"all {len(patch_slices)} patches; keeping the maximum-validity "
+                f"patch with valid_fraction={valid_fractions[best_index]:.3f}"
+            )
+            return [patch_slices[best_index]]
         return kept_slices
 
     def _patch_grid_slices_at_stride(self, spatial_shape, patch_size, stride):

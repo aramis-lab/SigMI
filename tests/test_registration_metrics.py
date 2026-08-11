@@ -409,7 +409,7 @@ def test_deepmi_sliding_window_filters_patches_outside_the_common_valid_mask():
     assert patch_count == 4
 
 
-def test_deepmi_minimum_mask_fraction_does_not_remove_a_single_patch():
+def test_deepmi_minimum_mask_fraction_keeps_most_valid_patch_if_all_fail(caplog):
     metric = DeepMIMetric(
         _deepmi_sliding_window_cfg(
             stride=(2, 2, 2),
@@ -418,19 +418,31 @@ def test_deepmi_minimum_mask_fraction_does_not_remove_a_single_patch():
         model=CountingEmbeddingModel(),
     )
     image = torch.rand(
-        (1, 1, 2, 2, 2),
+        (1, 1, 4, 4, 4),
         generator=torch.Generator().manual_seed(37),
     )
     full_mask = torch.ones_like(image, dtype=torch.bool)
-    empty_mask = torch.zeros_like(image, dtype=torch.bool)
+    sparse_mask = torch.zeros_like(image, dtype=torch.bool)
+    sparse_mask[:, :, 3, 3, 3] = True
+    patch_slices = metric._patch_grid_slices((4, 4, 4), (2, 2, 2))
+
+    kept_slices = metric._filter_patch_slices(
+        patch_slices=patch_slices,
+        valid_mask=sparse_mask,
+        patch_size=(2, 2, 2),
+    )
 
     metric.init_fixed(_mapping(image, full_mask))
     _, patch_count = metric.loss(
         fixed=_mapping(image, full_mask),
-        warped_moving=_mapping(image, empty_mask),
+        warped_moving=_mapping(image, sparse_mask),
     )
 
+    assert kept_slices == [(slice(2, 4), slice(2, 4), slice(2, 4))]
     assert patch_count == 1
+    assert "rejected all 8 patches" in caplog.text
+    assert "keeping the maximum-validity patch" in caplog.text
+    assert "valid_fraction=0.125" in caplog.text
 
 
 def test_deepmi_rechecks_common_valid_mask_on_every_loss_call():
