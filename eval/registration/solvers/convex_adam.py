@@ -5,6 +5,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from tqdm import tqdm
 
+from eval.registration.artifact_utils import (
+    maybe_create_metric_stage_visualization_dir,
+)
 from eval.registration.convex_adam_upstream.convex_adam_utils import (
     coupled_convex,
     inverse_consistency,
@@ -12,19 +15,13 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
 from eval.registration.mapping_utils import (
     cast_mapping,
     downsample_mapping,
+    identity_mapping_filter,
     mapping_from_values,
     mapping_values,
     mapping_values_and_mask,
+    registration_sample_mapping,
 )
-from eval.registration.solvers.interface import (
-    RegistrationSolver,
-    metric_stage_visualization_dir,
-    preprocess_metric_inputs,
-)
-
-
-def _solver_dtype(name):
-    return {"float16": torch.float16, "float32": torch.float32}[str(name)]
+from eval.registration.solvers.interface import RegistrationSolver
 
 
 def _padding_to_multiple(spatial_shape, multiple):
@@ -118,14 +115,6 @@ def _anatomix_coupled_convex(
     return displacement
 
 
-def _coupled_convex_function(variant):
-    """select the pinned upstream coupled-convex behavior."""
-    return {
-        "convex_adam": coupled_convex,
-        "anatomix": _anatomix_coupled_convex,
-    }[str(variant)]
-
-
 def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
     grid_sp = int(solver_cfg.grid_spacing)
     disp_hw = int(solver_cfg.displacement_half_width)
@@ -153,9 +142,10 @@ def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
         sampling_spacing=grid_sp,
     )
     cost_argmin = cost_volume.argmin(dim=0)
-    coupled_convex_function = _coupled_convex_function(
-        solver_cfg.coupled_convex_variant
-    )
+    coupled_convex_function = {
+        "convex_adam": coupled_convex,
+        "anatomix": _anatomix_coupled_convex,
+    }[str(solver_cfg.coupled_convex_variant)]
     disp_soft = coupled_convex_function(
         cost_volume,
         cost_argmin,
@@ -227,7 +217,8 @@ def _cost_volume(
     return cost_volume
 
 
-def _smooth_displacement(displacement, kernel_size, n_passes):
+def _maybe_smooth_displacement(displacement, kernel_size, n_passes):
+    """apply the configured number of displacement-smoothing passes."""
     assert kernel_size % 2 == 1, "displacement smoothing kernels must be odd"
     for _ in range(n_passes):
         displacement = F.avg_pool3d(
@@ -288,8 +279,8 @@ class ConvexAdamSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         solver_cfg = self.registration_cfg.solver
-        use_mask = sample["fixed_mask"] is not None
-        assert use_mask == (sample["moving_mask"] is not None)
+        assert (sample["fixed_mask"] is None) == (sample["moving_mask"] is None)
+        use_masks = bool(solver_cfg.use_masks) and sample["fixed_mask"] is not None
         sample, padding = _pad_registration_sample(
             sample,
             lcm(
@@ -297,10 +288,27 @@ class ConvexAdamSolver(RegistrationSolver):
                 int(solver_cfg.adam_grid_spacing),
             ),
         )
-        fixed, moving = preprocess_metric_inputs(
-            metric=metric,
+        fixed_mapping = registration_sample_mapping(
             sample=sample,
+            role="fixed",
             device=self.device,
+            use_masks=use_masks,
+        )
+        moving_mapping = registration_sample_mapping(
+            sample=sample,
+            role="moving",
+            device=self.device,
+            use_masks=use_masks,
+        )
+        fixed = metric.preprocess(
+            fixed_mapping,
+            role="fixed",
+            mapping_filter=identity_mapping_filter,
+        )
+        moving = metric.preprocess(
+            moving_mapping,
+            role="moving",
+            mapping_filter=identity_mapping_filter,
         )
         fixed_values = mapping_values(fixed)
         moving_values = mapping_values(moving)
@@ -308,25 +316,38 @@ class ConvexAdamSolver(RegistrationSolver):
             "ConvexAdam metric inputs must match"
         )
         assert fixed_values.ndim == 5 and fixed_values.shape[0] == 1
-        dtype = _solver_dtype(solver_cfg.dtype)
+        dtype = {
+            "float16": torch.float16,
+            "float32": torch.float32,
+        }[str(solver_cfg.dtype)]
         convex_metric = (
             metric if self.convex_stage_metric is None else self.convex_stage_metric
         )
         convex_fixed, convex_moving = (
             (fixed, moving)
             if convex_metric is metric
-            else preprocess_metric_inputs(
-                metric=convex_metric,
-                sample=sample,
-                device=self.device,
+            else (
+                convex_metric.preprocess(
+                    fixed_mapping,
+                    role="fixed",
+                    mapping_filter=identity_mapping_filter,
+                ),
+                convex_metric.preprocess(
+                    moving_mapping,
+                    role="moving",
+                    mapping_filter=identity_mapping_filter,
+                ),
             )
         )
         assert mapping_values(convex_fixed).shape[2:] == fixed_values.shape[2:]
         assert mapping_values(convex_moving).shape[2:] == moving_values.shape[2:]
-        convex_metric.initialize(
+        convex_metric.initialize_pair(
             fixed=convex_fixed,
             moving=convex_moving,
-            trainable=False,
+        )
+        convex_metric.maybe_fit_for_fixed_deformation(
+            fixed=convex_fixed,
+            moving=convex_moving,
         )
         displacement = _initial_displacement(
             metric=convex_metric,
@@ -337,7 +358,6 @@ class ConvexAdamSolver(RegistrationSolver):
         )
 
         history = []
-        patch_counts = []
         debug_warped = []
         debug_steps = {
             int(value) for value in self.registration_cfg.visualization.step_indices
@@ -353,25 +373,23 @@ class ConvexAdamSolver(RegistrationSolver):
         with torch.no_grad():
             fixed_adam = downsample_mapping(fixed, grid_sp_adam)
             moving_adam = downsample_mapping(moving, grid_sp_adam)
-        metric.initialize(
+        metric.initialize_pair(
             fixed=fixed_adam,
             moving=moving_adam,
-            trainable=True,
         )
         metric_optimizers = metric.optimizers()
-        initial_warped = _warp_mapping(moving, displacement, use_mask=use_mask)
-        metric.init_fixed(fixed)
-        convex_visualization_dir = metric_stage_visualization_dir(
+        initial_warped = _warp_mapping(moving, displacement, use_mask=use_masks)
+        metric.initialize_fixed_cache(fixed)
+        convex_visualization_dir = maybe_create_metric_stage_visualization_dir(
             sample_dir=sample_dir,
             stage_name="convex",
         )
         with torch.no_grad():
-            initial_loss, initial_patch_count = metric.loss(
+            initial_loss = metric.loss(
                 fixed,
                 initial_warped,
                 visualization_dir=convex_visualization_dir,
             )
-        patch_counts.append(float(initial_patch_count))
         history.append(
             {
                 "step": 0,
@@ -399,11 +417,11 @@ class ConvexAdamSolver(RegistrationSolver):
 
         n_iterations = int(solver_cfg.n_iterations)
         if n_iterations > 0:
-            adam_visualization_dir = metric_stage_visualization_dir(
+            adam_visualization_dir = maybe_create_metric_stage_visualization_dir(
                 sample_dir=sample_dir,
                 stage_name="adam",
             )
-            metric.init_fixed(fixed_adam)
+            metric.initialize_fixed_cache(fixed_adam)
             displacement_low = F.interpolate(
                 displacement,
                 size=adam_shape,
@@ -439,7 +457,7 @@ class ConvexAdamSolver(RegistrationSolver):
                 optimizer.zero_grad()
                 for metric_optimizer in metric_optimizers:
                     metric_optimizer.zero_grad()
-                disp_sample = _smooth_displacement(
+                disp_sample = _maybe_smooth_displacement(
                     net[0].weight,
                     int(solver_cfg.adam_smoothing_kernel),
                     int(solver_cfg.adam_smoothing_passes),
@@ -467,7 +485,7 @@ class ConvexAdamSolver(RegistrationSolver):
                         mode="bilinear",
                     )
                     > 0.999
-                    if use_mask
+                    if use_masks
                     else torch.ones_like(
                         warped_moving_values[:, :1],
                         dtype=torch.bool,
@@ -478,7 +496,7 @@ class ConvexAdamSolver(RegistrationSolver):
                     moving_adam,
                     warped_moving_mask,
                 )
-                loss, patch_count = metric.loss_and_backward(
+                loss = metric.loss_and_backward(
                     fixed=fixed_adam,
                     warped_moving=warped_moving,
                     retain_graph=True,
@@ -490,7 +508,6 @@ class ConvexAdamSolver(RegistrationSolver):
                 optimizer.step()
                 for metric_optimizer in metric_optimizers:
                     metric_optimizer.step()
-                patch_counts.append(float(patch_count))
                 row = {
                     "step": iteration + 1,
                     "stage": "adam",
@@ -525,15 +542,15 @@ class ConvexAdamSolver(RegistrationSolver):
 
         smoothing = int(solver_cfg.final_smoothing)
         if smoothing > 0:
-            displacement = _smooth_displacement(
+            displacement = _maybe_smooth_displacement(
                 displacement,
                 smoothing,
                 int(solver_cfg.final_smoothing_passes),
             )
-        warped_metric = _warp_mapping(moving, displacement, use_mask=use_mask)
-        metric.init_fixed(fixed)
+        warped_metric = _warp_mapping(moving, displacement, use_mask=use_masks)
+        metric.initialize_fixed_cache(fixed)
         with torch.no_grad():
-            final_loss, final_patch_count = metric.loss(fixed, warped_metric)
+            final_loss = metric.loss(fixed, warped_metric)
         history.append(
             {
                 "step": len(history),
@@ -564,5 +581,4 @@ class ConvexAdamSolver(RegistrationSolver):
             "warped_moving": warped_output.detach().cpu(),
             "history": history,
             "debug_warped": debug_warped,
-            "mean_original_resolution_patch_count": float(final_patch_count),
         }

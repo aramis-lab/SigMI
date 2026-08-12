@@ -89,7 +89,6 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
             "tre_mean_improvement_mm": 4.0,
             "tre_median_improvement_mm": 3.0,
             "registration_runtime_seconds": 2.0,
-            "mean_original_resolution_patch_count": 10.0,
         },
         {
             "initial_tre_mean_mm": 14.0,
@@ -99,7 +98,6 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
             "tre_mean_improvement_mm": 7.0,
             "tre_median_improvement_mm": 4.0,
             "registration_runtime_seconds": 5.0,
-            "mean_original_resolution_patch_count": 14.0,
         },
     ]
 
@@ -118,7 +116,6 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_median_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
-    assert results["macro_mean_original_resolution_patch_count"] == 12.0
 
 
 def test_landmark_tre_evaluation_requires_landmarks():
@@ -187,7 +184,6 @@ class _Solver:
                     "displacement": torch.ones((3, 2, 2, 2)),
                 }
             ],
-            "mean_original_resolution_patch_count": 12.0,
         }
 
 
@@ -292,7 +288,7 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         with metrics_path.open() as f:
             metrics = json.load(f)
         assert metrics["registration_runtime_seconds"] == runtime
-        assert metrics["mean_original_resolution_patch_count"] == 12.0
+        assert "mean_original_resolution_patch_count" not in metrics
     assert json.loads(
         (registration_dir / "metrics" / "sample_0.json").read_text()
     )["local_metrics_computed"] is True
@@ -325,7 +321,7 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     assert not (registration_dir / "samples").exists()
     assert results["registration_runtime_mean_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
-    assert results["macro_mean_original_resolution_patch_count"] == 12.0
+    assert "macro_mean_original_resolution_patch_count" not in results
     assert results["num_local_metric_samples"] == 1
     assert results["num_skipped_local_metric_samples"] == 1
     assert exported_sample_ids == ["sample_0", "sample_1"]

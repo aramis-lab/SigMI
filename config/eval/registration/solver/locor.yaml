@@ -5,6 +5,9 @@ learning_rate_multiplier: 1.0
 bidirectional_for_symmetric_metrics: false # if false the effective influence of the regularization term is doubled for symmetric metrics
 base_dense_learning_rate: 0.04
 regularization_base_weight: 400.0
+n_scalings_and_squarings: 6
+# source: upstream LoCoR ImageParameters.truncate_image_smoothing_at_n_stds.
+image_smoothing_truncate: 4.0
 
 affine:
   enabled: true

@@ -7,15 +7,27 @@ from monai.data.utils import dense_patch_slices, iter_patch_slices
 import torch
 import torch.nn.functional as F
 
-from eval.registration.metrics.interface import (
-    RegistrationMetric,
-    metric_channel_mode,
+from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.cost_volume import (
+    enumerate_cost_volume,
 )
 from eval.registration.metrics.deepmi_visualization import (
     save_deepmi_patch_pairs,
     save_deepmi_stage_images,
 )
-from eval.registration.mapping_utils import mapping_values, mapping_values_and_mask
+from eval.registration.mapping_utils import (
+    mapping_from_values,
+    mapping_values,
+    mapping_values_and_mask,
+    resample_mapping,
+    sample_image_pair_and_masks,
+    select_mapping_channels,
+)
+from eval.registration.metrics.utils import (
+    metric_channel_mode,
+    minmax_normalize_values,
+)
+from utils.offline_logging import write_json
 
 EMBEDDING_ARCHITECTURES = ["shared_embedding", "mlp_head", "clip", "siglip"]
 SYMMETRIC_ARCHITECTURES = ["shared_embedding", "clip", "siglip"]
@@ -66,7 +78,6 @@ class DeepMIMetric(RegistrationMetric):
         self.channel_mode = metric_channel_mode(metric_cfg)
         self.embedding_score = metric_cfg.embedding_score
         self.zero_outside_mask = metric_cfg.zero_outside_mask
-        self._initialize_sampling_spacing_smoothing(metric_cfg)
         assert self.embedding_score in [
             "cosine",
             "p_joint",
@@ -79,19 +90,57 @@ class DeepMIMetric(RegistrationMetric):
         self.local_cost_moving_embeddings_by_center = {}
         self.local_cost_images = ()
 
-    def initialize(self, fixed, moving, trainable):
-        _ = trainable
+    def preprocess(
+        self,
+        image,
+        role,
+        mapping_filter,
+        output_coordinate_system=None,
+    ):
+        """normalize values, then apply the solver's mapping filter."""
+        _ = role
+        values, mask = mapping_values_and_mask(image)
+        prepared = mapping_from_values(minmax_normalize_values(values), image, mask)
+        prepared = mapping_filter(prepared)
+        if output_coordinate_system is not None:
+            prepared = resample_mapping(prepared, output_coordinate_system)
+        return prepared
+
+    def maybe_fit_for_fixed_deformation(self, fixed, moving):
+        _ = fixed, moving
+
+    def optimizers(self):
+        return []
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        return enumerate_cost_volume(
+            local_costs=self.local_costs,
+            direction_index=direction_index,
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
+
+    def initialize_pair(self, fixed, moving):
         self.local_cost_grid_cache = {}
         self.local_cost_embedding_cache = {}
         self.local_cost_moving_embeddings_by_center = {}
         fixed_values, fixed_mask = mapping_values_and_mask(fixed)
         moving_values, moving_mask = mapping_values_and_mask(moving)
-        fixed = self._apply_mask_to_values(fixed_values.float(), fixed_mask)
-        moving = self._apply_mask_to_values(moving_values.float(), moving_mask)
+        fixed = self._maybe_mask_values(fixed_values.float(), fixed_mask)
+        moving = self._maybe_mask_values(moving_values.float(), moving_mask)
         self.local_cost_images = ((fixed, moving), (moving, fixed))
 
-    def _apply_mask_to_values(self, values, mask):
-        """apply DeepMI's configured image-value mask policy."""
+    def _maybe_mask_values(self, values, mask):
+        """mask values only when DeepMI's value-mask policy enables it."""
         if self.zero_outside_mask:
             return values * mask.to(values.dtype)
         return values
@@ -212,7 +261,13 @@ class DeepMIMetric(RegistrationMetric):
                 )
         return torch.cat(costs).reshape(control_shape)
 
-    def _init_fixed_values(self, fixed, fixed_mask, cache_key, random_seed):
+    def _initialize_fixed_channel_cache(
+        self,
+        fixed,
+        fixed_mask,
+        cache_key,
+        random_seed,
+    ):
         patch_size = tuple(int(v) for v in self.metric_cfg.patch_size)
         spatial_shape = tuple(int(v) for v in fixed.shape[2:])
         loss_mode = self.metric_cfg.loss_mode
@@ -283,12 +338,15 @@ class DeepMIMetric(RegistrationMetric):
                 )
         self.fixed_cache[cache_key] = cache
 
-    def init_fixed(self, fixed, cache_key=0):
-        reference_values, reference_mask = mapping_values_and_mask(fixed)
-        reference_values = self._selected_mapping_channels(reference_values)
-        reference_values = self._apply_mask_to_values(
-            reference_values,
-            reference_mask,
+    def initialize_fixed_cache(self, fixed, cache_key=0):
+        fixed_values, fixed_mask = mapping_values_and_mask(fixed)
+        fixed_values = select_mapping_channels(
+            fixed_values,
+            self.channel_mode,
+        )
+        fixed_values = self._maybe_mask_values(
+            fixed_values,
+            fixed_mask,
         )
         random_seed = None
         loss_mode = self.metric_cfg.loss_mode
@@ -297,16 +355,16 @@ class DeepMIMetric(RegistrationMetric):
             loss_mode == "sliding_window" and sampling_mode == "jitter"
         ):
             random_seed = int(torch.randint(0, 2**31, ()).item())
-        for channel_index in range(reference_values.shape[1]):
-            fixed = reference_values[:, channel_index : channel_index + 1]
+        for channel_index in range(fixed_values.shape[1]):
+            fixed_channel = fixed_values[:, channel_index : channel_index + 1]
             channel_cache_key = (
                 cache_key
-                if reference_values.shape[1] == 1
+                if fixed_values.shape[1] == 1
                 else (cache_key, channel_index)
             )
-            self._init_fixed_values(
-                fixed=fixed,
-                fixed_mask=reference_mask,
+            self._initialize_fixed_channel_cache(
+                fixed=fixed_channel,
+                fixed_mask=fixed_mask,
                 cache_key=channel_cache_key,
                 random_seed=random_seed,
             )
@@ -381,39 +439,43 @@ class DeepMIMetric(RegistrationMetric):
         visualization_dir,
     ):
         (
-            reference_values,
-            registered_values,
+            fixed_values,
+            moving_values,
             fixed_mask,
             warped_moving_mask,
             valid_mask,
-        ) = self._sample_image_pair_and_masks(fixed, warped_moving)
+        ) = sample_image_pair_and_masks(
+            fixed,
+            warped_moving,
+            self.channel_mode,
+        )
         if visualization_dir is not None:
             save_deepmi_stage_images(
                 visualization_dir=visualization_dir,
-                fixed=reference_values,
-                warped_moving=registered_values,
+                fixed=fixed_values,
+                warped_moving=moving_values,
                 fixed_mask=fixed_mask,
                 warped_moving_mask=warped_moving_mask,
                 spacing_xyz=fixed.coordinate_system.grid_spacing_cpu(),
             )
         channel_losses = []
         channel_patch_counts = []
-        n_channels = reference_values.shape[1]
+        n_channels = fixed_values.shape[1]
         for channel_index in range(n_channels):
-            fixed_values = None
+            fixed_channel = None
             if self.model.architecture == "paired_channel":
-                fixed_values = reference_values[
+                fixed_channel = fixed_values[
                     :, channel_index : channel_index + 1
                 ]
-                fixed_values = self._apply_mask_to_values(
-                    fixed_values,
+                fixed_channel = self._maybe_mask_values(
+                    fixed_channel,
                     valid_mask,
                 )
-            moving_values = registered_values[
+            moving_channel = moving_values[
                 :, channel_index : channel_index + 1
             ]
-            moving_values = self._apply_mask_to_values(
-                moving_values,
+            moving_channel = self._maybe_mask_values(
+                moving_channel,
                 valid_mask,
             )
             channel_cache_key = (
@@ -424,8 +486,8 @@ class DeepMIMetric(RegistrationMetric):
             )
             if backward:
                 channel_loss, patch_count = self._loss_values_and_backward(
-                    fixed=fixed_values,
-                    warped_moving=moving_values,
+                    fixed=fixed_channel,
+                    warped_moving=moving_channel,
                     valid_mask=valid_mask,
                     weight=weight / n_channels,
                     cache_key=channel_cache_key,
@@ -434,18 +496,24 @@ class DeepMIMetric(RegistrationMetric):
                 )
             else:
                 channel_loss, patch_count = self._loss_values(
-                    fixed=fixed_values,
-                    warped_moving=moving_values,
+                    fixed=fixed_channel,
+                    warped_moving=moving_channel,
                     valid_mask=valid_mask,
                     cache_key=channel_cache_key,
                     visualization_dir=channel_visualization_dir,
                 )
             channel_losses.append(channel_loss)
             channel_patch_counts.append(patch_count)
-        return (
-            torch.stack(channel_losses).mean(),
-            sum(channel_patch_counts) / len(channel_patch_counts),
-        )
+        loss = torch.stack(channel_losses).mean()
+        if visualization_dir is not None:
+            write_json(
+                visualization_dir / "sampling.json",
+                {
+                    "patch_count": sum(channel_patch_counts)
+                    / len(channel_patch_counts)
+                },
+            )
+        return loss
 
     def loss(
         self,

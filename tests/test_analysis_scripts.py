@@ -44,7 +44,7 @@ def test_amr_summarizes_and_compares_registration_tre(tmp_path):
     assert "best min registration TRE" in set(best_df["criterion"])
 
 
-def test_areg_reports_runtime_and_optional_patch_counts():
+def test_areg_reports_runtime_statistics():
     summary = {
         "num_samples": 2,
         "tre_mean_mm": 2.0,
@@ -56,7 +56,6 @@ def test_areg_reports_runtime_and_optional_patch_counts():
     sample_metrics = pd.DataFrame(
         {
             "registration_runtime_seconds": [3.0, 5.0],
-            "mean_original_resolution_patch_count": [10.0, 14.0],
         }
     )
 
@@ -65,7 +64,6 @@ def test_areg_reports_runtime_and_optional_patch_counts():
 
     assert metrics["registration_runtime_mean_seconds"] == 4.0
     assert stats["registration_runtime_seconds_std"] == 1.0
-    assert stats["mean_original_resolution_patch_count_std"] == 2.0
 
 
 def test_areg_pools_category_aware_fold_sample_metrics():
@@ -93,7 +91,6 @@ def test_areg_pools_category_aware_fold_sample_metrics():
                 "sample_id": ["a", "b"],
                 "local_metrics_computed": [True, True],
                 "registration_runtime_seconds": [1.0, 3.0],
-                "mean_original_resolution_patch_count": [10.0, 12.0],
                 "learn2reg_abdomen_mrct_dice": [0.6, 0.8],
                 "learn2reg_abdomen_mrct_initial_dice": [0.4, 0.5],
                 "learn2reg_abdomen_mrct_folds_percent": [0.0, 0.2],
@@ -104,7 +101,6 @@ def test_areg_pools_category_aware_fold_sample_metrics():
                 "sample_id": ["b", "c"],
                 "local_metrics_computed": [True, True],
                 "registration_runtime_seconds": [2.0, 4.0],
-                "mean_original_resolution_patch_count": [14.0, 16.0],
                 "learn2reg_abdomen_mrct_dice": [0.7, 0.9],
                 "learn2reg_abdomen_mrct_initial_dice": [0.5, 0.6],
                 "learn2reg_abdomen_mrct_folds_percent": [0.1, 0.3],

@@ -348,10 +348,6 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
                 "name": "ssd",
                 "requires_checkpoint": False,
                 "channel_mode": "first",
-                "sampling_spacing_smoothing": {
-                    "enabled": False,
-                    "truncate": 4.0,
-                },
                 "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
             },
             "lazy_backend": {"resolve_io": "mmap"},

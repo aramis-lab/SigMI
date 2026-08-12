@@ -13,8 +13,8 @@ from eval.registration.evaluations import (
     registration_curve_metric,
 )
 from eval.registration.exports import export_registration_solution
-from eval.registration.metrics import build_metric
-from eval.registration.solvers import build_solver
+from eval.registration.metrics.factory import build_metric
+from eval.registration.solvers.factory import build_solver
 from eval.registration.visualization import (
     save_loss_curve,
     save_registration_slice,
@@ -72,15 +72,11 @@ def _validate_displacement(displacement, fixed_spatial_size):
 def _aggregate_runtime(rows):
     assert len(rows) > 0, "registration eval needs at least one sample"
     registration_runtimes = [row["registration_runtime_seconds"] for row in rows]
-    patch_counts = [row["mean_original_resolution_patch_count"] for row in rows]
     return {
         "num_samples": len(rows),
         "registration_runtime_mean_seconds": sum(registration_runtimes) / len(rows),
         "registration_runtime_median_seconds": median(registration_runtimes),
         "registration_runtime_total_seconds": sum(registration_runtimes),
-        "macro_mean_original_resolution_patch_count": (
-            sum(patch_counts) / len(patch_counts)
-        ),
     }
 
 
@@ -162,13 +158,13 @@ def _write_debug_metrics(
     return rows
 
 
-def _synchronize_registration_device(device):
+def _maybe_synchronize_registration_device(device):
     device = torch.device(device)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
 
 
-def _prepare_registration_model(model):
+def _maybe_prepare_registration_model(model):
     if model is None:
         return None
     state = {
@@ -181,7 +177,7 @@ def _prepare_registration_model(model):
     return state
 
 
-def _restore_registration_model(model, state):
+def _maybe_restore_registration_model(model, state):
     if model is None:
         return
     for parameter, requires_grad in zip(model.parameters(), state["requires_grad"]):
@@ -202,7 +198,7 @@ def _run_registration_eval(
         selection_cfg=registration_cfg.dataset,
         seed=seed,
     )
-    model_state = _prepare_registration_model(model)
+    model_state = _maybe_prepare_registration_model(model)
     metric = build_metric(registration_cfg.metric, model=model)
     solver = build_solver(
         registration_cfg=registration_cfg,
@@ -225,14 +221,14 @@ def _run_registration_eval(
         logger.info(
             f"Registering sample={sample['sample_id']} metric={metric.name} solver={solver.name}"
         )
-        _synchronize_registration_device(device)
+        _maybe_synchronize_registration_device(device)
         registration_start = perf_counter()
         solution = solver.register(
             metric=metric,
             sample=sample,
             sample_dir=visualization_dir,
         )
-        _synchronize_registration_device(device)
+        _maybe_synchronize_registration_device(device)
         registration_runtime_seconds = perf_counter() - registration_start
         history = solution["history"]
         debug_warped = solution["debug_warped"]
@@ -252,9 +248,7 @@ def _run_registration_eval(
             f"progress={sample_index + 1}/{len(dataset)} "
             f"metric={metric.name} solver={solver.name} "
             f"unregistered={history[0]['loss']:.6f} final={history[-1]['loss']:.6f} "
-            f"runtime_seconds={registration_runtime_seconds:.3f} "
-            f"mean_original_resolution_patch_count="
-            f"{solution['mean_original_resolution_patch_count']:.3f}"
+            f"runtime_seconds={registration_runtime_seconds:.3f}"
         )
         row = {
             "sample_id": sample["sample_id"],
@@ -265,9 +259,6 @@ def _run_registration_eval(
             "solver": solver.name,
             "registration_runtime_seconds": registration_runtime_seconds,
             "final_loss": solution["history"][-1]["loss"],
-            "mean_original_resolution_patch_count": solution[
-                "mean_original_resolution_patch_count"
-            ],
         }
         row.update(
             _evaluate_registration_metrics(
@@ -349,7 +340,7 @@ def _run_registration_eval(
             )
         )
         write_csv(local_dir / "sample_metrics.csv", rows, columns=columns)
-    _restore_registration_model(model, model_state)
+    _maybe_restore_registration_model(model, model_state)
     return results
 
 

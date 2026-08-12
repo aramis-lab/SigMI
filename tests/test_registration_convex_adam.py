@@ -22,7 +22,16 @@ from eval.registration.metrics.factory import build_metric
 from eval.registration.metrics.interface import (
     RegistrationMetric,
 )
-from eval.registration.mapping_utils import mapping_values, tensor_to_mapping
+from eval.registration.metrics.spatial_feature_ssd import (
+    spatial_feature_ssd_cost_volume,
+)
+from eval.registration.mapping_utils import (
+    identity_mapping_filter,
+    mapping_values,
+    resample_mapping,
+    sample_image_pair_and_valid_mask,
+    tensor_to_mapping,
+)
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.mindssc import MINDSSCMetric
 from eval.registration.metrics.ssd import SSDMetric
@@ -33,6 +42,7 @@ from eval.registration.solvers.convex_adam import (
     _initial_displacement,
     _padding_to_multiple,
 )
+import eval.registration.solvers.convex_adam as convex_adam_module
 
 
 CONFIG_DIR = Path(__file__).parents[1] / "config"
@@ -54,8 +64,6 @@ def _mindssc_cfg():
         {
             "name": "mindssc",
             "requires_checkpoint": False,
-            "channel_mode": "all",
-            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "radius": 1,
             "dilation": 2,
             "mask": {
@@ -74,6 +82,7 @@ def _solver_registration_cfg(n_iterations=2):
         {
             "solver": {
                 "name": "convex_adam",
+                "use_masks": True,
                 "convex_stage_metric": None,
                 "coupled_convex_variant": "convex_adam",
                 "lambda_weight": 1.25,
@@ -182,6 +191,43 @@ def _sample(fixed, moving):
     }
 
 
+@pytest.mark.parametrize("use_masks", [True, False])
+def test_convex_adam_passes_configured_mask_policy(monkeypatch, use_masks):
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(44))
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    mask = torch.zeros_like(fixed, dtype=torch.bool)
+    mask[:, :, 1:7, 1:7, 1:7] = True
+    sample = _sample(fixed, moving)
+    sample["fixed_mask"] = mask
+    sample["moving_mask"] = mask
+    registration_cfg = _solver_registration_cfg(n_iterations=0)
+    registration_cfg.solver.use_masks = use_masks
+    observed = []
+    original = convex_adam_module.registration_sample_mapping
+
+    def recording_registration_sample_mapping(sample, role, device, use_masks):
+        observed.append((role, use_masks))
+        return original(sample, role, device, use_masks)
+
+    monkeypatch.setattr(
+        convex_adam_module,
+        "registration_sample_mapping",
+        recording_registration_sample_mapping,
+    )
+
+    ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=None,
+    ).register(
+        metric=MINDSSCMetric(_mindssc_cfg()),
+        sample=sample,
+        sample_dir=None,
+    )
+
+    assert observed == [("fixed", use_masks), ("moving", use_masks)]
+
+
 def _mapping(image, mask=None):
     return tensor_to_mapping(
         image=image,
@@ -191,7 +237,11 @@ def _mapping(image, mask=None):
 
 
 def _preprocess(metric, image, role, mask=None):
-    return metric.preprocess(_mapping(image, mask), role=role)
+    return metric.preprocess(
+        _mapping(image, mask),
+        role=role,
+        mapping_filter=identity_mapping_filter,
+    )
 
 
 def _median_runtime(function):
@@ -207,10 +257,50 @@ def _median_runtime(function):
 
 class CountingMetric(RegistrationMetric):
     name = "counting"
+    is_symmetric = True
+    channel_mode = "first"
 
     def __init__(self):
         self.loss_calls = 0
         self.visualization_dirs = []
+
+    def preprocess(
+        self,
+        image,
+        role,
+        mapping_filter,
+        output_coordinate_system=None,
+    ):
+        _ = role
+        prepared = mapping_filter(image)
+        if output_coordinate_system is not None:
+            prepared = resample_mapping(prepared, output_coordinate_system)
+        return prepared
+
+    def initialize_pair(self, fixed, moving):
+        _ = fixed, moving
+
+    def maybe_fit_for_fixed_deformation(self, fixed, moving):
+        _ = fixed, moving
+
+    def initialize_fixed_cache(self, fixed, cache_key=0):
+        _ = fixed, cache_key
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        _ = direction_index
+        return spatial_feature_ssd_cost_volume(
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
 
     def loss(
         self,
@@ -222,11 +312,28 @@ class CountingMetric(RegistrationMetric):
         _ = cache_key
         self.loss_calls += 1
         self.visualization_dirs.append(visualization_dir)
-        fixed_values, moving_values, _ = self._sample_image_pair_and_valid_mask(
+        fixed_values, moving_values, _ = sample_image_pair_and_valid_mask(
             fixed,
             warped_moving,
+            self.channel_mode,
         )
-        return F.mse_loss(moving_values, fixed_values), 1
+        return F.mse_loss(moving_values, fixed_values)
+
+    def loss_and_backward(
+        self,
+        fixed,
+        warped_moving,
+        weight=1.0,
+        cache_key=0,
+        retain_graph=False,
+        visualization_dir=None,
+    ):
+        loss = self.loss(fixed, warped_moving, cache_key, visualization_dir)
+        (weight * loss).backward(retain_graph=retain_graph)
+        return loss.detach()
+
+    def optimizers(self):
+        return []
 
 
 class MeanEnergyEmbeddingModel(torch.nn.Module):
@@ -254,7 +361,6 @@ def _deepmi_cfg():
             "patch_batch_size": 4,
             "minimum_mask_fraction": 0.0,
             "zero_outside_mask": True,
-            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "loss_mode": "sliding_window",
             "embedding_score": "cosine",
             "visualization": {"n_patch_pairs": 3, "random_seed": 0},
@@ -275,7 +381,6 @@ def _locor_cfg(static_iterations=1):
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
-            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -287,10 +392,6 @@ def _locor_cfg(static_iterations=1):
                 "window_truncate": 3.0,
                 "matrix_solve_epsilon": 1.0e-4,
                 "logarithm_epsilon": 1.0e-4,
-            },
-            "preprocessing": {
-                "smoothing_std": 2.0 / 3.0,
-                "smoothing_truncate": 4.0,
             },
             "static_feature_extractor_fit": {
                 "enabled": True,
@@ -307,7 +408,6 @@ def _cross_solver_metrics():
     common = {
         "requires_checkpoint": False,
         "channel_mode": "first",
-        "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
     }
     return {
         "ssd": SSDMetric(
@@ -330,11 +430,10 @@ def test_mindssc_preprocess_is_upstream_descriptor_and_scaled_ssd():
 
     actual = _preprocess(metric, image, role="fixed")
     expected = MINDSSC(image, radius=1, dilation=2, device=image.device)
-    loss, patch_count = metric.loss(_mapping(expected), _mapping(torch.zeros_like(expected)))
+    loss = metric.loss(_mapping(expected), _mapping(torch.zeros_like(expected)))
 
     torch.testing.assert_close(mapping_values(actual), expected)
     torch.testing.assert_close(loss, 12.0 * expected.square().mean())
-    assert patch_count == 1
 
 
 def test_masked_mindssc_preprocess_matches_upstream_nearest_fill():
@@ -450,7 +549,8 @@ def test_locor_static_fit_then_reinitializes_for_joint_optimization():
     fixed = _preprocess(metric, fixed_raw, role="fixed")
     moving = _preprocess(metric, moving_raw, role="moving")
 
-    metric.initialize(fixed, moving, trainable=False)
+    metric.initialize_pair(fixed, moving)
+    metric.maybe_fit_for_fixed_deformation(fixed, moving)
     statically_fitted = [
         parameter.detach().clone()
         for extractor in metric.feature_extractors
@@ -469,7 +569,7 @@ def test_locor_static_fit_then_reinitializes_for_joint_optimization():
         sampling_spacing=2,
     )
 
-    metric.initialize(fixed, moving, trainable=True)
+    metric.initialize_pair(fixed, moving)
     reinitialized = [
         parameter.detach().clone()
         for extractor in metric.feature_extractors
@@ -478,7 +578,7 @@ def test_locor_static_fit_then_reinitializes_for_joint_optimization():
     optimizers = metric.optimizers()
     for optimizer in optimizers:
         optimizer.zero_grad()
-    loss, _ = metric.loss(fixed, moving)
+    loss = metric.loss(fixed, moving)
     loss.backward()
     for optimizer in optimizers:
         optimizer.step()
@@ -517,16 +617,10 @@ def test_convex_adam_mindssc_override_composes_default_metric_settings():
 
 
 @pytest.mark.parametrize(
-    "metric_name,smoothing_enabled",
-    [
-        ("locor", True),
-        ("deepmi", True),
-        ("mindssc", False),
-        ("anatomix", False),
-        ("ssd", False),
-    ],
+    "metric_name",
+    ["locor", "deepmi", "mindssc", "anatomix", "ssd"],
 )
-def test_sampling_spacing_smoothing_defaults(metric_name, smoothing_enabled):
+def test_metric_configs_do_not_own_image_smoothing(metric_name):
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
         cfg = compose(
             config_name="pipeline",
@@ -536,10 +630,21 @@ def test_sampling_spacing_smoothing_defaults(metric_name, smoothing_enabled):
             ],
         )
 
-    assert (
-        cfg.eval.registration.metric.sampling_spacing_smoothing.enabled
-        is smoothing_enabled
-    )
+    assert "sampling_spacing_smoothing" not in cfg.eval.registration.metric
+    assert "native_spacing_smoothing" not in cfg.eval.registration.metric
+
+
+def test_locor_solver_owns_upstream_image_smoothing_truncation():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "eval/registration/solver=locor",
+            ],
+        )
+
+    assert cfg.eval.registration.solver.image_smoothing_truncate == 4.0
 
 
 def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_runtime():
@@ -551,7 +656,7 @@ def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_ru
     metric = MINDSSCMetric(_mindssc_cfg())
     fixed = _preprocess(metric, fixed_3d[None, None], role="fixed")
     moving = _preprocess(metric, moving_3d[None, None], role="moving")
-    metric.initialize(fixed, moving, trainable=False)
+    metric.initialize_pair(fixed, moving)
     fixed_features = mapping_values(fixed)
     moving_features = mapping_values(moving)
     grid_spacing = 2
@@ -752,8 +857,6 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
         {
             "name": "anatomix",
             "requires_checkpoint": False,
-            "channel_mode": "all",
-            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "checkpoint_path": str(checkpoint),
             "fixed_clip": [-0.5, 0.5],
             "moving_clip": None,

@@ -156,8 +156,8 @@ def test_masked_deepmi_abdomen_profile_uses_roi_masks_and_new_checkpoint():
     assert cfg.eval.registration.metric.name == "deepmi"
     assert cfg.eval.registration.metric.minimum_mask_fraction == 0.25
     assert cfg.eval.registration.metric.zero_outside_mask is True
-    assert cfg.eval.registration.metric.sampling_spacing_smoothing.enabled is True
     assert cfg.eval.registration.solver.name == "locor"
+    assert cfg.eval.registration.solver.image_smoothing_truncate == 4.0
     assert cfg.eval.registration.solver.use_masks is True
     assert len(cfg.eval.registration.solver.dense_stages) == 5
     assert cfg.eval.target.run_id == "20260809_011005_siglip_train_aug_masking_p03"

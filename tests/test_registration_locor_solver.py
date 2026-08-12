@@ -2,10 +2,10 @@ from omegaconf import OmegaConf
 import torch
 
 from data.registration_transforms import identity_affine
+from eval.registration.mapping_utils import registration_sample_mapping
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.ssd import SSDMetric
 from eval.registration.solvers.locor import LocorSolver
-from eval.registration.solvers.locor import _locor_sample_mapping
 
 
 def _metric_cfg():
@@ -14,7 +14,6 @@ def _metric_cfg():
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
-            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -26,10 +25,6 @@ def _metric_cfg():
                 "window_truncate": 3.0,
                 "matrix_solve_epsilon": 1.0e-4,
                 "logarithm_epsilon": 1.0e-4,
-            },
-            "preprocessing": {
-                "smoothing_std": 2.0 / 3.0,
-                "smoothing_truncate": 4.0,
             },
             "static_feature_extractor_fit": {
                 "enabled": True,
@@ -52,6 +47,8 @@ def _registration_cfg():
                 "bidirectional_for_symmetric_metrics": False,
                 "base_dense_learning_rate": 0.04,
                 "regularization_base_weight": 400.0,
+                "n_scalings_and_squarings": 6,
+                "image_smoothing_truncate": 4.0,
                 "affine": {
                     "enabled": True,
                     "n_iterations": 1,
@@ -72,7 +69,6 @@ def _ssd_cfg():
             "name": "ssd",
             "requires_checkpoint": False,
             "channel_mode": "first",
-            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
     )
@@ -192,7 +188,12 @@ def test_locor_mapping_ignores_registration_mask_when_disabled():
         "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
     }
 
-    mapping = _locor_sample_mapping(sample, role="fixed", use_masks=False)
+    mapping = registration_sample_mapping(
+        sample,
+        role="fixed",
+        device="cpu",
+        use_masks=False,
+    )
     values, mask = mapping.sample().generate()
 
     assert values.shape == fixed.shape
@@ -213,7 +214,12 @@ def test_locor_mapping_passes_registration_mask_when_enabled():
         "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
     }
 
-    mapping = _locor_sample_mapping(sample, role="fixed", use_masks=True)
+    mapping = registration_sample_mapping(
+        sample,
+        role="fixed",
+        device="cpu",
+        use_masks=True,
+    )
     values, mask = mapping.sample().generate()
 
     assert values.shape == fixed.shape

@@ -4,24 +4,29 @@ from composable_mapping import Center, OriginalFOV, no_sampling_cache, samplable
 import torch
 from torch.optim import Adam
 
-from eval.registration.metrics.interface import (
-    RegistrationMetric,
+from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.cost_volume import (
+    enumerate_cost_volume,
+)
+from eval.registration.metrics.utils import (
     metric_channel_mode,
+    minmax_normalize_values,
 )
 from eval.registration.mapping_utils import (
     downsample_mapping,
-    inner_grid_coordinates,
+    inner_grid_coordinate_system,
     mapping_from_values,
     mapping_values_and_mask,
     resample_with_derivative_magnitude,
+    select_mapping_channels,
     shift_with_zeros,
-    smooth_mapping,
 )
 from eval.registration.locor_upstream.feature_extractor import FeatureExtractor
 from eval.registration.locor_upstream.gaussian_sampler import GaussianSampler
 from eval.registration.locor_upstream.local_least_squares_error import (
     local_least_squares_error,
 )
+from utils.offline_logging import write_json
 
 
 def _window_mean(stride, jitter):
@@ -41,7 +46,6 @@ class LocorMetric(RegistrationMetric):
     is_symmetric = False
 
     def __init__(self, metric_cfg):
-        self._initialize_sampling_spacing_smoothing(metric_cfg)
         self.channel_mode = metric_channel_mode(metric_cfg)
         self.n_features = int(metric_cfg.feature_extractor.n_features)
         self.n_hidden_features = [
@@ -60,84 +64,62 @@ class LocorMetric(RegistrationMetric):
         self.logarithm_epsilon = float(
             metric_cfg.local_least_squares.logarithm_epsilon
         )
-        self.smoothing_std = float(metric_cfg.preprocessing.smoothing_std)
-        self.smoothing_truncate = float(metric_cfg.preprocessing.smoothing_truncate)
         self.feature_extractors: list[FeatureExtractor] = []
         self.local_cost_feature_cache = {}
 
-    def preprocess(self, image, role):
-        """normalize and add upstream smoothed intensity and edge channels."""
-        normalized = super().preprocess(image, role=role)
-        sampling_spacing = (
-            3.0
-            * self.smoothing_std
-            * normalized.coordinate_system.grid_spacing_cpu()
+    def preprocess(
+        self,
+        image,
+        role,
+        mapping_filter,
+        output_coordinate_system=None,
+    ):
+        """normalize, apply the solver filter, and add edge channels."""
+        _ = role
+        values, mask = mapping_values_and_mask(image)
+        normalized = mapping_from_values(
+            minmax_normalize_values(values),
+            image,
+            mask,
         )
-        prepared = smooth_mapping(
-            normalized,
-            sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=self.smoothing_truncate,
-        )
+        prepared = mapping_filter(normalized)
+        if output_coordinate_system is not None:
+            return resample_with_derivative_magnitude(
+                prepared,
+                output_coordinate_system,
+            )
         prepared = resample_with_derivative_magnitude(
             prepared,
-            inner_grid_coordinates(prepared),
+            inner_grid_coordinate_system(prepared),
         )
         values, mask = prepared.sample_to(normalized.coordinate_system).generate(
             generate_missing_mask=True,
             cast_mask=False,
         )
         assert mask is not None
-        values = self._selected_mapping_channels(values)
+        values = select_mapping_channels(values, self.channel_mode)
         return mapping_from_values(values, normalized, mask[:, :1])
-
-    def prepare_for_sampling_spacing(
-        self,
-        image,
-        role,
-        sampling_spacing,
-        output_coordinates,
-    ):
-        """smooth intensities and add gradients for a requested spacing."""
-        prepared = super().preprocess(image, role=role)
-        if self.sampling_spacing_smoothing_enabled:
-            prepared = smooth_mapping(
-                prepared,
-                sampling_spacing=sampling_spacing,
-                truncate_at_n_stds=self.sampling_spacing_smoothing_truncate,
-            )
-        return resample_with_derivative_magnitude(prepared, output_coordinates)
-
-    def _initialize_feature_extractors(self, channels, device, dtype):
-        self.feature_extractors = [
-            FeatureExtractor(
-                n_dims=3,
-                n_input_channels=channels,
-                n_hidden_features=self.n_hidden_features,
-                n_output_channels=self.n_features,
-            ).to(device=device, dtype=dtype)
-            for _ in range(2)
-        ]
 
     def _upstream_loss_map(
         self,
-        source_features,
-        source_mask,
+        moving_features,
+        moving_mask,
         fixed,
         stride,
         jitter,
     ):
         fixed_values, fixed_mask = mapping_values_and_mask(fixed)
-        source = samplable_volume(
-            source_features,
-            mask=source_mask,
+        moving_feature_mapping = samplable_volume(
+            moving_features,
+            mask=moving_mask,
             coordinate_system=fixed.coordinate_system,
         )
-        target = samplable_volume(
+        fixed_mapping = samplable_volume(
             fixed_values,
             mask=fixed_mask,
             coordinate_system=fixed.coordinate_system,
         )
-        coordinates = fixed.coordinate_system.reformat(
+        coordinate_system = fixed.coordinate_system.reformat(
             downsampling_factor=[stride] * 3,
             reference=Center(),
             spatial_shape=OriginalFOV(fitting_method="ceil"),
@@ -152,10 +134,10 @@ class LocorMetric(RegistrationMetric):
         )
         with no_sampling_cache():
             return local_least_squares_error(
-                source,
-                target,
+                moving_feature_mapping,
+                fixed_mapping,
                 sampler=sampler,
-                coordinates=coordinates,
+                coordinates=coordinate_system,
                 regularization=self.matrix_solve_epsilon,
                 eps=self.logarithm_epsilon,
             )
@@ -168,67 +150,84 @@ class LocorMetric(RegistrationMetric):
         assert moving_mask is not None
         moving_features = self.feature_extractors[direction_index](moving_values)
         return self._upstream_loss_map(
-            source_features=moving_features,
-            source_mask=moving_mask[:, :1],
+            moving_features=moving_features,
+            moving_mask=moving_mask[:, :1],
             fixed=fixed,
             stride=stride,
             jitter=jitter,
         )
 
-    def static_feature_extractor_fit(
-        self,
-        fixed,
-        moving,
-        n_iterations,
-        learning_rate,
-        downsample_factor,
-        window_stride,
-    ):
-        """fit both directional LoCoR bases with a fixed identity deformation."""
-        fixed_fit = downsample_mapping(fixed, downsample_factor)
-        moving_fit = downsample_mapping(moving, downsample_factor)
-        optimizers = [
-            Adam(feature_extractor.parameters(), lr=learning_rate)
-            for feature_extractor in self.feature_extractors
-        ]
-        for _ in range(n_iterations):
-            for optimizer in optimizers:
-                optimizer.zero_grad()
-            forward = self._loss_map(
-                direction_index=0,
-                fixed=fixed_fit,
-                moving=moving_fit,
-                stride=window_stride,
-                jitter=True,
-            ).mean()
-            reverse = self._loss_map(
-                direction_index=1,
-                fixed=moving_fit,
-                moving=fixed_fit,
-                stride=window_stride,
-                jitter=True,
-            ).mean()
-            ((forward + reverse) / 2).backward()
-            for optimizer in optimizers:
-                optimizer.step()
-
-    def initialize(self, fixed, moving, trainable):
+    def initialize_pair(self, fixed, moving):
         self.local_cost_feature_cache = {}
         moving_values, _ = mapping_values_and_mask(moving)
-        self._initialize_feature_extractors(
-            channels=moving_values.shape[1],
-            device=moving_values.device,
-            dtype=moving_values.dtype,
-        )
-        if not trainable and self.static_fit_cfg.enabled:
-            self.static_feature_extractor_fit(
-                fixed=fixed,
-                moving=moving,
-                n_iterations=int(self.static_fit_cfg.n_iterations),
-                learning_rate=float(self.static_fit_cfg.learning_rate),
-                downsample_factor=int(self.static_fit_cfg.downsample_factor),
-                window_stride=int(self.static_fit_cfg.window_stride),
+        self.feature_extractors = [
+            FeatureExtractor(
+                n_dims=3,
+                n_input_channels=moving_values.shape[1],
+                n_hidden_features=self.n_hidden_features,
+                n_output_channels=self.n_features,
+            ).to(device=moving_values.device, dtype=moving_values.dtype)
+            for _ in range(2)
+        ]
+
+    def maybe_fit_for_fixed_deformation(self, fixed, moving):
+        """fit directional bases before optimizing a discrete deformation."""
+        if self.static_fit_cfg.enabled:
+            fixed_fit = downsample_mapping(
+                fixed,
+                int(self.static_fit_cfg.downsample_factor),
             )
+            moving_fit = downsample_mapping(
+                moving,
+                int(self.static_fit_cfg.downsample_factor),
+            )
+            optimizers = [
+                Adam(
+                    feature_extractor.parameters(),
+                    lr=float(self.static_fit_cfg.learning_rate),
+                )
+                for feature_extractor in self.feature_extractors
+            ]
+            for _ in range(int(self.static_fit_cfg.n_iterations)):
+                for optimizer in optimizers:
+                    optimizer.zero_grad()
+                forward = self._loss_map(
+                    direction_index=0,
+                    fixed=fixed_fit,
+                    moving=moving_fit,
+                    stride=int(self.static_fit_cfg.window_stride),
+                    jitter=True,
+                ).mean()
+                reverse = self._loss_map(
+                    direction_index=1,
+                    fixed=moving_fit,
+                    moving=fixed_fit,
+                    stride=int(self.static_fit_cfg.window_stride),
+                    jitter=True,
+                ).mean()
+                ((forward + reverse) / 2).backward()
+                for optimizer in optimizers:
+                    optimizer.step()
+
+    def initialize_fixed_cache(self, fixed, cache_key=0):
+        _ = fixed, cache_key
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        return enumerate_cost_volume(
+            local_costs=self.local_costs,
+            direction_index=direction_index,
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
 
     def local_costs(
         self,
@@ -249,11 +248,15 @@ class LocorMetric(RegistrationMetric):
             shifted_features = shift_with_zeros(moving_features, displacement)
             shifted_mask = shift_with_zeros(moving_mask, displacement)
             fixed_values, fixed_mask = mapping_values_and_mask(fixed)
-            target = mapping_from_values(fixed_values.float(), fixed, fixed_mask)
+            fixed_mapping = mapping_from_values(
+                fixed_values.float(),
+                fixed,
+                fixed_mask,
+            )
             return self._upstream_loss_map(
-                source_features=shifted_features,
-                source_mask=shifted_mask,
-                fixed=target,
+                moving_features=shifted_features,
+                moving_mask=shifted_mask,
+                fixed=fixed_mapping,
                 stride=sampling_spacing,
                 jitter=False,
             )[0, 0]
@@ -273,7 +276,12 @@ class LocorMetric(RegistrationMetric):
             stride=self.window_stride,
             jitter=True,
         )
-        return loss_map.mean(), prod(loss_map.shape[2:])
+        if visualization_dir is not None:
+            write_json(
+                visualization_dir / "sampling.json",
+                {"window_count": prod(loss_map.shape[2:])},
+            )
+        return loss_map.mean()
 
     def optimizers(self):
         return [
@@ -283,3 +291,21 @@ class LocorMetric(RegistrationMetric):
             )
             for feature_extractor in self.feature_extractors
         ]
+
+    def loss_and_backward(
+        self,
+        fixed,
+        warped_moving,
+        weight=1.0,
+        cache_key=0,
+        retain_graph=False,
+        visualization_dir=None,
+    ):
+        loss = self.loss(
+            fixed=fixed,
+            warped_moving=warped_moving,
+            cache_key=cache_key,
+            visualization_dir=visualization_dir,
+        )
+        (weight * loss).backward(retain_graph=retain_graph)
+        return loss.detach()

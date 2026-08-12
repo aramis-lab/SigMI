@@ -2,12 +2,21 @@ from pathlib import Path
 
 from monai.inferers import sliding_window_inference
 import torch
-import torch.nn.functional as F
 
 from eval.registration.anatomix_upstream.network import Unet
 from eval.registration.convex_adam_upstream.convex_adam_utils import MINDSSC
-from eval.registration.metrics.interface import SpatialFeatureSSDMetric
-from eval.registration.metrics.mindssc import fill_masked_image
+from eval.registration.mapping_utils import (
+    mapping_from_values,
+    mapping_values_and_mask,
+    resample_mapping,
+    sample_image_pair_and_valid_mask,
+)
+from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.metrics.spatial_feature_ssd import (
+    spatial_feature_ssd_cost_volume,
+    validate_spatial_feature_ssd_config,
+)
+from eval.registration.metrics.utils import fill_masked_image
 
 
 def _minmax(image, clip):
@@ -19,7 +28,7 @@ def _minmax(image, clip):
     return (image - image_min) / (image_max - image_min)
 
 
-class AnatomixMetric(SpatialFeatureSSDMetric):
+class AnatomixMetric(RegistrationMetric):
     """combine published anatomix features with MIND-SSC.
 
     the configured feature scale reproduces the paper's SSD representation.
@@ -28,10 +37,8 @@ class AnatomixMetric(SpatialFeatureSSDMetric):
     name = "anatomix"
     is_symmetric = True
     channel_mode = "all"
-    sampling_spacing_smoothing_before_preprocessing = True
 
     def __init__(self, metric_cfg):
-        self._initialize_sampling_spacing_smoothing(metric_cfg)
         self.metric_cfg = metric_cfg
         self.radius = int(metric_cfg.mind.radius)
         self.dilation = int(metric_cfg.mind.dilation)
@@ -47,7 +54,7 @@ class AnatomixMetric(SpatialFeatureSSDMetric):
         self.overlap = float(metric_cfg.sliding_window.overlap)
         self.sigma_scale = float(metric_cfg.sliding_window.sigma_scale)
         self.sliding_window_mode = str(metric_cfg.sliding_window.mode)
-        self._initialize_local_cost(metric_cfg.local_cost)
+        validate_spatial_feature_ssd_config(metric_cfg.local_cost)
 
         self.model = Unet(
             dimension=3,
@@ -68,22 +75,30 @@ class AnatomixMetric(SpatialFeatureSSDMetric):
         for parameter in self.model.parameters():
             parameter.requires_grad_(False)
 
-    def _role_clip(self, role):
+    def preprocess(
+        self,
+        image,
+        role,
+        mapping_filter,
+        output_coordinate_system=None,
+    ):
+        """filter the image, then construct Anatomix and MIND features."""
+        image = mapping_filter(image)
+        values, mask = mapping_values_and_mask(image)
+        assert values.ndim == 5 and values.shape[0] == 1, (
+            "Anatomix preprocessing expects one 3D registration image"
+        )
+        values = values[:, :1].float()
+        self.model.to(device=values.device)
         assert role in ("fixed", "moving")
         clip = (
             self.metric_cfg.fixed_clip
             if role == "fixed"
             else self.metric_cfg.moving_clip
         )
-        return None if clip is None else tuple(float(value) for value in clip)
-
-    def _preprocess_values(self, image, role, mask):
-        assert image.ndim == 5 and image.shape[0] == 1, (
-            "Anatomix preprocessing expects one 3D registration image"
-        )
-        image = image[:, :1].float()
-        self.model.to(device=image.device)
-        network_input = _minmax(image, self._role_clip(role))
+        if clip is not None:
+            clip = tuple(float(value) for value in clip)
+        network_input = _minmax(values, clip)
         with torch.no_grad():
             network_features = sliding_window_inference(
                 network_input,
@@ -94,31 +109,53 @@ class AnatomixMetric(SpatialFeatureSSDMetric):
                 mode=self.sliding_window_mode,
                 sigma_scale=self.sigma_scale,
             )
-            mind_input = (
-                image
-                if mask is None
-                else fill_masked_image(
-                    image,
-                    mask,
-                    erosion_kernel_size=self.mask_erosion_kernel_size,
-                    erosion_threshold=self.mask_erosion_threshold,
-                    downsample_factor=self.mask_downsample_factor,
-                )
+            mind_input = fill_masked_image(
+                values,
+                mask,
+                erosion_kernel_size=self.mask_erosion_kernel_size,
+                erosion_threshold=self.mask_erosion_threshold,
+                downsample_factor=self.mask_downsample_factor,
             )
             mind_features = MINDSSC(
                 mind_input,
                 radius=self.radius,
                 dilation=self.dilation,
-                device=image.device,
+                device=values.device,
             )
-            if mask is not None:
-                network_features = network_features * mask[:, :1].to(
-                    network_features.dtype
-                )
-            return torch.cat(
+            network_features = network_features * mask.to(network_features.dtype)
+            features = torch.cat(
                 [mind_features, self.feature_scale * network_features],
                 dim=1,
             )
+        prepared = mapping_from_values(features, image, mask)
+        if output_coordinate_system is not None:
+            prepared = resample_mapping(prepared, output_coordinate_system)
+        return prepared
+
+    def initialize_pair(self, fixed, moving):
+        _ = fixed, moving
+
+    def maybe_fit_for_fixed_deformation(self, fixed, moving):
+        _ = fixed, moving
+
+    def initialize_fixed_cache(self, fixed, cache_key=0):
+        _ = fixed, cache_key
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        _ = direction_index
+        return spatial_feature_ssd_cost_volume(
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
 
     def loss(
         self,
@@ -129,8 +166,33 @@ class AnatomixMetric(SpatialFeatureSSDMetric):
     ):
         _ = cache_key, visualization_dir
         fixed_values, moving_values, valid_mask = (
-            self._sample_image_pair_and_valid_mask(fixed, warped_moving)
+            sample_image_pair_and_valid_mask(
+                fixed,
+                warped_moving,
+                self.channel_mode,
+            )
         )
         square_error = (moving_values - fixed_values).square() * valid_mask
         loss = square_error.sum() / valid_mask.expand_as(square_error).sum()
-        return self.loss_scale * loss, 1
+        return self.loss_scale * loss
+
+    def loss_and_backward(
+        self,
+        fixed,
+        warped_moving,
+        weight=1.0,
+        cache_key=0,
+        retain_graph=False,
+        visualization_dir=None,
+    ):
+        loss = self.loss(
+            fixed=fixed,
+            warped_moving=warped_moving,
+            cache_key=cache_key,
+            visualization_dir=visualization_dir,
+        )
+        (weight * loss).backward(retain_graph=retain_graph)
+        return loss.detach()
+
+    def optimizers(self):
+        return []

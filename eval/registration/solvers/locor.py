@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from functools import partial
 from typing import Sequence
 
 from composable_mapping import (
@@ -21,24 +21,22 @@ from torch.nn import Module
 from torch.optim import Adam
 from tqdm import tqdm
 
-from eval.registration.mapping_utils import inner_grid_coordinates, tensor_to_mapping
-from eval.registration.metrics.interface import RegistrationMetric
-from eval.registration.solvers.interface import (
-    RegistrationSolver,
-    metric_stage_visualization_dir,
+from eval.registration.artifact_utils import (
+    maybe_create_metric_stage_visualization_dir,
 )
+from eval.registration.mapping_utils import (
+    inner_grid_coordinate_system,
+    registration_sample_mapping,
+    smooth_mapping,
+)
+from eval.registration.metrics.interface import RegistrationMetric
+from eval.registration.solvers.interface import RegistrationSolver
 from eval.registration.locor_upstream.affine_transformation import (
     AffineTransformationTypeDefinition,
 )
-from eval.registration.locor_upstream.config_parameters import (
-    AffineStageParameters,
-    DenseStageParameters,
-    RegistrationParameters,
-    RegularizationParameters,
-)
+from eval.registration.locor_upstream.bounding_box import optimal_coordinates
 from eval.registration.locor_upstream.registration import (
     _normalizing_affine,
-    _resample_reference,
     _restrict_moving_to_masked_region,
 )
 from eval.registration.locor_upstream.regularization import BendingEnergy
@@ -51,25 +49,24 @@ from eval.registration.locor_upstream.transformation_modules import (
 )
 
 
-@dataclass
-class _StageImageParameters:
-    """hold only the image-pyramid settings owned by the solver."""
-
-    image_sampling_spacing: Sequence[int | float] | torch.Tensor
-    sampling_coordinates_padding: int | None
-
-
-def _locor_sample_mapping(sample, role, use_masks):
-    """wrap one xyz image and optionally its registration-validity mask."""
-    mask = None
-    if use_masks:
-        mask = sample[f"{role}_mask"]
-        assert mask is not None, f"LoCoR {role} mask is required when use_masks=true"
-        mask = mask.detach().cpu().bool()
-    return tensor_to_mapping(
-        image=sample[role].detach().cpu().float(),
-        mask=mask,
-        spacing_xyz=sample["spacing_xyz"],
+def _preprocess_metric_mapping(
+    metric,
+    image,
+    role,
+    sampling_spacing,
+    output_coordinate_system,
+    smoothing_truncate,
+):
+    """apply LoCoR's stage filter inside one metric preprocessing call."""
+    return metric.preprocess(
+        image,
+        role=role,
+        mapping_filter=partial(
+            smooth_mapping,
+            sampling_spacing=sampling_spacing,
+            truncate_at_n_stds=smoothing_truncate,
+        ),
+        output_coordinate_system=output_coordinate_system,
     )
 
 
@@ -88,9 +85,10 @@ def _active_direction_items(
 
 def _initialize_metric_registration_stage(
     initial_deformations,
-    reference,
+    fixed,
     moving,
-    parameters,
+    stage_cfg,
+    solver_cfg,
     metric,
     device,
 ):
@@ -98,41 +96,59 @@ def _initialize_metric_registration_stage(
     registration_inputs = []
     for initial_deformation in initial_deformations:
         inverse = initial_deformation.inverse
-        reference_parameters = (
-            parameters.moving_image_parameters
-            if inverse
-            else parameters.reference_image_parameters
-        )
-        reference_stage = (moving if inverse else reference).cast(device=device)
-        moving_stage = (reference if inverse else moving).cast(device=device)
-        deformation_coordinates = reference.coordinate_system.cast(device=device)
-        sampling_spacing = torch.as_tensor(
-            reference_parameters.image_sampling_spacing,
-            dtype=reference_stage.dtype,
-        )
-        reference_stage = metric.prepare_for_sampling_spacing(
-            reference_stage,
+        fixed_stage = (moving if inverse else fixed).cast(device=device)
+        moving_stage = (fixed if inverse else moving).cast(device=device)
+        deformation_coordinate_system = fixed.coordinate_system.cast(device=device)
+        sampling_spacing = (
+            float(stage_cfg.image_sampling_spacing_multiplier)
+            * fixed_stage.coordinate_system.grid_spacing_cpu()
+        ).to(dtype=fixed_stage.dtype)
+        smoothing_truncate = float(solver_cfg.image_smoothing_truncate)
+        fixed_stage = _preprocess_metric_mapping(
+            metric=metric,
+            image=fixed_stage,
             role="fixed",
             sampling_spacing=sampling_spacing,
-            output_coordinates=inner_grid_coordinates(reference_stage),
+            output_coordinate_system=inner_grid_coordinate_system(fixed_stage),
+            smoothing_truncate=smoothing_truncate,
         )
-        moving_stage = metric.prepare_for_sampling_spacing(
-            moving_stage,
+        moving_stage = _preprocess_metric_mapping(
+            metric=metric,
+            image=moving_stage,
             role="moving",
             sampling_spacing=sampling_spacing,
-            output_coordinates=inner_grid_coordinates(moving_stage),
+            output_coordinate_system=inner_grid_coordinate_system(moving_stage),
+            smoothing_truncate=smoothing_truncate,
         )
         deformation_to_moving, _ = initial_deformation.build_full_deformation(
-            deformation_coordinates
+            deformation_coordinate_system
         )
-        registered_moving = moving_stage @ deformation_to_moving
+        warped_moving = moving_stage @ deformation_to_moving
         moving_stage = _restrict_moving_to_masked_region(moving_stage)
-        reference_stage = _resample_reference(
-            reference_stage,
-            registered_moving,
-            reference_parameters,
+        fixed_coordinate_system = fixed_stage.coordinate_system.reformat(
+            voxel_size=sampling_spacing,
+            reference=Center(),
+            spatial_shape=OriginalFOV(fitting_method="ceil"),
         )
-        registration_inputs.append((reference_stage, moving_stage))
+        fixed_coordinate_system = optimal_coordinates(
+            masks_and_paddings=[
+                (
+                    fixed_stage.sample_to(
+                        fixed_coordinate_system
+                    ).generate_mask()[0, 0],
+                    0,
+                ),
+                (
+                    warped_moving.sample_to(
+                        fixed_coordinate_system
+                    ).generate_mask()[0, 0],
+                    stage_cfg.sampling_coordinates_padding,
+                ),
+            ],
+            original_coordinates=fixed_coordinate_system,
+        )
+        fixed_stage = fixed_stage.resample_to(fixed_coordinate_system)
+        registration_inputs.append((fixed_stage, moving_stage))
     return registration_inputs
 
 
@@ -146,21 +162,22 @@ class LocorSolver(RegistrationSolver):
     def register(self, metric, sample, sample_dir):
         device = self.device
         use_masks = self.registration_cfg.solver.use_masks
-        reference = _locor_sample_mapping(
+        if use_masks:
+            assert sample["fixed_mask"] is not None
+            assert sample["moving_mask"] is not None
+        fixed = registration_sample_mapping(
             sample,
             role="fixed",
+            device="cpu",
             use_masks=use_masks,
         )
-        moving = _locor_sample_mapping(
+        moving = registration_sample_mapping(
             sample,
             role="moving",
+            device="cpu",
             use_masks=use_masks,
         )
-        parameters = _build_parameters(
-            solver_cfg=self.registration_cfg.solver,
-            reference=reference,
-            moving=moving,
-        )
+        solver_cfg = self.registration_cfg.solver
         bidirectional_for_symmetric_metrics = (
             self.registration_cfg.solver.bidirectional_for_symmetric_metrics
         )
@@ -171,11 +188,10 @@ class LocorSolver(RegistrationSolver):
             (deformation_to_moving, _),
             history,
             debug_warped,
-            mean_patch_count,
         ) = register_locor(
-            reference=reference,
+            fixed=fixed,
             moving=moving,
-            parameters=parameters,
+            solver_cfg=solver_cfg,
             metric=metric,
             bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             debug_steps=debug_steps,
@@ -185,11 +201,12 @@ class LocorSolver(RegistrationSolver):
         moving = moving.cast(device=deformation_to_moving.device).modify_sampler(
             LinearInterpolator(extrapolation_mode="zeros")
         )
-        registered = (moving @ deformation_to_moving).resample_to(
-            reference.coordinate_system.cast(device=deformation_to_moving.device)
+        warped_moving_mapping = (moving @ deformation_to_moving).resample_to(
+            fixed.coordinate_system.cast(device=deformation_to_moving.device)
         )
-        registered_values = registered.sample().generate_values()
-        warped_moving = registered_values.detach().cpu().float()
+        warped_moving = (
+            warped_moving_mapping.sample().generate_values().detach().cpu().float()
+        )
 
         displacement = deformation_to_moving.sample(
             data_format=DataFormat.voxel_displacements()
@@ -200,15 +217,14 @@ class LocorSolver(RegistrationSolver):
             "warped_moving": warped_moving,
             "history": history,
             "debug_warped": debug_warped,
-            "mean_original_resolution_patch_count": mean_patch_count,
         }
         return solution
 
 
 def register_locor(
-    reference: GridComposableMapping,
+    fixed: GridComposableMapping,
     moving: GridComposableMapping,
-    parameters: RegistrationParameters,
+    solver_cfg,
     metric: RegistrationMetric,
     bidirectional_for_symmetric_metrics: bool,
     debug_steps: set[int],
@@ -218,19 +234,18 @@ def register_locor(
     tuple[GridComposableMapping, GridComposableMapping],
     list[dict],
     list[dict],
-    float,
 ]:
     """run the locor registration pipeline with a pluggable similarity metric."""
     if devices is None or not devices:
-        devices = [reference.device]
+        devices = [fixed.device]
     assert len(devices) == 1, "split LoCoR registration currently supports one device"
     history: list[dict] = []
     debug_warped: list[dict] = []
-    deformations, mean_patch_count = _register(
+    deformations = _register(
         rank=None,
-        reference=reference,
+        fixed=fixed,
         moving=moving,
-        parameters=parameters,
+        solver_cfg=solver_cfg,
         metric=metric,
         bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
         device=devices[0],
@@ -239,14 +254,14 @@ def register_locor(
         debug_warped=debug_warped,
         sample_dir=sample_dir,
     )
-    return tuple(deformations), history, debug_warped, mean_patch_count
+    return tuple(deformations), history, debug_warped
 
 
 def _register(
     rank: int | None,
-    reference: GridComposableMapping,
+    fixed: GridComposableMapping,
     moving: GridComposableMapping,
-    parameters: RegistrationParameters,
+    solver_cfg,
     metric: RegistrationMetric,
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
@@ -259,55 +274,55 @@ def _register(
         set_cuda_device(device)
     process_rank_postfix = "" if rank is None else f" (process {rank})"
 
-    initialization_parameters = (
-        parameters.affine_stage_parameters
-        if parameters.affine_stage_parameters is not None
-        else parameters.dense_stage_parameters[0]
+    initialization_stage_cfg = (
+        solver_cfg.affine
+        if solver_cfg.affine.enabled
+        else solver_cfg.dense_stages[0]
     )
-    initialization_image_parameters = (
-        initialization_parameters.reference_image_parameters
-    )
-    initialization_sampling_spacing = torch.as_tensor(
-        initialization_image_parameters.image_sampling_spacing,
-        dtype=reference.dtype,
-    )
-    initialization_reference = reference.cast(device=device)
+    initialization_sampling_spacing = (
+        float(initialization_stage_cfg.image_sampling_spacing_multiplier)
+        * fixed.coordinate_system.grid_spacing_cpu()
+    ).to(dtype=fixed.dtype)
+    initialization_fixed = fixed.cast(device=device)
     initialization_moving = moving.cast(device=device)
-    initialization_reference = metric.prepare_for_sampling_spacing(
-        initialization_reference,
+    initialization_fixed = _preprocess_metric_mapping(
+        metric=metric,
+        image=initialization_fixed,
         role="fixed",
         sampling_spacing=initialization_sampling_spacing,
-        output_coordinates=inner_grid_coordinates(initialization_reference),
+        output_coordinate_system=inner_grid_coordinate_system(initialization_fixed),
+        smoothing_truncate=float(solver_cfg.image_smoothing_truncate),
     )
-    initialization_moving = metric.prepare_for_sampling_spacing(
-        initialization_moving,
+    initialization_moving = _preprocess_metric_mapping(
+        metric=metric,
+        image=initialization_moving,
         role="moving",
         sampling_spacing=initialization_sampling_spacing,
-        output_coordinates=inner_grid_coordinates(initialization_moving),
+        output_coordinate_system=inner_grid_coordinate_system(initialization_moving),
+        smoothing_truncate=float(solver_cfg.image_smoothing_truncate),
     )
-    metric.initialize(
-        fixed=initialization_reference,
+    metric.initialize_pair(
+        fixed=initialization_fixed,
         moving=initialization_moving,
-        trainable=True,
     )
 
     deformations: list[SymmetricDeformationModel] = []
-    original_resolution_patch_counts = []
-    full_deformation_references: list[CoordinateSystem] = []
+    full_deformation_fixed_grids: list[CoordinateSystem] = []
     if rank in (0, None):
         deformations.append(SymmetricDeformationModel())
-        full_deformation_references.append(reference.coordinate_system.cast(device=device))
+        full_deformation_fixed_grids.append(fixed.coordinate_system.cast(device=device))
     if rank in (1, None):
         deformations.append(SymmetricDeformationModel(inverse=True))
-        full_deformation_references.append(moving.coordinate_system.cast(device=device))
+        full_deformation_fixed_grids.append(moving.coordinate_system.cast(device=device))
 
-    if parameters.affine_stage_parameters is not None:
+    if solver_cfg.affine.enabled:
         print(f"Starting affine stage{process_rank_postfix}")
-        deformations, original_resolution_patch_counts = _register_affine(
+        deformations = _register_affine(
             initial_deformations=deformations,
-            reference=reference,
+            fixed=fixed,
             moving=moving,
-            parameters=parameters.affine_stage_parameters,
+            stage_cfg=solver_cfg.affine,
+            solver_cfg=solver_cfg,
             metric=metric,
             bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             device=device,
@@ -319,13 +334,14 @@ def _register(
             stage_name="affine",
         )
 
-    for index, dense_stage_parameters in enumerate(parameters.dense_stage_parameters):
+    for index, dense_stage_cfg in enumerate(solver_cfg.dense_stages):
         print(f"Starting dense stage {index + 1}{process_rank_postfix}")
-        deformations, original_resolution_patch_counts = _register_dense(
+        deformations = _register_dense(
             initial_deformations=deformations,
-            reference=reference,
+            fixed=fixed,
             moving=moving,
-            parameters=dense_stage_parameters,
+            stage_cfg=dense_stage_cfg,
+            solver_cfg=solver_cfg,
             metric=metric,
             bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
             device=device,
@@ -338,29 +354,26 @@ def _register(
         )
 
     output_deformations: list[GridComposableMapping] = []
-    deformation_coordinates = reference.coordinate_system.cast(device=device)
-    for deformation, full_deformation_reference in zip(
+    deformation_coordinate_system = fixed.coordinate_system.cast(device=device)
+    for deformation, full_deformation_fixed_grid in zip(
         deformations,
-        full_deformation_references,
+        full_deformation_fixed_grids,
     ):
-        full_deformation, _ = deformation.build_full_deformation(deformation_coordinates)
-        output_deformations.append(
-            full_deformation.assign_coordinates(full_deformation_reference)
+        full_deformation, _ = deformation.build_full_deformation(
+            deformation_coordinate_system
         )
-    assert len(original_resolution_patch_counts) > 0, (
-        "LoCoR registration needs metric calls in its final stage"
-    )
-    mean_patch_count = sum(original_resolution_patch_counts) / len(
-        original_resolution_patch_counts
-    )
-    return output_deformations, mean_patch_count
+        output_deformations.append(
+            full_deformation.assign_coordinates(full_deformation_fixed_grid)
+        )
+    return output_deformations
 
 
 def _register_affine(
     initial_deformations: Sequence[SymmetricDeformationModel],
-    reference: GridComposableMapping,
+    fixed: GridComposableMapping,
     moving: GridComposableMapping,
-    parameters: AffineStageParameters,
+    stage_cfg,
+    solver_cfg,
     metric: RegistrationMetric,
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
@@ -370,22 +383,27 @@ def _register_affine(
     debug_warped: list[dict],
     sample_dir,
     stage_name: str,
-) -> tuple[list[SymmetricDeformationModel], list[float]]:
+) -> list[SymmetricDeformationModel]:
+    transformation_type = AffineTransformationTypeDefinition.full()
     affine_parameters = AffineTransformationParameters(
-        n_dims=len(reference.coordinate_system.spatial_shape),
-        transformation_type=parameters.transformation_type,
+        n_dims=len(fixed.coordinate_system.spatial_shape),
+        transformation_type=transformation_type,
     )
-    affine_parameters.to(device=device, dtype=reference.dtype)
+    affine_parameters.to(device=device, dtype=fixed.dtype)
     optimizer = Adam(
         affine_parameters.parameters(),
-        lr=parameters.transformation_learning_rate,
+        lr=(
+            float(solver_cfg.learning_rate_multiplier)
+            * float(stage_cfg.transformation_learning_rate)
+        ),
     )
     metric_optimizers = metric.optimizers()
     registration_inputs = _initialize_metric_registration_stage(
         initial_deformations=initial_deformations,
-        reference=reference,
+        fixed=fixed,
         moving=moving,
-        parameters=parameters,
+        stage_cfg=stage_cfg,
+        solver_cfg=solver_cfg,
         metric=metric,
         device=device,
     )
@@ -396,7 +414,7 @@ def _register_affine(
         bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
     )
     visualization_dirs = {
-        direction_index: metric_stage_visualization_dir(
+        direction_index: maybe_create_metric_stage_visualization_dir(
             sample_dir=sample_dir,
             stage_name=stage_name,
             direction_index=(
@@ -406,16 +424,18 @@ def _register_affine(
         for direction_index, _ in direction_items
     }
     for direction_index, (
-        (reference_initialized, _),
+        (fixed_initialized, _),
         _,
     ) in direction_items:
-        metric.init_fixed(reference_initialized, cache_key=direction_index)
+        metric.initialize_fixed_cache(
+            fixed_initialized,
+            cache_key=direction_index,
+        )
     normalizing_affine, inverse_normalizing_affine = _normalizing_affine(
         moving.coordinate_system.cast(device=device)
     )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
-    progress_bar = tqdm(range(parameters.n_iterations), position=rank)
-    patch_counts = []
+    progress_bar = tqdm(range(int(stage_cfg.n_iterations)), position=rank)
     debug_initial_deformation = next(
         (
             initial_deformation
@@ -433,21 +453,21 @@ def _register_affine(
             n_directions = len(direction_items)
             for direction_position, direction_item in enumerate(direction_items):
                 direction_index, (
-                    (reference_initialized, moving_initialized),
+                    (fixed_initialized, moving_initialized),
                     initial_deformation,
                 ) = direction_item
                 updated_deformation = initial_deformation.set_affine(
                     affine_parameters=affine_parameters(),
-                    affine_transformation_type=parameters.transformation_type,
+                    affine_transformation_type=transformation_type,
                     normalizing_affine=normalizing_affine,
                     normalizing_affine_inverse=inverse_normalizing_affine,
                 )
-                registered_moving = (
+                warped_moving = (
                     moving_initialized @ updated_deformation.affine
-                ).resample_to(reference_initialized)
-                similarity_loss, patch_count = metric.loss_and_backward(
-                    fixed=reference_initialized,
-                    warped_moving=registered_moving,
+                ).resample_to(fixed_initialized)
+                similarity_loss = metric.loss_and_backward(
+                    fixed=fixed_initialized,
+                    warped_moving=warped_moving,
                     cache_key=direction_index,
                     weight=1.0 / n_directions,
                     retain_graph=direction_position < n_directions - 1,
@@ -458,7 +478,6 @@ def _register_affine(
                     ),
                 )
                 similarity_losses.append(similarity_loss)
-                patch_counts.append(patch_count)
             loss = stack(similarity_losses).mean()
             optimizer.step()
             for metric_optimizer in metric_optimizers:
@@ -480,16 +499,16 @@ def _register_affine(
                     affine_parameters=(
                         affine_parameters.transformation_parameters.data
                     ),
-                    affine_transformation_type=parameters.transformation_type,
+                    affine_transformation_type=transformation_type,
                     normalizing_affine=normalizing_affine,
                     normalizing_affine_inverse=inverse_normalizing_affine,
                 )
-            _append_debug_warped(
+            _maybe_append_debug_warped(
                 debug_warped=debug_warped,
                 debug_steps=debug_steps,
                 step=history[-1]["step"],
                 deformation=debug_deformation,
-                reference=reference,
+                fixed=fixed,
                 moving=moving,
                 device=device,
             )
@@ -498,20 +517,21 @@ def _register_affine(
     deformations = [
         initial_deformation.set_affine(
             affine_parameters=affine_parameters.transformation_parameters.data,
-            affine_transformation_type=parameters.transformation_type,
+            affine_transformation_type=transformation_type,
             normalizing_affine=normalizing_affine,
             normalizing_affine_inverse=inverse_normalizing_affine,
         )
         for initial_deformation in initial_deformations
     ]
-    return deformations, patch_counts
+    return deformations
 
 
 def _register_dense(
     initial_deformations: Sequence[SymmetricDeformationModel],
-    reference: GridComposableMapping,
+    fixed: GridComposableMapping,
     moving: GridComposableMapping,
-    parameters: DenseStageParameters,
+    stage_cfg,
+    solver_cfg,
     metric: RegistrationMetric,
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
@@ -521,33 +541,42 @@ def _register_dense(
     debug_warped: list[dict],
     stage_name: str,
     sample_dir,
-) -> tuple[list[SymmetricDeformationModel], list[float]]:
-    deformation_coordinates = reference.coordinate_system.cast(device=device)
-    deformation_sampling_coordinates = deformation_coordinates.reformat(
-        voxel_size=parameters.deformation_sampling_spacing,
+) -> list[SymmetricDeformationModel]:
+    deformation_coordinate_system = fixed.coordinate_system.cast(device=device)
+    fixed_spacing = fixed.coordinate_system.grid_spacing_cpu()
+    deformation_sampling_coordinate_system = deformation_coordinate_system.reformat(
+        voxel_size=(
+            float(stage_cfg.deformation_sampling_spacing_multiplier)
+            * fixed_spacing
+        ),
         reference=Center(),
         spatial_shape=OriginalFOV(fitting_method="ceil"),
     )
-    spline_svf_coordinates = deformation_coordinates.reformat(
-        voxel_size=parameters.spline_grid_spacing,
+    spline_svf_coordinate_system = deformation_coordinate_system.reformat(
+        voxel_size=float(stage_cfg.spline_grid_spacing_multiplier) * fixed_spacing,
         reference=Center(),
         spatial_shape=OriginalFOV(fitting_method="ceil") + 1,
     )
     spline_parameters: Module = SplineParameters(
-        n_dims=len(reference.coordinate_system.spatial_shape),
-        spatial_shape=spline_svf_coordinates.spatial_shape,
+        n_dims=len(fixed.coordinate_system.spatial_shape),
+        spatial_shape=spline_svf_coordinate_system.spatial_shape,
     )
-    spline_parameters.to(device=device, dtype=reference.dtype)
+    spline_parameters.to(device=device, dtype=fixed.dtype)
     optimizer = Adam(
         spline_parameters.parameters(),
-        lr=parameters.deformation_learning_rate,
+        lr=(
+            float(solver_cfg.learning_rate_multiplier)
+            * float(solver_cfg.base_dense_learning_rate)
+            * float(stage_cfg.deformation_learning_rate_multiplier)
+        ),
     )
     metric_optimizers = metric.optimizers()
     registration_inputs = _initialize_metric_registration_stage(
         initial_deformations=initial_deformations,
-        reference=reference,
+        fixed=fixed,
         moving=moving,
-        parameters=parameters,
+        stage_cfg=stage_cfg,
+        solver_cfg=solver_cfg,
         metric=metric,
         device=device,
     )
@@ -558,7 +587,7 @@ def _register_dense(
         bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
     )
     visualization_dirs = {
-        direction_index: metric_stage_visualization_dir(
+        direction_index: maybe_create_metric_stage_visualization_dir(
             sample_dir=sample_dir,
             stage_name=stage_name,
             direction_index=(
@@ -568,13 +597,21 @@ def _register_dense(
         for direction_index, _ in direction_items
     }
     for direction_index, (
-        (reference_initialized, _),
+        (fixed_initialized, _),
         _,
     ) in direction_items:
-        metric.init_fixed(reference_initialized, cache_key=direction_index)
+        metric.initialize_fixed_cache(
+            fixed_initialized,
+            cache_key=direction_index,
+        )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
-    progress_bar = tqdm(range(parameters.n_iterations), position=rank)
-    patch_counts = []
+    progress_bar = tqdm(range(int(stage_cfg.n_iterations)), position=rank)
+    regularization_weight = float(solver_cfg.regularization_base_weight) * (
+        float(stage_cfg.image_sampling_spacing_multiplier)
+        * fixed_spacing.amin().item()
+    ) ** 2
+    bending_energy = BendingEnergy()
+    n_scalings_and_squarings = int(solver_cfg.n_scalings_and_squarings)
     debug_initial_deformation = next(
         (
             initial_deformation
@@ -590,38 +627,34 @@ def _register_dense(
                 metric_optimizer.zero_grad()
             update_svf = samplable_volume(
                 spline_parameters(),
-                coordinate_system=spline_svf_coordinates,
+                coordinate_system=spline_svf_coordinate_system,
                 data_format=DataFormat.voxel_displacements(),
                 sampler=CubicSplineSampler(mask_extrapolated_regions=False),
             ).resample_to(
-                deformation_sampling_coordinates,
+                deformation_sampling_coordinate_system,
             )
             similarity_losses = []
             regularization_losses = []
             n_directions = len(direction_items)
             for direction_index, (
-                (reference_initialized, moving_initialized),
+                (fixed_initialized, moving_initialized),
                 initial_deformation,
             ) in reversed(direction_items):
-                reference_regularization_parameters = (
-                    parameters.reference_regularization_parameters,
-                    parameters.moving_regularization_parameters,
-                )[initial_deformation.inverse]
                 updated_deformation = initial_deformation.update(
                     update_svf=update_svf,
-                    n_scalings_and_squarings=parameters.n_scalings_and_squarings,
+                    n_scalings_and_squarings=n_scalings_and_squarings,
                 )
                 deformation_to_moving, deformation_to_moving_without_affine = (
                     updated_deformation.build_full_deformation(
-                        deformation_sampling_coordinates
+                        deformation_sampling_coordinate_system
                     )
                 )
-                registered_moving = (
+                warped_moving = (
                     moving_initialized @ deformation_to_moving
-                ).resample_to(reference_initialized)
-                similarity, patch_count = metric.loss_and_backward(
-                    fixed=reference_initialized,
-                    warped_moving=registered_moving,
+                ).resample_to(fixed_initialized)
+                similarity = metric.loss_and_backward(
+                    fixed=fixed_initialized,
+                    warped_moving=warped_moving,
                     cache_key=direction_index,
                     weight=1.0 / n_directions,
                     retain_graph=True,
@@ -631,12 +664,11 @@ def _register_dense(
                         else None
                     ),
                 )
-                patch_counts.append(patch_count)
 
-                if reference_regularization_parameters is not None:
+                if not initial_deformation.inverse:
                     regularity = (
-                        reference_regularization_parameters.weight
-                        * reference_regularization_parameters.loss(
+                        regularization_weight
+                        * bending_energy(
                             deformation_to_moving_without_affine
                         ).mean()
                     )
@@ -672,22 +704,22 @@ def _register_dense(
                 )
                 debug_update_svf = samplable_volume(
                     spline_parameters.transformation_parameters.data,
-                    coordinate_system=spline_svf_coordinates,
+                    coordinate_system=spline_svf_coordinate_system,
                     data_format=DataFormat.voxel_displacements(),
                     sampler=CubicSplineSampler(mask_extrapolated_regions=False),
                 ).resample_to(
-                    deformation_sampling_coordinates,
+                    deformation_sampling_coordinate_system,
                 )
                 debug_deformation = debug_initial_deformation.update(
                     update_svf=debug_update_svf,
-                    n_scalings_and_squarings=parameters.n_scalings_and_squarings,
+                    n_scalings_and_squarings=n_scalings_and_squarings,
                 )
-            _append_debug_warped(
+            _maybe_append_debug_warped(
                 debug_warped=debug_warped,
                 debug_steps=debug_steps,
                 step=history[-1]["step"],
                 deformation=debug_deformation,
-                reference=reference,
+                fixed=fixed,
                 moving=moving,
                 device=device,
             )
@@ -698,46 +730,46 @@ def _register_dense(
             )
     final_update_svf = samplable_volume(
         spline_parameters.transformation_parameters.data,
-        coordinate_system=spline_svf_coordinates,
+        coordinate_system=spline_svf_coordinate_system,
         data_format=DataFormat.voxel_displacements(),
         sampler=CubicSplineSampler(mask_extrapolated_regions=False),
     ).resample_to(
-        deformation_coordinates,
+        deformation_coordinate_system,
     )
     clear_sampling_cache()
     deformations = [
         initial_deformation.update(
             update_svf=final_update_svf,
-            n_scalings_and_squarings=parameters.n_scalings_and_squarings,
-        ).resample(deformation_coordinates)
+            n_scalings_and_squarings=n_scalings_and_squarings,
+        ).resample(deformation_coordinate_system)
         for initial_deformation in initial_deformations
     ]
-    return deformations, patch_counts
+    return deformations
 
 
-def _append_debug_warped(
+def _maybe_append_debug_warped(
     debug_warped,
     debug_steps,
     step,
     deformation,
-    reference,
+    fixed,
     moving,
     device,
 ):
     if step not in debug_steps:
         return
     assert deformation is not None, (
-        "LoCoR debug snapshot needs reference-direction deformation model"
+        "LoCoR debug snapshot needs fixed-direction deformation model"
     )
-    reference_coordinates = reference.coordinate_system.cast(device=device)
+    fixed_coordinate_system = fixed.coordinate_system.cast(device=device)
     moving = moving.cast(device=device)
     deformation_to_moving, _ = deformation.build_full_deformation(
-        reference_coordinates
+        fixed_coordinate_system
     )
-    registered_moving = (moving @ deformation_to_moving).resample_to(
-        reference_coordinates
+    warped_moving = (moving @ deformation_to_moving).resample_to(
+        fixed_coordinate_system
     )
-    values = registered_moving.sample().generate_values()
+    values = warped_moving.sample().generate_values()
     displacement = deformation_to_moving.sample(
         data_format=DataFormat.voxel_displacements()
     ).generate_values()
@@ -751,87 +783,4 @@ def _append_debug_warped(
             .contiguous()
             .float(),
         }
-    )
-
-
-def _build_parameters(solver_cfg, reference, moving):
-    learning_rate_multiplier = float(solver_cfg.learning_rate_multiplier)
-    base_dense_learning_rate = float(solver_cfg.base_dense_learning_rate)
-    reference_spacing = reference.coordinate_system.grid_spacing_cpu()
-    moving_spacing = moving.coordinate_system.grid_spacing_cpu()
-    affine_stage = None
-    if solver_cfg.affine.enabled:
-        affine_stage = AffineStageParameters(
-            n_iterations=int(solver_cfg.affine.n_iterations),
-            feature_learning_rate=0.0,
-            transformation_learning_rate=(
-                learning_rate_multiplier
-                * float(solver_cfg.affine.transformation_learning_rate)
-            ),
-            reference_image_parameters=_image_parameters(
-                spacing=reference_spacing,
-                stage_cfg=solver_cfg.affine,
-            ),
-            moving_image_parameters=_image_parameters(
-                spacing=moving_spacing,
-                stage_cfg=solver_cfg.affine,
-            ),
-            transformation_type=AffineTransformationTypeDefinition.full(),
-        )
-
-    dense_stages = []
-    min_reference_spacing = reference_spacing.amin().item()
-    for dense_cfg in solver_cfg.dense_stages:
-        dense_stages.append(
-            DenseStageParameters(
-                n_iterations=int(dense_cfg.n_iterations),
-                feature_learning_rate=0.0,
-                deformation_learning_rate=(
-                    learning_rate_multiplier
-                    * base_dense_learning_rate
-                    * float(dense_cfg.deformation_learning_rate_multiplier)
-                ),
-                deformation_sampling_spacing=(
-                    float(dense_cfg.deformation_sampling_spacing_multiplier)
-                    * reference_spacing
-                ),
-                spline_grid_spacing=(
-                    float(dense_cfg.spline_grid_spacing_multiplier) * reference_spacing
-                ),
-                reference_image_parameters=_image_parameters(
-                    spacing=reference_spacing,
-                    stage_cfg=dense_cfg,
-                ),
-                moving_image_parameters=_image_parameters(
-                    spacing=moving_spacing,
-                    stage_cfg=dense_cfg,
-                ),
-                reference_regularization_parameters=RegularizationParameters(
-                    weight=(
-                        float(solver_cfg.regularization_base_weight)
-                        * (
-                            float(dense_cfg.image_sampling_spacing_multiplier)
-                            * min_reference_spacing
-                        )
-                        ** 2
-                    ),
-                    loss=BendingEnergy(),
-                ),
-                moving_regularization_parameters=None,
-            )
-        )
-
-    return RegistrationParameters(
-        feature_extraction_parameters_reference=None,
-        feature_extraction_parameters_moving=None,
-        affine_stage_parameters=affine_stage,
-        dense_stage_parameters=dense_stages,
-    )
-
-
-def _image_parameters(spacing, stage_cfg):
-    sampling_spacing = float(stage_cfg.image_sampling_spacing_multiplier) * spacing
-    return _StageImageParameters(
-        image_sampling_spacing=sampling_spacing,
-        sampling_coordinates_padding=stage_cfg.sampling_coordinates_padding,
     )

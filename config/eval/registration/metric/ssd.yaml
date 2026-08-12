@@ -1,9 +1,6 @@
 name: ssd
 requires_checkpoint: false
 channel_mode: first # first | all
-sampling_spacing_smoothing:
-  enabled: false
-  truncate: 4.0
 # source: upstream ConvexAdam correlate applies a 3-control-point box filter twice.
 local_cost:
   kernel_size: 3

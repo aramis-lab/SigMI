@@ -26,8 +26,6 @@ def _metric_cfg():
         {
             "name": "mindssc",
             "requires_checkpoint": False,
-            "channel_mode": "all",
-            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "radius": 1,
             "dilation": 2,
             "mask": {
@@ -46,6 +44,7 @@ def _registration_cfg(n_iterations):
         {
             "solver": {
                 "name": "convex_adam",
+                "use_masks": True,
                 "convex_stage_metric": None,
                 "coupled_convex_variant": "convex_adam",
                 "lambda_weight": 1.25,

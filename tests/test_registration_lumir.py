@@ -317,7 +317,6 @@ def test_lumir_aggregation_reports_official_task_strata():
         row = {
             "category": task,
             "registration_runtime_seconds": float(index + 1),
-            "mean_original_resolution_patch_count": 10.0,
             "lumir_non_diffeomorphic_volume_percent": float(index),
         }
         if task != "in_domain_landmark":

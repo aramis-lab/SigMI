@@ -25,8 +25,11 @@ from eval.registration.controlled_deformations import (
     sample_control_point_directions,
     sample_single_control_point_directions,
 )
-from eval.registration.metrics import build_metric
-from eval.registration.mapping_utils import tensor_to_mapping
+from eval.registration.metrics.factory import build_metric
+from eval.registration.mapping_utils import (
+    identity_mapping_filter,
+    tensor_to_mapping,
+)
 from utils.offline_logging import write_csv, write_json
 
 
@@ -49,9 +52,13 @@ def _score(metric, fixed, moving, spacing_xyz):
         mask=None,
         spacing_xyz=spacing_xyz,
     )
-    moving_mapping = metric.preprocess(moving_mapping, role="moving")
-    loss, patch_count = metric.loss(fixed=fixed, warped_moving=moving_mapping)
-    return float(loss.detach().cpu().item()), float(patch_count)
+    moving_mapping = metric.preprocess(
+        moving_mapping,
+        role="moving",
+        mapping_filter=identity_mapping_filter,
+    )
+    loss = metric.loss(fixed=fixed, warped_moving=moving_mapping)
+    return float(loss.detach().cpu().item())
 
 
 def _curve_summary(rows, monotonic_tolerance):
@@ -192,14 +199,13 @@ def _evaluate_translation(
             )
         )
         deformed = deformed_patch.unsqueeze(0).to(fixed.device)
-        score, patch_count = _score(metric, fixed, deformed, spacing_xyz)
+        score = _score(metric, fixed, deformed, spacing_xyz)
         rows.append(
             {
                 "step_index": step_index,
                 "deformation_strength": offset,
                 "nominal_strength": offset,
                 "score": score,
-                "patch_count": patch_count,
                 "axis": AXIS_NAMES[axis],
                 "direction_sign": sign,
             }
@@ -241,14 +247,13 @@ def _evaluate_rotation(
             )
         )
         deformed = deformed_patch.unsqueeze(0).to(fixed.device)
-        score, patch_count = _score(metric, fixed, deformed, spacing_xyz)
+        score = _score(metric, fixed, deformed, spacing_xyz)
         rows.append(
             {
                 "step_index": step_index,
                 "deformation_strength": angle,
                 "nominal_strength": angle,
                 "score": score,
-                "patch_count": patch_count,
                 "axis": AXIS_NAMES[axis],
                 "direction_sign": sign,
             }
@@ -316,7 +321,7 @@ def _evaluate_nonlinear_curve(
             .cpu()
             .item()
         )
-        score, patch_count = _score(metric, fixed, deformed, spacing_xyz)
+        score = _score(metric, fixed, deformed, spacing_xyz)
         rows.append(
             {
                 "step_index": step_index,
@@ -326,7 +331,6 @@ def _evaluate_nonlinear_curve(
                 "dense_displacement_rms_voxels": dense_displacement_rms,
                 "dense_displacement_max_voxels": dense_displacement_max,
                 "score": score,
-                "patch_count": patch_count,
                 "axis": deformation_type,
                 "direction_sign": 1.0,
             }
@@ -482,8 +486,9 @@ def evaluate_controlled_deformations(
                     spacing_xyz=sample["spacing_xyz"],
                 ),
                 role="fixed",
+                mapping_filter=identity_mapping_filter,
             )
-            metric.init_fixed(fixed)
+            metric.initialize_fixed_cache(fixed)
             sample_rows = []
             deformation_sequences = {}
             for deformation_index, (

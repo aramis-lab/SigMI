@@ -1,10 +1,5 @@
 name: anatomix
 requires_checkpoint: false
-channel_mode: all
-# Optional image smoothing before extracting Anatomix features at a requested spacing.
-sampling_spacing_smoothing:
-  enabled: false
-  truncate: 4.0
 # source: checkpoint path in the cloned upstream Anatomix repository.
 checkpoint_path: ${project_root}/third_party/anatomix/model-weights/anatomix.pth
 

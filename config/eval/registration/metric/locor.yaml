@@ -2,11 +2,6 @@ name: locor
 requires_checkpoint: false
 channel_mode: all # first | all
 
-sampling_spacing_smoothing:
-  enabled: true
-  # source: upstream LoCoR ImageParameters default.
-  truncate: 4.0
-
 # source: third_party/locor/src/locor/default_config.py at d1b6705.
 feature_extractor:
   n_features: 5
@@ -29,12 +24,6 @@ local_least_squares:
   # source: honkamj/locor@d1b6705 src/locor/config_parameters.py
   # ImageParameters.similarity_logarithm_epsilon default.
   logarithm_epsilon: 1.0e-4
-
-# source: upstream LoCoR smoothing formula with the existing affine-stage
-# image_sampling_spacing_multiplier=2.0 and truncate default 4.0.
-preprocessing:
-  smoothing_std: 0.6666666666666666
-  smoothing_truncate: 4.0
 
 static_feature_extractor_fit:
   enabled: true

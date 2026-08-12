@@ -535,10 +535,6 @@ def _sample_stats(sample_metrics):
         stats["registration_runtime_seconds_std"] = float(
             sample_metrics["registration_runtime_seconds"].std(ddof=0)
         )
-    if "mean_original_resolution_patch_count" in sample_metrics.columns:
-        stats["mean_original_resolution_patch_count_std"] = float(
-            sample_metrics["mean_original_resolution_patch_count"].std(ddof=0)
-        )
     return stats
 
 
@@ -600,9 +596,6 @@ def _pooled_fold_summary(analyses):
     ]
     evaluated_rows = [row for row in rows if row["local_metrics_computed"]]
     runtimes = [row["registration_runtime_seconds"] for row in rows]
-    patch_counts = [
-        row["mean_original_resolution_patch_count"] for row in rows
-    ]
     summary = {
         "num_sample_evaluations": len(rows),
         "num_unique_samples": len({str(row["sample_id"]) for row in rows}),
@@ -613,9 +606,6 @@ def _pooled_fold_summary(analyses):
             pd.Series(runtimes).median()
         ),
         "registration_runtime_total_seconds": float(sum(runtimes)),
-        "macro_mean_original_resolution_patch_count": float(
-            pd.Series(patch_counts).mean()
-        ),
     }
     if len(evaluated_rows) > 0:
         summary.update(
@@ -734,7 +724,6 @@ def _comparison_metric_columns(analyses):
         "registration_runtime_mean_seconds",
         "registration_runtime_median_seconds",
         "registration_runtime_total_seconds",
-        "macro_mean_original_resolution_patch_count",
     }
     metric_columns = set()
     for analysis in analyses:
@@ -811,12 +800,6 @@ def _comparison_table(analyses):
             row["registration_runtime_total_seconds"] = metrics.get(
                 "registration_runtime_total_seconds", ""
             )
-            row["macro_mean_original_resolution_patch_count"] = metrics.get(
-                "macro_mean_original_resolution_patch_count", ""
-            )
-            row["mean_original_resolution_patch_count_std"] = sample_stats.get(
-                "mean_original_resolution_patch_count_std", ""
-            )
         row["source_multirun"] = _short_multirun_name(analysis.source_multirun_name)
         row["source_run"] = _short_run_id(analysis.source_run_name)
         row["registration_setting"] = _setting_name(
@@ -881,15 +864,6 @@ def _comparison_table(analyses):
         display_row["runtime_total_seconds"] = _format_markdown_value(
             row.get("registration_runtime_total_seconds", "")
         )
-        display_row["macro_mean_original_resolution_patch_count"] = (
-            _format_metric_with_std(
-                value=row.get("macro_mean_original_resolution_patch_count", ""),
-                std_value=row.get(
-                    "mean_original_resolution_patch_count_std", ""
-                ),
-                bold=False,
-            )
-        )
         for column in ["source_multirun", "source_run", "registration_setting", "status"]:
             display_row[column] = _format_markdown_value(row.get(column, ""))
         display_rows.append(display_row)
@@ -942,7 +916,6 @@ def _visual_sample_metric_text(analysis, sample_id):
     excluded = {
         "registration_runtime_seconds",
         "final_loss",
-        "mean_original_resolution_patch_count",
         "local_metrics_computed",
     }
     metrics = [

@@ -28,7 +28,7 @@ def tensor_to_mapping(image, mask, spacing_xyz):
             dtype=torch.bool,
         )
     assert mask.shape == (image.shape[0], 1, *image.shape[2:])
-    coordinates = CoordinateSystem.voxel(
+    coordinate_system = CoordinateSystem.voxel(
         spatial_shape=tuple(int(value) for value in image.shape[2:]),
         voxel_size=[float(value) for value in spacing_xyz],
         dtype=image.dtype,
@@ -37,7 +37,22 @@ def tensor_to_mapping(image, mask, spacing_xyz):
     return samplable_volume(
         image,
         mask=mask.bool(),
-        coordinate_system=coordinates,
+        coordinate_system=coordinate_system,
+    )
+
+
+def registration_sample_mapping(sample, role, device, use_masks):
+    """wrap one raw registration sample image as the canonical mapping."""
+    assert role in ("fixed", "moving")
+    device = torch.device(device)
+    image = sample[role].to(device=device, dtype=torch.float32)
+    mask = sample[f"{role}_mask"] if use_masks else None
+    if mask is not None:
+        mask = mask.to(device=device, dtype=torch.bool)
+    return tensor_to_mapping(
+        image=image,
+        mask=mask,
+        spacing_xyz=sample["spacing_xyz"],
     )
 
 
@@ -70,6 +85,51 @@ def mapping_values(image):
     return mapping_values_and_mask(image)[0]
 
 
+def select_mapping_channels(values, channel_mode):
+    """select mapping channels using an explicit metric policy."""
+    if channel_mode == "first":
+        return values[:, :1]
+    assert channel_mode == "all", "metric channel_mode must be 'first' or 'all'"
+    return values
+
+
+def sample_image_pair_and_masks(fixed, warped_moving, channel_mode):
+    """sample a pair and retain both masks plus their intersection."""
+    fixed_values, fixed_mask = mapping_values_and_mask(fixed)
+    moving_values, moving_mask = warped_moving.sample_to(
+        fixed.coordinate_system
+    ).generate(
+        generate_missing_mask=True,
+        cast_mask=False,
+    )
+    assert moving_mask is not None
+    fixed_mask = fixed_mask[:, :1].bool()
+    moving_mask = moving_mask[:, :1].bool()
+    valid_mask = fixed_mask & moving_mask
+    return (
+        select_mapping_channels(fixed_values, channel_mode),
+        select_mapping_channels(moving_values, channel_mode),
+        fixed_mask,
+        moving_mask,
+        valid_mask,
+    )
+
+
+def sample_image_pair_and_valid_mask(fixed, warped_moving, channel_mode):
+    """sample selected image channels and their valid intersection."""
+    fixed_values, moving_values, _, _, valid_mask = sample_image_pair_and_masks(
+        fixed,
+        warped_moving,
+        channel_mode,
+    )
+    return fixed_values, moving_values, valid_mask.to(fixed_values.dtype)
+
+
+def identity_mapping_filter(image):
+    """return a mapping unchanged when a solver requests no filtering."""
+    return image
+
+
 def cast_mapping(image, dtype):
     """cast mapping values while retaining its grid and validity mask."""
     values, mask = mapping_values_and_mask(image)
@@ -83,16 +143,16 @@ def downsample_mapping(image, factor):
     assert all(size % factor == 0 for size in values.shape[2:])
     pooled_values = F.avg_pool3d(values, factor, stride=factor)
     pooled_mask = F.avg_pool3d(mask.float(), factor, stride=factor) == 1.0
-    coordinates = image.coordinate_system.reformat(
+    coordinate_system = image.coordinate_system.reformat(
         downsampling_factor=[factor] * 3,
         reference=Center(),
         spatial_shape=OriginalFOV(fitting_method="ceil"),
     )
-    assert tuple(coordinates.spatial_shape) == tuple(pooled_values.shape[2:])
+    assert tuple(coordinate_system.spatial_shape) == tuple(pooled_values.shape[2:])
     return samplable_volume(
         pooled_values,
         mask=pooled_mask,
-        coordinate_system=coordinates,
+        coordinate_system=coordinate_system,
     )
 
 
@@ -151,16 +211,16 @@ def smooth_mapping(image, sampling_spacing, truncate_at_n_stds):
     )
 
 
-def inner_grid_coordinates(image):
-    """return centered coordinates with one boundary voxel removed per side."""
+def inner_grid_coordinate_system(image):
+    """return a centered grid with one boundary voxel removed per side."""
     return image.coordinate_system.reformat(
         reference=Center(),
         spatial_shape=OriginalShape() - 2,
     )
 
 
-def resample_mapping(image, coordinates):
-    """linearly resample a mapping and its validity mask to coordinates."""
+def resample_mapping(image, coordinate_system):
+    """linearly resample a mapping and mask to a coordinate system."""
     values, mask = mapping_values_and_mask(image)
     image = samplable_volume(
         values,
@@ -168,29 +228,29 @@ def resample_mapping(image, coordinates):
         mask=mask,
         sampler=LinearInterpolator(limit_direction=LimitDirection.average()),
     )
-    values, mask = image.sample_to(coordinates).generate()
+    values, mask = image.sample_to(coordinate_system).generate()
     return samplable_volume(
         values,
         mask=mask,
-        coordinate_system=coordinates,
+        coordinate_system=coordinate_system,
     )
 
 
-def resample_with_derivative_magnitude(image, coordinates):
-    """resample values and their spatial derivative magnitude to coordinates."""
+def resample_with_derivative_magnitude(image, coordinate_system):
+    """resample values and derivative magnitude to a coordinate system."""
     derivatives = stack_mappable_tensors(
         *(
             image.modify_sampler(
                 sampler=LinearInterpolator().derivative(spatial_dim=spatial_dim)
-            ).sample_to(coordinates)
+            ).sample_to(coordinate_system)
             for spatial_dim in range(3)
         ),
         channel_index=0,
     )
     derivative_magnitude = derivatives.generate_values().square().sum(dim=1).sqrt()
-    values, mask = image.sample_to(coordinates).generate()
+    values, mask = image.sample_to(coordinate_system).generate()
     return samplable_volume(
         cat([values, derivative_magnitude], dim=1),
-        coordinate_system=coordinates,
+        coordinate_system=coordinate_system,
         mask=combine_optional_masks(mask, derivatives.generate_mask()[:, 0]),
     )

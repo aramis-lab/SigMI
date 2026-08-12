@@ -10,7 +10,7 @@ import torch
 from eval.registration.mapping_utils import tensor_to_mapping
 from eval.registration.metrics.locor import LocorMetric
 import eval.registration.metrics.locor as modular_metric
-from eval.registration.solvers.locor import _StageImageParameters, register_locor
+from eval.registration.solvers.locor import register_locor
 import eval.registration.solvers.locor as modular_solver
 from eval.registration.upstream_parity.common import (
     ComparisonReport,
@@ -41,11 +41,6 @@ def _metric_cfg():
                 "matrix_solve_epsilon": 1.0e-4,
                 "logarithm_epsilon": 1.0e-4,
             },
-            "preprocessing": {
-                "smoothing_std": 2.0 / 3.0,
-                "smoothing_truncate": 4.0,
-            },
-            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "static_feature_extractor_fit": {
                 "enabled": False,
                 "n_iterations": 0,
@@ -98,13 +93,8 @@ def _make_pair(spatial_size):
     )
 
 
-def _image_parameters(config_parameters, image, modular):
+def _image_parameters(config_parameters, image):
     spacing = image.coordinate_system.grid_spacing_cpu()
-    if modular:
-        return _StageImageParameters(
-            image_sampling_spacing=2.0 * spacing,
-            sampling_coordinates_padding=None,
-        )
     return config_parameters.ImageParameters(
         image_sampling_spacing=2.0 * spacing,
         similarity_sliding_window_stride=[2, 2, 2],
@@ -125,29 +115,29 @@ def _parameters(
     moving,
     include_dense,
     n_iterations,
-    modular,
 ):
-    feature_parameters = None
-    if not modular:
-        feature_parameters = config_parameters.FeatureExtractionParameters(
-            n_features=2,
-            n_hidden_features=[3],
-        )
+    feature_parameters = config_parameters.FeatureExtractionParameters(
+        n_features=2,
+        n_hidden_features=[3],
+    )
+    fixed_image_parameters = _image_parameters(
+        config_parameters,
+        reference,
+    )
+    moving_image_parameters = _image_parameters(
+        config_parameters,
+        moving,
+    )
+    transformation_type = (
+        affine_transformation.AffineTransformationTypeDefinition.full()
+    )
     affine = config_parameters.AffineStageParameters(
         n_iterations=n_iterations,
         feature_learning_rate=0.01,
         transformation_learning_rate=0.005,
-        reference_image_parameters=_image_parameters(
-            config_parameters,
-            reference,
-            modular,
-        ),
-        moving_image_parameters=_image_parameters(
-            config_parameters,
-            moving,
-            modular,
-        ),
-        transformation_type=affine_transformation.AffineTransformationTypeDefinition.full(),
+        reference_image_parameters=fixed_image_parameters,
+        moving_image_parameters=moving_image_parameters,
+        transformation_type=transformation_type,
     )
     dense_stages = []
     if include_dense:
@@ -162,16 +152,16 @@ def _parameters(
                 reference_image_parameters=_image_parameters(
                     config_parameters,
                     reference,
-                    modular,
                 ),
                 moving_image_parameters=_image_parameters(
                     config_parameters,
                     moving,
-                    modular,
                 ),
-                reference_regularization_parameters=config_parameters.RegularizationParameters(
-                    weight=1.0,
-                    loss=regularization.BendingEnergy(),
+                reference_regularization_parameters=(
+                    config_parameters.RegularizationParameters(
+                        weight=1.0,
+                        loss=regularization.BendingEnergy(),
+                    )
                 ),
                 moving_regularization_parameters=None,
             )
@@ -181,6 +171,38 @@ def _parameters(
         feature_extraction_parameters_moving=feature_parameters,
         affine_stage_parameters=affine,
         dense_stage_parameters=dense_stages,
+    )
+
+
+def _solver_cfg(include_dense, n_iterations):
+    dense_stages = []
+    if include_dense:
+        dense_stages.append(
+            {
+                "n_iterations": n_iterations,
+                "deformation_learning_rate_multiplier": 1.0,
+                "deformation_sampling_spacing_multiplier": 2.0,
+                "spline_grid_spacing_multiplier": 4.0,
+                "image_sampling_spacing_multiplier": 2.0,
+                "sampling_coordinates_padding": None,
+            }
+        )
+    return OmegaConf.create(
+        {
+            "learning_rate_multiplier": 1.0,
+            "base_dense_learning_rate": 0.04,
+            "regularization_base_weight": 0.25,
+            "n_scalings_and_squarings": 6,
+            "image_smoothing_truncate": 4.0,
+            "affine": {
+                "enabled": True,
+                "n_iterations": n_iterations,
+                "transformation_learning_rate": 0.005,
+                "image_sampling_spacing_multiplier": 2.0,
+                "sampling_coordinates_padding": None,
+            },
+            "dense_stages": dense_stages,
+        }
     )
 
 
@@ -203,7 +225,6 @@ def _run_upstream(modules, spatial_size, include_dense, seed, n_iterations):
         moving=moving,
         include_dense=include_dense,
         n_iterations=n_iterations,
-        modular=False,
     )
     records = []
     original_adam = modules["registration"].Adam
@@ -220,24 +241,7 @@ def _run_upstream(modules, spatial_size, include_dense, seed, n_iterations):
 
 
 def _run_modular(spatial_size, include_dense, seed, n_iterations):
-    config_parameters = import_module(
-        "eval.registration.locor_upstream.config_parameters"
-    )
-    affine_transformation = import_module(
-        "eval.registration.locor_upstream.affine_transformation"
-    )
-    regularization = import_module("eval.registration.locor_upstream.regularization")
     reference, moving = _make_pair(spatial_size)
-    parameters = _parameters(
-        config_parameters=config_parameters,
-        affine_transformation=affine_transformation,
-        regularization=regularization,
-        reference=reference,
-        moving=moving,
-        include_dense=include_dense,
-        n_iterations=n_iterations,
-        modular=True,
-    )
     records = []
     original_solver_adam = modular_solver.Adam
     original_metric_adam = modular_metric.Adam
@@ -245,10 +249,10 @@ def _run_modular(spatial_size, include_dense, seed, n_iterations):
     modular_solver.Adam = recording_adam
     modular_metric.Adam = recording_adam
     torch.manual_seed(seed)
-    output, _, _, _ = register_locor(
-        reference=reference,
+    output, _, _ = register_locor(
+        fixed=reference,
         moving=moving,
-        parameters=parameters,
+        solver_cfg=_solver_cfg(include_dense, n_iterations),
         metric=LocorMetric(_metric_cfg()),
         bidirectional_for_symmetric_metrics=False,
         debug_steps=set(),
