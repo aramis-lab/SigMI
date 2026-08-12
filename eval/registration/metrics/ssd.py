@@ -9,6 +9,7 @@ class SSDMetric(SpatialFeatureSSDMetric):
     is_symmetric = True
 
     def __init__(self, metric_cfg):
+        self._initialize_sampling_spacing_smoothing(metric_cfg)
         self.channel_mode = metric_channel_mode(metric_cfg)
         self._initialize_local_cost(metric_cfg.local_cost)
 

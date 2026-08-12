@@ -8,14 +8,19 @@ import pytest
 import torch
 import torch.nn as nn
 
-from eval.registration.metrics import DeepMIMetric
+from eval.registration.metrics import AnatomixMetric, DeepMIMetric, MINDSSCMetric
 from eval.registration.metrics.interface import (
     RegistrationMetric,
+)
+from eval.registration.mapping_utils import (
+    inner_grid_coordinates,
     mapping_from_values,
     mapping_values,
     mapping_values_and_mask,
-    tensor_to_mapping,
+    resample_mapping,
     shift_with_zeros,
+    smooth_mapping,
+    tensor_to_mapping,
 )
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.ssd import SSDMetric
@@ -38,7 +43,7 @@ def _deepmi_sliding_window_cfg(
     random_patch_count_coefficient=8.0,
     minimum_mask_fraction=0.0,
     zero_outside_mask=True,
-    stage_smoothing=True,
+    sampling_spacing_smoothing=True,
 ):
     return OmegaConf.create(
         {
@@ -49,8 +54,8 @@ def _deepmi_sliding_window_cfg(
             "patch_batch_size": 4,
             "minimum_mask_fraction": minimum_mask_fraction,
             "zero_outside_mask": zero_outside_mask,
-            "stage_smoothing": {
-                "enabled": stage_smoothing,
+            "sampling_spacing_smoothing": {
+                "enabled": sampling_spacing_smoothing,
                 "truncate": 4.0,
             },
             "loss_mode": loss_mode,
@@ -80,6 +85,7 @@ def _ssd_cfg(channel_mode="first"):
             "name": "ssd",
             "requires_checkpoint": False,
             "channel_mode": channel_mode,
+            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
     )
@@ -91,7 +97,7 @@ def _locor_cfg():
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
-            "stage_smoothing": {"truncate": 4.0},
+            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -115,6 +121,26 @@ def _locor_cfg():
                 "downsample_factor": 2,
                 "window_stride": 2,
             },
+        }
+    )
+
+
+def _mindssc_cfg():
+    return OmegaConf.create(
+        {
+            "name": "mindssc",
+            "requires_checkpoint": False,
+            "channel_mode": "all",
+            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
+            "radius": 1,
+            "dilation": 2,
+            "mask": {
+                "erosion_kernel_size": 3,
+                "erosion_threshold": 0.9,
+                "downsample_factor": 2,
+            },
+            "loss_scale": 12.0,
+            "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
     )
 
@@ -229,7 +255,7 @@ class RecordingMetric(RegistrationMetric):
         return (moving_values - fixed_values).square().mean(), 1
 
 
-def test_default_stage_preprocessing_does_not_smooth_metric_channels():
+def test_ssd_sampling_spacing_preparation_respects_disabled_smoothing():
     values = torch.rand(
         (1, 1, 10, 10, 10),
         generator=torch.Generator().manual_seed(14),
@@ -249,20 +275,23 @@ def test_default_stage_preprocessing_does_not_smooth_metric_channels():
     )
 
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    actual_stage = metric.preprocess_stage(
+    actual = metric.prepare_for_sampling_spacing(
         mapping,
         role="fixed",
         sampling_spacing=sampling_spacing,
+        output_coordinates=inner_grid_coordinates(mapping),
     )
-    actual_values = actual_stage.sample().generate_values()
-    expected_values = expected_normalized.sample().generate_values()[
-        :, :, 1:-1, 1:-1, 1:-1
-    ]
+    expected = resample_mapping(
+        expected_normalized,
+        inner_grid_coordinates(mapping),
+    )
+    actual_values = actual.sample().generate_values()
+    expected_values = expected.sample().generate_values()
     assert actual_values.shape[1] == values.shape[1]
     torch.testing.assert_close(actual_values, expected_values)
 
 
-def test_locor_stage_smoothing_does_not_apply_deepmi_mask_policy():
+def test_sampling_spacing_smoothing_uses_mapping_mask_not_deepmi_value_policy():
     values = torch.ones((1, 1, 6, 6, 6), dtype=torch.float32)
     mask = torch.zeros_like(values, dtype=torch.bool)
     mask[:, :, ::2] = True
@@ -270,8 +299,8 @@ def test_locor_stage_smoothing_does_not_apply_deepmi_mask_policy():
     mapping = _mapping(values, mask)
     sampling_spacing = torch.ones(3)
 
-    stage_values = {}
-    stage_masks = {}
+    prepared_values = {}
+    prepared_masks = {}
     for zero_outside_mask in (True, False):
         metric = DeepMIMetric(
             _deepmi_sliding_window_cfg(
@@ -279,50 +308,84 @@ def test_locor_stage_smoothing_does_not_apply_deepmi_mask_policy():
             ),
             CountingEmbeddingModel(),
         )
-        stage = metric.preprocess_stage(
+        prepared = metric.prepare_for_sampling_spacing(
             mapping,
             role="fixed",
             sampling_spacing=sampling_spacing,
+            output_coordinates=inner_grid_coordinates(mapping),
         )
-        stage_values[zero_outside_mask], stage_masks[zero_outside_mask] = (
-            mapping_values_and_mask(stage)
+        prepared_values[zero_outside_mask], prepared_masks[zero_outside_mask] = (
+            mapping_values_and_mask(prepared)
         )
 
-    torch.testing.assert_close(stage_masks[True], stage_masks[False])
-    torch.testing.assert_close(stage_values[True], stage_values[False])
-    assert stage_values[False][~stage_masks[False]].gt(0.0).all()
+    torch.testing.assert_close(prepared_masks[True], prepared_masks[False])
+    torch.testing.assert_close(prepared_values[True], prepared_values[False])
+    assert prepared_values[False][~prepared_masks[False]].eq(0.0).all()
 
 
-def test_locor_metric_stage_preprocessing_matches_upstream():
+def test_locor_sampling_spacing_preparation_matches_upstream():
     values = torch.rand(
         (1, 1, 10, 10, 10),
         generator=torch.Generator().manual_seed(25),
     )
-    coordinates = CoordinateSystem.voxel(
-        spatial_shape=values.shape[2:],
-        voxel_size=[1.0, 1.0, 1.0],
-    )
-    mapping = samplable_volume(values, coordinate_system=coordinates)
+    mask = torch.zeros_like(values, dtype=torch.bool)
+    mask[:, :, 1:-1, 1:-1, 1:-1] = True
+    mapping = _mapping(values, mask)
     metric = LocorMetric(_locor_cfg())
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
     smoothing_truncate = 4.0
-    normalized = metric._preprocess_mapping(mapping, role="fixed")
-    actual_stage = metric.preprocess_stage(
+    normalized = RegistrationMetric.preprocess(metric, mapping, role="fixed")
+    actual = metric.prepare_for_sampling_spacing(
         mapping,
         role="fixed",
         sampling_spacing=sampling_spacing,
+        output_coordinates=inner_grid_coordinates(mapping),
     )
-    expected_stage = _smoothed_mapping(
+    expected = _smoothed_mapping(
         normalized,
         sampling_spacing=sampling_spacing,
         truncate_at_n_stds=smoothing_truncate,
     )
     assert normalized.sample().generate_values().shape[1] == 1
-    assert actual_stage.sample().generate_values().shape[1] == 2
+    assert actual.sample().generate_values().shape[1] == 2
     torch.testing.assert_close(
-        actual_stage.sample().generate_values(),
-        expected_stage.sample().generate_values(),
+        actual.sample().generate_values(),
+        expected.sample().generate_values(),
     )
+
+
+def test_mindssc_smooths_images_before_extracting_sampling_spacing_features():
+    values = torch.rand(
+        (1, 1, 10, 10, 10),
+        generator=torch.Generator().manual_seed(31),
+    )
+    mapping = _mapping(values, torch.ones_like(values, dtype=torch.bool))
+    metric = MINDSSCMetric(_mindssc_cfg())
+    sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
+
+    actual = metric.prepare_for_sampling_spacing(
+        mapping,
+        role="fixed",
+        sampling_spacing=sampling_spacing,
+        output_coordinates=inner_grid_coordinates(mapping),
+    )
+    smoothed_image = smooth_mapping(
+        mapping,
+        sampling_spacing=sampling_spacing,
+        truncate_at_n_stds=4.0,
+    )
+    output_coordinates = inner_grid_coordinates(mapping)
+    expected = resample_mapping(
+        metric.preprocess(smoothed_image, role="fixed"),
+        output_coordinates,
+    )
+    unsmoothed = resample_mapping(
+        metric.preprocess(mapping, role="fixed"),
+        output_coordinates,
+    )
+
+    torch.testing.assert_close(mapping_values(actual), mapping_values(expected))
+    assert not torch.allclose(mapping_values(actual), mapping_values(unsmoothed))
 
 
 def test_registration_metric_symmetry_contract():
@@ -335,40 +398,45 @@ def test_registration_metric_symmetry_contract():
     assert not mlp_deepmi.is_symmetric
     assert SSDMetric.is_symmetric
     assert not LocorMetric.is_symmetric
+    assert MINDSSCMetric.sampling_spacing_smoothing_before_preprocessing
+    assert AnatomixMetric.sampling_spacing_smoothing_before_preprocessing
 
 
-def test_deepmi_can_disable_stage_smoothing_without_changing_the_stage_grid():
+def test_deepmi_can_disable_sampling_spacing_smoothing_without_changing_grid():
     values = torch.rand(
         (1, 1, 8, 8, 8),
         generator=torch.Generator().manual_seed(27),
     )
     mapping = _mapping(values, torch.ones_like(values, dtype=torch.bool))
     sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    stages = {}
-    for stage_smoothing in (True, False):
+    prepared = {}
+    for smoothing_enabled in (True, False):
         metric = DeepMIMetric(
-            _deepmi_sliding_window_cfg(stage_smoothing=stage_smoothing),
+            _deepmi_sliding_window_cfg(
+                sampling_spacing_smoothing=smoothing_enabled
+            ),
             CountingEmbeddingModel(),
         )
-        stages[stage_smoothing] = metric.preprocess_stage(
+        prepared[smoothing_enabled] = metric.prepare_for_sampling_spacing(
             mapping,
             role="fixed",
             sampling_spacing=sampling_spacing,
+            output_coordinates=inner_grid_coordinates(mapping),
         )
 
-    smoothed_values, smoothed_mask = mapping_values_and_mask(stages[True])
-    unsmoothed_values, unsmoothed_mask = mapping_values_and_mask(stages[False])
+    smoothed_values, smoothed_mask = mapping_values_and_mask(prepared[True])
+    unsmoothed_values, unsmoothed_mask = mapping_values_and_mask(prepared[False])
     expected_unsmoothed = RegistrationMetric().preprocess(
         mapping,
         role="fixed",
     ).sample().generate_values()[:, :, 1:-1, 1:-1, 1:-1]
     assert (
-        stages[True].coordinate_system.spatial_shape
-        == stages[False].coordinate_system.spatial_shape
+        prepared[True].coordinate_system.spatial_shape
+        == prepared[False].coordinate_system.spatial_shape
     )
     torch.testing.assert_close(
-        stages[True].coordinate_system.grid_spacing_cpu(),
-        stages[False].coordinate_system.grid_spacing_cpu(),
+        prepared[True].coordinate_system.grid_spacing_cpu(),
+        prepared[False].coordinate_system.grid_spacing_cpu(),
     )
     torch.testing.assert_close(smoothed_mask, unsmoothed_mask)
     torch.testing.assert_close(unsmoothed_values, expected_unsmoothed)

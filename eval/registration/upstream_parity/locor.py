@@ -7,7 +7,7 @@ from composable_mapping import DataFormat
 from omegaconf import OmegaConf
 import torch
 
-from eval.registration.metrics.interface import tensor_to_mapping
+from eval.registration.mapping_utils import tensor_to_mapping
 from eval.registration.metrics.locor import LocorMetric
 import eval.registration.metrics.locor as modular_metric
 from eval.registration.solvers.locor import _StageImageParameters, register_locor
@@ -45,7 +45,7 @@ def _metric_cfg():
                 "smoothing_std": 2.0 / 3.0,
                 "smoothing_truncate": 4.0,
             },
-            "stage_smoothing": {"truncate": 4.0},
+            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "static_feature_extractor_fit": {
                 "enabled": False,
                 "n_iterations": 0,

@@ -14,7 +14,7 @@ def _metric_cfg():
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
-            "stage_smoothing": {"truncate": 4.0},
+            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -72,6 +72,7 @@ def _ssd_cfg():
             "name": "ssd",
             "requires_checkpoint": False,
             "channel_mode": "first",
+            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
     )

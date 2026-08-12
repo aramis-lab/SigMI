@@ -1,6 +1,10 @@
 name: mindssc
 requires_checkpoint: false
 channel_mode: all
+# Optional image smoothing before extracting MIND-SSC at a requested spacing.
+sampling_spacing_smoothing:
+  enabled: false
+  truncate: 4.0
 # source: upstream ConvexAdam convex_adam_MIND.py defaults at commit b229e52.
 radius: 1
 dilation: 2

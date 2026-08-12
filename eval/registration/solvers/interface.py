@@ -2,7 +2,7 @@ from pathlib import Path
 
 import torch
 
-from eval.registration.metrics.interface import tensor_to_mapping
+from eval.registration.mapping_utils import tensor_to_mapping
 
 
 def registration_sample_mapping(sample, role, device):

@@ -35,6 +35,7 @@ def _metric_cfg(checkpoint_path):
             "name": "anatomix",
             "requires_checkpoint": False,
             "channel_mode": "all",
+            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "checkpoint_path": str(checkpoint_path),
             "fixed_clip": [-450.0, 450.0],
             "moving_clip": None,

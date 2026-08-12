@@ -21,9 +21,8 @@ from eval.registration.metrics.deepmi import DeepMIMetric
 from eval.registration.metrics.factory import build_metric
 from eval.registration.metrics.interface import (
     RegistrationMetric,
-    mapping_values,
-    tensor_to_mapping,
 )
+from eval.registration.mapping_utils import mapping_values, tensor_to_mapping
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.mindssc import MINDSSCMetric
 from eval.registration.metrics.ssd import SSDMetric
@@ -56,6 +55,7 @@ def _mindssc_cfg():
             "name": "mindssc",
             "requires_checkpoint": False,
             "channel_mode": "all",
+            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "radius": 1,
             "dilation": 2,
             "mask": {
@@ -254,7 +254,7 @@ def _deepmi_cfg():
             "patch_batch_size": 4,
             "minimum_mask_fraction": 0.0,
             "zero_outside_mask": True,
-            "stage_smoothing": {"enabled": True, "truncate": 4.0},
+            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "loss_mode": "sliding_window",
             "embedding_score": "cosine",
             "visualization": {"n_patch_pairs": 3, "random_seed": 0},
@@ -275,7 +275,7 @@ def _locor_cfg(static_iterations=1):
             "name": "locor",
             "requires_checkpoint": False,
             "channel_mode": "all",
-            "stage_smoothing": {"truncate": 4.0},
+            "sampling_spacing_smoothing": {"enabled": True, "truncate": 4.0},
             "feature_extractor": {
                 "n_features": 2,
                 "n_hidden_features": [2],
@@ -307,6 +307,7 @@ def _cross_solver_metrics():
     common = {
         "requires_checkpoint": False,
         "channel_mode": "first",
+        "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
     }
     return {
         "ssd": SSDMetric(
@@ -513,6 +514,32 @@ def test_convex_adam_mindssc_override_composes_default_metric_settings():
     assert cfg.eval.registration.solver.convex_stage_metric.radius == 1
     assert cfg.eval.registration.solver.convex_stage_metric.dilation == 2
     assert cfg.eval.registration.visualization.step_indices == [0, 81]
+
+
+@pytest.mark.parametrize(
+    "metric_name,smoothing_enabled",
+    [
+        ("locor", True),
+        ("deepmi", True),
+        ("mindssc", False),
+        ("anatomix", False),
+        ("ssd", False),
+    ],
+)
+def test_sampling_spacing_smoothing_defaults(metric_name, smoothing_enabled):
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"eval/registration/metric={metric_name}",
+            ],
+        )
+
+    assert (
+        cfg.eval.registration.metric.sampling_spacing_smoothing.enabled
+        is smoothing_enabled
+    )
 
 
 def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_runtime():
@@ -726,6 +753,7 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
             "name": "anatomix",
             "requires_checkpoint": False,
             "channel_mode": "all",
+            "sampling_spacing_smoothing": {"enabled": False, "truncate": 4.0},
             "checkpoint_path": str(checkpoint),
             "fixed_clip": [-0.5, 0.5],
             "moving_clip": None,

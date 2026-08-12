@@ -9,7 +9,7 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
     coupled_convex,
     inverse_consistency,
 )
-from eval.registration.metrics.interface import (
+from eval.registration.mapping_utils import (
     cast_mapping,
     downsample_mapping,
     mapping_from_values,

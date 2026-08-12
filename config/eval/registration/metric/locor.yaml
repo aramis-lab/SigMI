@@ -2,7 +2,8 @@ name: locor
 requires_checkpoint: false
 channel_mode: all # first | all
 
-stage_smoothing:
+sampling_spacing_smoothing:
+  enabled: true
   # source: upstream LoCoR ImageParameters default.
   truncate: 4.0
 

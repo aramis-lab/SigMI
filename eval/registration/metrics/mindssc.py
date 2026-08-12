@@ -59,8 +59,10 @@ class MINDSSCMetric(SpatialFeatureSSDMetric):
     name = "mindssc"
     is_symmetric = True
     channel_mode = "all"
+    sampling_spacing_smoothing_before_preprocessing = True
 
     def __init__(self, metric_cfg):
+        self._initialize_sampling_spacing_smoothing(metric_cfg)
         self.radius = int(metric_cfg.radius)
         self.dilation = int(metric_cfg.dilation)
         self.loss_scale = float(metric_cfg.loss_scale)

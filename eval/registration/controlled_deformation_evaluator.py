@@ -26,7 +26,7 @@ from eval.registration.controlled_deformations import (
     sample_single_control_point_directions,
 )
 from eval.registration.metrics import build_metric
-from eval.registration.metrics.interface import tensor_to_mapping
+from eval.registration.mapping_utils import tensor_to_mapping
 from utils.offline_logging import write_csv, write_json
 
 

@@ -6,18 +6,22 @@ from torch.optim import Adam
 
 from eval.registration.metrics.interface import (
     RegistrationMetric,
+    metric_channel_mode,
+)
+from eval.registration.mapping_utils import (
     downsample_mapping,
+    inner_grid_coordinates,
     mapping_from_values,
     mapping_values_and_mask,
-    metric_channel_mode,
+    resample_with_derivative_magnitude,
     shift_with_zeros,
+    smooth_mapping,
 )
 from eval.registration.locor_upstream.feature_extractor import FeatureExtractor
 from eval.registration.locor_upstream.gaussian_sampler import GaussianSampler
 from eval.registration.locor_upstream.local_least_squares_error import (
     local_least_squares_error,
 )
-from eval.registration.locor_upstream.registration import _smoothed_mapping
 
 
 def _window_mean(stride, jitter):
@@ -37,7 +41,7 @@ class LocorMetric(RegistrationMetric):
     is_symmetric = False
 
     def __init__(self, metric_cfg):
-        self.stage_smoothing_truncate = float(metric_cfg.stage_smoothing.truncate)
+        self._initialize_sampling_spacing_smoothing(metric_cfg)
         self.channel_mode = metric_channel_mode(metric_cfg)
         self.n_features = int(metric_cfg.feature_extractor.n_features)
         self.n_hidden_features = [
@@ -69,10 +73,14 @@ class LocorMetric(RegistrationMetric):
             * self.smoothing_std
             * normalized.coordinate_system.grid_spacing_cpu()
         )
-        prepared = _smoothed_mapping(
+        prepared = smooth_mapping(
             normalized,
             sampling_spacing=sampling_spacing,
             truncate_at_n_stds=self.smoothing_truncate,
+        )
+        prepared = resample_with_derivative_magnitude(
+            prepared,
+            inner_grid_coordinates(prepared),
         )
         values, mask = prepared.sample_to(normalized.coordinate_system).generate(
             generate_missing_mask=True,
@@ -82,19 +90,22 @@ class LocorMetric(RegistrationMetric):
         values = self._selected_mapping_channels(values)
         return mapping_from_values(values, normalized, mask[:, :1])
 
-    def preprocess_stage(
+    def prepare_for_sampling_spacing(
         self,
         image,
         role,
         sampling_spacing,
+        output_coordinates,
     ):
-        """apply upstream LoCoR stage smoothing and gradient extraction."""
-        normalized = self._preprocess_mapping(image, role=role)
-        return _smoothed_mapping(
-            normalized,
-            sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=self.stage_smoothing_truncate,
-        )
+        """smooth intensities and add gradients for a requested spacing."""
+        prepared = super().preprocess(image, role=role)
+        if self.sampling_spacing_smoothing_enabled:
+            prepared = smooth_mapping(
+                prepared,
+                sampling_spacing=sampling_spacing,
+                truncate_at_n_stds=self.sampling_spacing_smoothing_truncate,
+            )
+        return resample_with_derivative_magnitude(prepared, output_coordinates)
 
     def _initialize_feature_extractors(self, channels, device, dtype):
         self.feature_extractors = [

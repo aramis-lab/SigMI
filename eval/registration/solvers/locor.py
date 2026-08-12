@@ -21,10 +21,8 @@ from torch.nn import Module
 from torch.optim import Adam
 from tqdm import tqdm
 
-from eval.registration.metrics.interface import (
-    RegistrationMetric,
-    tensor_to_mapping,
-)
+from eval.registration.mapping_utils import inner_grid_coordinates, tensor_to_mapping
+from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.solvers.interface import (
     RegistrationSolver,
     metric_stage_visualization_dir,
@@ -112,15 +110,17 @@ def _initialize_metric_registration_stage(
             reference_parameters.image_sampling_spacing,
             dtype=reference_stage.dtype,
         )
-        reference_stage = metric.preprocess_stage(
+        reference_stage = metric.prepare_for_sampling_spacing(
             reference_stage,
             role="fixed",
             sampling_spacing=sampling_spacing,
+            output_coordinates=inner_grid_coordinates(reference_stage),
         )
-        moving_stage = metric.preprocess_stage(
+        moving_stage = metric.prepare_for_sampling_spacing(
             moving_stage,
             role="moving",
             sampling_spacing=sampling_spacing,
+            output_coordinates=inner_grid_coordinates(moving_stage),
         )
         deformation_to_moving, _ = initial_deformation.build_full_deformation(
             deformation_coordinates
@@ -271,15 +271,19 @@ def _register(
         initialization_image_parameters.image_sampling_spacing,
         dtype=reference.dtype,
     )
-    initialization_reference = metric.preprocess_stage(
-        reference.cast(device=device),
+    initialization_reference = reference.cast(device=device)
+    initialization_moving = moving.cast(device=device)
+    initialization_reference = metric.prepare_for_sampling_spacing(
+        initialization_reference,
         role="fixed",
         sampling_spacing=initialization_sampling_spacing,
+        output_coordinates=inner_grid_coordinates(initialization_reference),
     )
-    initialization_moving = metric.preprocess_stage(
-        moving.cast(device=device),
+    initialization_moving = metric.prepare_for_sampling_spacing(
+        initialization_moving,
         role="moving",
         sampling_spacing=initialization_sampling_spacing,
+        output_coordinates=inner_grid_coordinates(initialization_moving),
     )
     metric.initialize(
         fixed=initialization_reference,
