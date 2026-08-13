@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -9,7 +10,7 @@ from torch.utils.data import default_collate
 
 from data.batch_transform import SpacingBatchIndex
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
-from train_discriminator import _get_callbacks, _get_dataloaders
+from train_discriminator import _get_callbacks, _get_checkpoint, _get_dataloaders
 
 
 def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
@@ -35,6 +36,41 @@ def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
         index=3,
         spacing=(1.0, 2.0, 3.0),
     )
+
+
+def test_get_checkpoint_prefers_latest_lightning_hpc_checkpoint(tmp_path):
+    original_checkpoint = tmp_path / "original.ckpt"
+    original_checkpoint.touch()
+    (tmp_path / "hpc_ckpt_2.ckpt").touch()
+    expected_checkpoint = tmp_path / "hpc_ckpt_10.ckpt"
+    expected_checkpoint.touch()
+    (tmp_path / "hpc_ckpt_invalid.ckpt").touch()
+    cfg = SimpleNamespace(
+        train=SimpleNamespace(
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(original_checkpoint),
+                reinit_earlystopping=False,
+            )
+        )
+    )
+
+    assert _get_checkpoint(cfg, tmp_path) == str(expected_checkpoint)
+
+
+def test_get_checkpoint_uses_configured_resume_without_hpc_checkpoint(tmp_path):
+    original_checkpoint = tmp_path / "original.ckpt"
+    cfg = SimpleNamespace(
+        train=SimpleNamespace(
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(original_checkpoint),
+                reinit_earlystopping=False,
+            )
+        )
+    )
+
+    assert _get_checkpoint(cfg, tmp_path) == str(original_checkpoint)
 
 
 def test_default_config_resolves_validation_sampling_and_schedule():

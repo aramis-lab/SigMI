@@ -1,4 +1,5 @@
 import logging
+import re
 from pathlib import Path
 
 import hydra
@@ -28,6 +29,8 @@ from utils.determinism import (
 from utils.runtime import log_traceback_and_finish_wandb
 
 logger = logging.getLogger(__name__)
+
+_HPC_CHECKPOINT_PATTERN = re.compile(r"hpc_ckpt_(?P<version>\d+)\.ckpt")
 
 
 # allow maths in hydra variable resolution
@@ -204,7 +207,25 @@ def _get_callbacks(cfg, out_dir):
     return callbacks
 
 
+def _latest_hpc_checkpoint(output_dir: Path) -> Path | None:
+    """find lightning's newest automatic slurm requeue checkpoint."""
+    checkpoints = []
+    for checkpoint_path in output_dir.glob("hpc_ckpt_*.ckpt"):
+        match = _HPC_CHECKPOINT_PATTERN.fullmatch(checkpoint_path.name)
+        if match is not None:
+            checkpoints.append((int(match.group("version")), checkpoint_path))
+
+    if not checkpoints:
+        return None
+    return max(checkpoints)[1]
+
+
 def _get_checkpoint(cfg, output_dir):
+    hpc_checkpoint = _latest_hpc_checkpoint(output_dir)
+    if hpc_checkpoint is not None:
+        logger.info(f"Resuming from Lightning HPC checkpoint {hpc_checkpoint}")
+        return str(hpc_checkpoint)
+
     # train from scratch if disabled
     if not cfg.train.resume.enabled:
         return None
