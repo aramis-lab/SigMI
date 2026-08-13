@@ -26,6 +26,7 @@ from eval.registration.artifact_utils import (
 )
 from eval.registration.mapping_utils import (
     inner_grid_coordinate_system,
+    moving_voxel_displacement,
     registration_sample_mapping,
     smooth_mapping,
 )
@@ -208,9 +209,10 @@ class LocorSolver(RegistrationSolver):
             warped_moving_mapping.sample().generate_values().detach().cpu().float()
         )
 
-        displacement = deformation_to_moving.sample(
-            data_format=DataFormat.voxel_displacements()
-        ).generate_values()
+        displacement = moving_voxel_displacement(
+            deformation_to_moving,
+            moving,
+        )
         solution = {
             "affine": sample["initial_affine"].clone(),
             "displacement": displacement[0].detach().cpu().contiguous().float(),
@@ -770,9 +772,10 @@ def _maybe_append_debug_warped(
         fixed_coordinate_system
     )
     values = warped_moving.sample().generate_values()
-    displacement = deformation_to_moving.sample(
-        data_format=DataFormat.voxel_displacements()
-    ).generate_values()
+    displacement = moving_voxel_displacement(
+        deformation_to_moving,
+        moving,
+    )
     debug_warped.append(
         {
             "step": int(step),

@@ -201,6 +201,44 @@ def warp_label_map_with_voxel_displacement(label_map, displacement):
     return warped.to(dtype=label_map.dtype)
 
 
+def compose_voxel_displacement_with_header_affines(
+    displacement,
+    fixed_nifti_affine,
+    moving_nifti_affine,
+):
+    """compose a fixed-grid warp with fixed and moving header geometry."""
+    assert displacement.ndim == 4 and displacement.shape[0] == 3
+    fixed_nifti_affine = fixed_nifti_affine.to(
+        device=displacement.device,
+        dtype=displacement.dtype,
+    )
+    moving_nifti_affine = moving_nifti_affine.to(
+        device=displacement.device,
+        dtype=displacement.dtype,
+    )
+    voxel_axes = [
+        torch.arange(size, device=displacement.device, dtype=displacement.dtype)
+        for size in displacement.shape[1:]
+    ]
+    identity_voxels = torch.stack(
+        torch.meshgrid(*voxel_axes, indexing="ij"),
+        dim=-1,
+    )
+    deformed_fixed_voxels = identity_voxels + displacement.permute(1, 2, 3, 0)
+    homogeneous = torch.cat(
+        [
+            deformed_fixed_voxels,
+            torch.ones_like(deformed_fixed_voxels[..., :1]),
+        ],
+        dim=-1,
+    )
+    fixed_world = homogeneous @ fixed_nifti_affine.T
+    moving_voxels = fixed_world @ torch.linalg.inv(moving_nifti_affine).T
+    return (
+        moving_voxels[..., :3] - identity_voxels
+    ).permute(3, 0, 1, 2).contiguous()
+
+
 def transform_points(points, affine):
     points = torch.as_tensor(points, dtype=affine.dtype, device=affine.device)
     flat = torch.cat([points, torch.ones_like(points[:, :1])], dim=1)

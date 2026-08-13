@@ -7,7 +7,10 @@ from composable_mapping import DataFormat
 from omegaconf import OmegaConf
 import torch
 
-from eval.registration.mapping_utils import tensor_to_mapping
+from eval.registration.mapping_utils import (
+    axis_aligned_nifti_affine,
+    tensor_to_mapping,
+)
 from eval.registration.metrics.locor import LocorMetric
 import eval.registration.metrics.locor as modular_metric
 from eval.registration.solvers.locor import register_locor
@@ -87,9 +90,10 @@ def _make_pair(spatial_size):
         )
     )
     spacing = torch.ones(3)
+    nifti_affine = axis_aligned_nifti_affine(spacing)
     return (
-        tensor_to_mapping(fixed[None, None], mask=None, spacing_xyz=spacing),
-        tensor_to_mapping(moving[None, None], mask=None, spacing_xyz=spacing),
+        tensor_to_mapping(fixed[None, None], mask=None, nifti_affine=nifti_affine),
+        tensor_to_mapping(moving[None, None], mask=None, nifti_affine=nifti_affine),
     )
 
 

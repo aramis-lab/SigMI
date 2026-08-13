@@ -46,9 +46,11 @@ must not receive bare image tensors through their public interface.
 
 General mapping operations live in `mapping_utils.py`:
 
-- `tensor_to_mapping`: wrap a project-format tensor and optional mask;
+- `tensor_to_mapping`: wrap a project-format tensor and optional mask using its
+  NIfTI voxel-to-world affine;
 - `registration_sample_mapping`: wrap one fixed or moving registration sample
-  tensor using the solver's device and mask policy;
+  tensor using that role's header geometry plus the solver's device and mask
+  policy;
 - `mapping_values_and_mask`: materialize values and the required mask;
 - `sample_image_pair_and_masks` and `sample_image_pair_and_valid_mask`: sample
   fixed and warped-moving mappings on one grid with explicit channel policy;
@@ -108,7 +110,7 @@ The returned dictionary must contain:
 
 | Responsibility | LoCoR solver | ConvexAdam solver |
 | --- | --- | --- |
-| Input mapping | CPU mapping, then stage-specific device casts | device mapping padded to the grid-spacing LCM |
+| Input mapping | native fixed and moving world-coordinate mappings, then stage-specific device casts | native mappings padded with header origins preserved, then moving data materialized on the fixed grid |
 | Mask policy | uses masks only when `solver.use_masks` is true; enabled masks are required | uses available masks when `solver.use_masks` is true |
 | Metric preparation | `preprocess` at each stage with LoCoR Gaussian filtering and the stage grid | `preprocess` once with the identity filter on the native padded grid |
 | Initialization | initial affine and symmetric deformation models | metric cost volume, coupled-convex refinement, optional inverse consistency |

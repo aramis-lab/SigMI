@@ -1,10 +1,14 @@
 from math import lcm
 
+from composable_mapping import LinearInterpolator
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from tqdm import tqdm
 
+from data.registration_transforms import (
+    compose_voxel_displacement_with_header_affines,
+)
 from eval.registration.artifact_utils import (
     maybe_create_metric_stage_visualization_dir,
 )
@@ -20,6 +24,7 @@ from eval.registration.mapping_utils import (
     mapping_values,
     mapping_values_and_mask,
     registration_sample_mapping,
+    resample_mapping,
 )
 from eval.registration.solvers.interface import RegistrationSolver
 
@@ -47,6 +52,21 @@ def _crop_spatial(tensor, padding):
     return tensor[tuple(slices)]
 
 
+def _evaluator_displacement(
+    displacement,
+    padding,
+    fixed_nifti_affine,
+    moving_nifti_affine,
+):
+    """convert the solver field to original fixed-to-moving voxel offsets."""
+    displacement_xyz = _crop_spatial(displacement, padding)[0, [2, 1, 0]]
+    return compose_voxel_displacement_with_header_affines(
+        displacement_xyz,
+        fixed_nifti_affine,
+        moving_nifti_affine,
+    ).contiguous().cpu().float()
+
+
 def _pad_registration_sample(sample, multiple):
     """zero-pad image pairs to the solver lattice and retain mask semantics."""
     spatial_shape = tuple(int(value) for value in sample["fixed"].shape[2:])
@@ -55,6 +75,16 @@ def _pad_registration_sample(sample, multiple):
     padded = dict(sample)
     for role in ("fixed", "moving"):
         padded[role] = _pad_spatial(sample[role], padding)
+        nifti_affine = sample[f"{role}_nifti_affine"]
+        padded_nifti_affine = nifti_affine.clone()
+        padding_before = torch.tensor(
+            [pair[0] for pair in padding],
+            dtype=nifti_affine.dtype,
+        )
+        padded_nifti_affine[:3, 3] -= (
+            nifti_affine[:3, :3] @ padding_before
+        )
+        padded[f"{role}_nifti_affine"] = padded_nifti_affine
         mask = sample[f"{role}_mask"]
         padded[f"{role}_mask"] = (
             None if mask is None else _pad_spatial(mask, padding)
@@ -281,6 +311,8 @@ class ConvexAdamSolver(RegistrationSolver):
         solver_cfg = self.registration_cfg.solver
         assert (sample["fixed_mask"] is None) == (sample["moving_mask"] is None)
         use_masks = bool(solver_cfg.use_masks) and sample["fixed_mask"] is not None
+        fixed_nifti_affine = sample["fixed_nifti_affine"]
+        moving_nifti_affine = sample["moving_nifti_affine"]
         sample, padding = _pad_registration_sample(
             sample,
             lcm(
@@ -310,6 +342,7 @@ class ConvexAdamSolver(RegistrationSolver):
             role="moving",
             mapping_filter=identity_mapping_filter,
         )
+        moving = resample_mapping(moving, fixed.coordinate_system)
         fixed_values = mapping_values(fixed)
         moving_values = mapping_values(moving)
         assert fixed_values.shape == moving_values.shape, (
@@ -332,10 +365,13 @@ class ConvexAdamSolver(RegistrationSolver):
                     role="fixed",
                     mapping_filter=identity_mapping_filter,
                 ),
-                convex_metric.preprocess(
-                    moving_mapping,
-                    role="moving",
-                    mapping_filter=identity_mapping_filter,
+                resample_mapping(
+                    convex_metric.preprocess(
+                        moving_mapping,
+                        role="moving",
+                        mapping_filter=identity_mapping_filter,
+                    ),
+                    fixed.coordinate_system,
                 ),
             )
         )
@@ -362,7 +398,14 @@ class ConvexAdamSolver(RegistrationSolver):
         debug_steps = {
             int(value) for value in self.registration_cfg.visualization.step_indices
         }
-        moving_output = sample["moving"].to(self.device)
+        moving_output = (
+            moving_mapping.modify_sampler(
+                LinearInterpolator(extrapolation_mode="zeros")
+            )
+            .resample_to(fixed.coordinate_system)
+            .sample()
+            .generate_values()
+        )
         grid_sp_adam = int(solver_cfg.adam_grid_spacing)
         spatial_shape = tuple(int(value) for value in fixed_values.shape[2:])
         for size in spatial_shape:
@@ -406,11 +449,11 @@ class ConvexAdamSolver(RegistrationSolver):
                         _warp_with_displacement(moving_output, displacement),
                         padding,
                     ).detach().cpu(),
-                    "displacement": (
-                        _crop_spatial(displacement, padding)[0, [2, 1, 0]]
-                        .contiguous()
-                        .cpu()
-                        .float()
+                    "displacement": _evaluator_displacement(
+                        displacement,
+                        padding,
+                        fixed_nifti_affine,
+                        moving_nifti_affine,
                     ),
                 }
             )
@@ -530,11 +573,11 @@ class ConvexAdamSolver(RegistrationSolver):
                                 _warp_with_displacement(moving_output, displacement),
                                 padding,
                             ).detach().cpu(),
-                            "displacement": (
-                                _crop_spatial(displacement, padding)[0, [2, 1, 0]]
-                                .contiguous()
-                                .cpu()
-                                .float()
+                            "displacement": _evaluator_displacement(
+                                displacement,
+                                padding,
+                                fixed_nifti_affine,
+                                moving_nifti_affine,
                             ),
                         }
                     )
@@ -569,15 +612,23 @@ class ConvexAdamSolver(RegistrationSolver):
                 {
                     "step": history[-1]["step"],
                     "warped_moving": warped_output.detach().cpu(),
-                    "displacement": (
-                        displacement[0, [2, 1, 0]].contiguous().cpu().float()
+                    "displacement": _evaluator_displacement(
+                        displacement,
+                        ((0, 0), (0, 0), (0, 0)),
+                        fixed_nifti_affine,
+                        moving_nifti_affine,
                     ),
                 }
             )
-        displacement_xyz = displacement[:, [2, 1, 0]]
+        displacement_xyz = _evaluator_displacement(
+            displacement,
+            ((0, 0), (0, 0), (0, 0)),
+            fixed_nifti_affine,
+            moving_nifti_affine,
+        )
         return {
             "affine": sample["initial_affine"].clone(),
-            "displacement": displacement_xyz[0].contiguous().cpu().float(),
+            "displacement": displacement_xyz,
             "warped_moving": warped_output.detach().cpu(),
             "history": history,
             "debug_warped": debug_warped,

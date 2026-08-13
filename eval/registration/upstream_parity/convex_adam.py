@@ -190,6 +190,8 @@ def _run_modular(fixed, moving, n_iterations):
         "fixed_mask": None,
         "moving_mask": None,
         "spacing_xyz": torch.ones(3),
+        "fixed_nifti_affine": torch.eye(4, dtype=torch.float64),
+        "moving_nifti_affine": torch.eye(4, dtype=torch.float64),
         "initial_affine": identity_affine(),
     }
     output = ConvexAdamSolver(

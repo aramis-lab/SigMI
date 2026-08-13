@@ -26,6 +26,7 @@ from eval.registration.metrics.spatial_feature_ssd import (
     spatial_feature_ssd_cost_volume,
 )
 from eval.registration.mapping_utils import (
+    axis_aligned_nifti_affine,
     identity_mapping_filter,
     mapping_values,
     resample_mapping,
@@ -38,6 +39,8 @@ from eval.registration.metrics.ssd import SSDMetric
 from eval.registration.solvers.convex_adam import (
     ConvexAdamSolver,
     _cost_volume,
+    _evaluator_displacement,
+    _pad_registration_sample,
     _upstream_displacement_candidates,
     _initial_displacement,
     _padding_to_multiple,
@@ -187,6 +190,8 @@ def _sample(fixed, moving):
         "fixed_mask": None,
         "moving_mask": None,
         "spacing_xyz": torch.ones(3),
+        "fixed_nifti_affine": torch.eye(4, dtype=torch.float64),
+        "moving_nifti_affine": torch.eye(4, dtype=torch.float64),
         "initial_affine": identity_affine(),
     }
 
@@ -232,7 +237,7 @@ def _mapping(image, mask=None):
     return tensor_to_mapping(
         image=image,
         mask=mask,
-        spacing_xyz=torch.ones(3),
+        nifti_affine=axis_aligned_nifti_affine(torch.ones(3)),
     )
 
 
@@ -480,6 +485,59 @@ def test_convex_adam_uses_override_metric_for_convex_stage():
     assert {row["stage"] for row in solution["history"]} == {"convex", "adam"}
     assert solution["displacement"].shape == (3, 8, 10, 12)
     assert torch.isfinite(solution["displacement"]).all()
+
+
+def test_padding_preserves_world_coordinates_of_original_voxels():
+    affine = torch.tensor(
+        [
+            [0.0, -2.0, 0.0, 12.0],
+            [1.0, 0.0, 0.0, -4.0],
+            [0.0, 0.0, 3.0, 7.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=torch.float64,
+    )
+    sample = _sample(
+        torch.zeros((1, 1, 5, 6, 7)),
+        torch.zeros((1, 1, 5, 6, 7)),
+    )
+    sample["fixed_nifti_affine"] = affine
+    sample["moving_nifti_affine"] = affine
+
+    padded, padding = _pad_registration_sample(sample, multiple=4)
+
+    padding_before = torch.tensor(
+        [pair[0] for pair in padding],
+        dtype=torch.float64,
+    )
+    original_voxel = torch.tensor([2.0, 3.0, 4.0, 1.0], dtype=torch.float64)
+    padded_voxel = original_voxel.clone()
+    padded_voxel[:3] += padding_before
+    torch.testing.assert_close(
+        padded["fixed_nifti_affine"] @ padded_voxel,
+        affine @ original_voxel,
+    )
+
+
+def test_evaluator_displacement_includes_moving_header_offset():
+    moving_affine = torch.eye(4, dtype=torch.float64)
+    moving_affine[0, 3] = 2.0
+
+    displacement = _evaluator_displacement(
+        torch.zeros((1, 3, 4, 5, 6)),
+        ((0, 0), (0, 0), (0, 0)),
+        torch.eye(4, dtype=torch.float64),
+        moving_affine,
+    )
+
+    torch.testing.assert_close(
+        displacement[0],
+        torch.full_like(displacement[0], -2.0),
+    )
+    torch.testing.assert_close(
+        displacement[1:],
+        torch.zeros_like(displacement[1:]),
+    )
 
 
 def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():

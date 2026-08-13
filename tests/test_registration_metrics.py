@@ -5,7 +5,7 @@ from itertools import product
 import logging
 from weakref import ref
 
-from composable_mapping import CoordinateSystem, samplable_volume
+from composable_mapping import CoordinateSystem, Identity, samplable_volume
 import numpy as np
 from omegaconf import OmegaConf
 import pytest
@@ -18,11 +18,13 @@ from eval.registration.metrics.interface import (
     RegistrationMetric,
 )
 from eval.registration.mapping_utils import (
+    axis_aligned_nifti_affine,
     identity_mapping_filter,
     inner_grid_coordinate_system,
     mapping_from_values,
     mapping_values,
     mapping_values_and_mask,
+    moving_voxel_displacement,
     resample_mapping,
     sample_image_pair_and_valid_mask,
     shift_with_zeros,
@@ -209,7 +211,7 @@ def _mapping(values, mask=None):
     return tensor_to_mapping(
         image=values,
         mask=mask,
-        spacing_xyz=torch.ones(3),
+        nifti_affine=axis_aligned_nifti_affine(torch.ones(3)),
     )
 
 
@@ -220,13 +222,67 @@ def test_tensor_mapping_keeps_xyz_shape_and_spacing_order():
     mapping = tensor_to_mapping(
         image=values,
         mask=None,
-        spacing_xyz=spacing_xyz,
+        nifti_affine=axis_aligned_nifti_affine(spacing_xyz),
     )
 
     assert tuple(mapping.coordinate_system.spatial_shape) == (4, 5, 6)
     torch.testing.assert_close(
         mapping.coordinate_system.grid_spacing_cpu(),
         spacing_xyz,
+    )
+
+
+def test_tensor_mapping_keeps_full_voxel_to_world_geometry():
+    values = torch.zeros((1, 1, 4, 5, 6))
+    nifti_affine = torch.tensor(
+        [
+            [0.0, -2.0, 0.0, 12.0],
+            [1.0, 0.0, 0.0, -4.0],
+            [0.0, 0.0, 3.0, 7.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ],
+        dtype=torch.float64,
+    )
+
+    mapping = tensor_to_mapping(
+        image=values,
+        mask=None,
+        nifti_affine=nifti_affine,
+    )
+
+    torch.testing.assert_close(
+        mapping.coordinate_system.from_voxel_coordinates.as_affine_matrix(),
+        nifti_affine.to(values.dtype),
+    )
+
+
+def test_world_identity_includes_header_offset_in_evaluator_displacement():
+    values = torch.zeros((1, 1, 4, 5, 6))
+    fixed = tensor_to_mapping(
+        image=values,
+        mask=None,
+        nifti_affine=torch.eye(4, dtype=torch.float64),
+    )
+    moving_affine = torch.eye(4, dtype=torch.float64)
+    moving_affine[0, 3] = 2.0
+    moving = tensor_to_mapping(
+        image=values,
+        mask=None,
+        nifti_affine=moving_affine,
+    )
+    world_identity = Identity(dtype=torch.float32).assign_coordinates(
+        fixed.coordinate_system
+    )
+
+    displacement = moving_voxel_displacement(world_identity, moving)
+
+    torch.testing.assert_close(
+        displacement[:, 0],
+        torch.full_like(displacement[:, 0], -2.0),
+    )
+    torch.testing.assert_close(
+        displacement[:, 1:],
+        torch.zeros_like(displacement[:, 1:]),
     )
 
 

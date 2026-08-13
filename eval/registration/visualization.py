@@ -48,7 +48,12 @@ def _foreground_contours(ax, label_slice, color, linestyle):
             )
 
 
-def _segmentation_overlays(sample, displacement, nifti_affine):
+def _segmentation_overlays(
+    sample,
+    displacement,
+    fixed_nifti_affine,
+    moving_nifti_affine,
+):
     has_fixed = "fixed_label_map" in sample
     has_moving = "moving_label_map" in sample
     assert has_fixed == has_moving, (
@@ -61,11 +66,11 @@ def _segmentation_overlays(sample, displacement, nifti_affine):
     )
     fixed = _reorient_to_ras(
         sample["fixed_label_map"][0, 0].detach().cpu(),
-        nifti_affine,
+        fixed_nifti_affine,
     )
     moving = _reorient_to_ras(
         sample["moving_label_map"][0, 0].detach().cpu(),
-        nifti_affine,
+        moving_nifti_affine,
     )
     warped_moving = warp_label_map_with_voxel_displacement(
         sample["moving_label_map"].detach().cpu(),
@@ -73,7 +78,7 @@ def _segmentation_overlays(sample, displacement, nifti_affine):
     )
     warped_moving = _reorient_to_ras(
         warped_moving[0, 0],
-        nifti_affine,
+        fixed_nifti_affine,
     )
     return {
         "fixed": fixed,
@@ -84,10 +89,20 @@ def _segmentation_overlays(sample, displacement, nifti_affine):
 
 def save_registration_slice(path, sample, warped_moving, displacement=None):
     """save registration mid-slices with optional GT and label overlays."""
-    nifti_affine = sample["fixed_nifti_affine"]
-    fixed = _reorient_to_ras(sample["fixed"][0, 0].detach().cpu(), nifti_affine)
-    moving = _reorient_to_ras(sample["moving"][0, 0].detach().cpu(), nifti_affine)
-    warped = _reorient_to_ras(warped_moving[0, 0].detach().cpu(), nifti_affine)
+    fixed_nifti_affine = sample["fixed_nifti_affine"]
+    moving_nifti_affine = sample["moving_nifti_affine"]
+    fixed = _reorient_to_ras(
+        sample["fixed"][0, 0].detach().cpu(),
+        fixed_nifti_affine,
+    )
+    moving = _reorient_to_ras(
+        sample["moving"][0, 0].detach().cpu(),
+        moving_nifti_affine,
+    )
+    warped = _reorient_to_ras(
+        warped_moving[0, 0].detach().cpu(),
+        fixed_nifti_affine,
+    )
 
     images = [
         ("fixed", fixed),
@@ -98,14 +113,15 @@ def save_registration_slice(path, sample, warped_moving, displacement=None):
     if ground_truth_moving is not None:
         ground_truth = _reorient_to_ras(
             ground_truth_moving[0, 0].detach().cpu(),
-            nifti_affine,
+            fixed_nifti_affine,
         )
         images.append(("GT moving", ground_truth))
     viewer_slices = [_viewer_mid_slices(image) for _, image in images]
     segmentations = _segmentation_overlays(
         sample=sample,
         displacement=displacement,
-        nifti_affine=nifti_affine,
+        fixed_nifti_affine=fixed_nifti_affine,
+        moving_nifti_affine=moving_nifti_affine,
     )
     segmentation_slices = (
         None
@@ -130,21 +146,25 @@ def save_registration_slice(path, sample, warped_moving, displacement=None):
             assert slice_name == axis_name
             ax.imshow(image_slice, cmap="gray", origin="lower")
             if segmentation_slices is not None:
-                _, fixed_labels = segmentation_slices["fixed"][row_idx]
-                moving_label_key = "warped" if image_name == "warped" else "moving"
-                _, moving_labels = segmentation_slices[moving_label_key][row_idx]
-                _foreground_contours(
-                    ax,
-                    fixed_labels,
-                    color="#00e5ff",
-                    linestyle="solid",
-                )
-                _foreground_contours(
-                    ax,
-                    moving_labels,
-                    color="#ff2bd6",
-                    linestyle="dashed",
-                )
+                if image_name in ("fixed", "warped", "GT moving"):
+                    _, fixed_labels = segmentation_slices["fixed"][row_idx]
+                    _foreground_contours(
+                        ax,
+                        fixed_labels,
+                        color="#00e5ff",
+                        linestyle="solid",
+                    )
+                if image_name in ("moving", "warped"):
+                    moving_label_key = (
+                        "warped" if image_name == "warped" else "moving"
+                    )
+                    _, moving_labels = segmentation_slices[moving_label_key][row_idx]
+                    _foreground_contours(
+                        ax,
+                        moving_labels,
+                        color="#ff2bd6",
+                        linestyle="dashed",
+                    )
             if row_idx == 0:
                 ax.set_title(image_name)
             if col_idx == 0:

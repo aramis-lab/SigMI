@@ -1,6 +1,7 @@
 from composable_mapping import (
     Center,
     CoordinateSystem,
+    DataFormat,
     GridComposableMapping,
     LimitDirection,
     LinearInterpolator,
@@ -17,10 +18,22 @@ import torch.nn.functional as F
 from eval.registration.locor_upstream.gaussian_sampler import GaussianSampler
 
 
-def tensor_to_mapping(image, mask, spacing_xyz):
+def axis_aligned_nifti_affine(spacing_xyz):
+    """make an origin-zero axis-aligned voxel-to-world affine."""
+    assert len(spacing_xyz) == 3
+    affine = torch.eye(4, dtype=torch.float64)
+    affine[:3, :3] = torch.diag(
+        torch.tensor([float(value) for value in spacing_xyz], dtype=torch.float64)
+    )
+    return affine
+
+
+def tensor_to_mapping(image, mask, nifti_affine):
     """wrap one project-format tensor in the canonical registration mapping."""
     assert image.ndim == 5 and image.shape[0] == 1
-    assert len(spacing_xyz) == 3
+    assert isinstance(nifti_affine, torch.Tensor)
+    assert nifti_affine.shape == (4, 4)
+    assert nifti_affine.device.type == "cpu"
     if mask is None:
         mask = torch.ones(
             (1, 1, *image.shape[2:]),
@@ -28,10 +41,9 @@ def tensor_to_mapping(image, mask, spacing_xyz):
             dtype=torch.bool,
         )
     assert mask.shape == (image.shape[0], 1, *image.shape[2:])
-    coordinate_system = CoordinateSystem.voxel(
+    coordinate_system = CoordinateSystem.from_affine_matrix(
         spatial_shape=tuple(int(value) for value in image.shape[2:]),
-        voxel_size=[float(value) for value in spacing_xyz],
-        dtype=image.dtype,
+        affine_matrix=nifti_affine.to(dtype=image.dtype),
         device=image.device,
     )
     return samplable_volume(
@@ -52,7 +64,7 @@ def registration_sample_mapping(sample, role, device, use_masks):
     return tensor_to_mapping(
         image=image,
         mask=mask,
-        spacing_xyz=sample["spacing_xyz"],
+        nifti_affine=sample[f"{role}_nifti_affine"],
     )
 
 
@@ -83,6 +95,16 @@ def mapping_values_and_mask(image):
 def mapping_values(image):
     """materialize one mapping's values on its own grid."""
     return mapping_values_and_mask(image)[0]
+
+
+def moving_voxel_displacement(deformation_to_moving, moving):
+    """express a world deformation as fixed-to-moving voxel offsets."""
+    moving_voxel_coordinates = (
+        moving.coordinate_system.to_voxel_coordinates @ deformation_to_moving
+    )
+    return moving_voxel_coordinates.sample(
+        data_format=DataFormat.voxel_displacements()
+    ).generate_values()
 
 
 def select_mapping_channels(values, channel_mode):

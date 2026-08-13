@@ -111,6 +111,8 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
         "fixed_mask": None,
         "moving_mask": None,
         "spacing_xyz": torch.ones(3),
+        "fixed_nifti_affine": torch.eye(4, dtype=torch.float64),
+        "moving_nifti_affine": torch.eye(4, dtype=torch.float64),
         "initial_affine": identity_affine(),
     }
 
@@ -146,6 +148,8 @@ def test_locor_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
         "fixed_mask": None,
         "moving_mask": None,
         "spacing_xyz": torch.ones(3),
+        "fixed_nifti_affine": torch.eye(4, dtype=torch.float64),
+        "moving_nifti_affine": torch.eye(4, dtype=torch.float64),
         "initial_affine": identity_affine(),
     }
     registration_cfg = _registration_cfg()
@@ -186,6 +190,9 @@ def test_locor_mapping_ignores_registration_mask_when_disabled():
         "fixed": fixed,
         "fixed_mask": fixed_mask,
         "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
+        "fixed_nifti_affine": torch.diag(
+            torch.tensor([1.0, 2.0, 3.0, 1.0], dtype=torch.float64)
+        ),
     }
 
     mapping = registration_sample_mapping(
@@ -212,6 +219,9 @@ def test_locor_mapping_passes_registration_mask_when_enabled():
         "fixed": fixed,
         "fixed_mask": fixed_mask,
         "spacing_xyz": torch.tensor([1.0, 2.0, 3.0]),
+        "fixed_nifti_affine": torch.diag(
+            torch.tensor([1.0, 2.0, 3.0, 1.0], dtype=torch.float64)
+        ),
     }
 
     mapping = registration_sample_mapping(

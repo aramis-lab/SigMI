@@ -27,6 +27,7 @@ from eval.registration.controlled_deformations import (
 )
 from eval.registration.metrics.factory import build_metric
 from eval.registration.mapping_utils import (
+    axis_aligned_nifti_affine,
     identity_mapping_filter,
     tensor_to_mapping,
 )
@@ -50,7 +51,7 @@ def _score(metric, fixed, moving, spacing_xyz):
     moving_mapping = tensor_to_mapping(
         image=moving,
         mask=None,
-        spacing_xyz=spacing_xyz,
+        nifti_affine=axis_aligned_nifti_affine(spacing_xyz),
     )
     moving_mapping = metric.preprocess(
         moving_mapping,
@@ -483,7 +484,9 @@ def evaluate_controlled_deformations(
                 tensor_to_mapping(
                     image=fixed,
                     mask=None,
-                    spacing_xyz=sample["spacing_xyz"],
+                    nifti_affine=axis_aligned_nifti_affine(
+                        sample["spacing_xyz"]
+                    ),
                 ),
                 role="fixed",
                 mapping_filter=identity_mapping_filter,

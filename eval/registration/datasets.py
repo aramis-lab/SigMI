@@ -134,7 +134,9 @@ class RegistrationDataset:
         fixed, spacing_xyz, fixed_nifti_affine = load_native_nifti_tensor_raw(
             fixed_path
         )
-        source_moving, _, _ = load_native_nifti_tensor_raw(moving_path)
+        source_moving, _, source_moving_nifti_affine = load_native_nifti_tensor_raw(
+            moving_path
+        )
         assert fixed.shape == source_moving.shape, (
             "registration expects paired native shapes"
         )
@@ -152,8 +154,10 @@ class RegistrationDataset:
                 moving_affine,
                 moving_displacement,
             )
+            moving_nifti_affine = fixed_nifti_affine
         else:
             moving = source_moving
+            moving_nifti_affine = source_moving_nifti_affine
 
         if self.synthesize_moving_image:
             fixed_mask = load_foreground_mask(row["mask_path"])
@@ -180,6 +184,7 @@ class RegistrationDataset:
             "moving_mask": moving_mask,
             "spacing_xyz": spacing_xyz,
             "fixed_nifti_affine": fixed_nifti_affine,
+            "moving_nifti_affine": moving_nifti_affine,
             "fixed_path": fixed_path,
             "moving_path": moving_path,
             "initial_affine": identity_affine(),

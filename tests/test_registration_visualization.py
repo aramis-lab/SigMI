@@ -95,6 +95,7 @@ def _visualization_sample(include_ground_truth=False, include_labels=False):
         "fixed": image,
         "moving": image.flip(-1),
         "fixed_nifti_affine": torch.eye(4, dtype=torch.float64),
+        "moving_nifti_affine": torch.eye(4, dtype=torch.float64),
     }
     if include_ground_truth:
         sample["ground_truth_moving"] = image.clone()
@@ -163,7 +164,7 @@ def test_registration_slice_shows_gt_column_when_gt_is_available(
     ]
 
 
-def test_registration_slice_overlays_fixed_and_moving_segmentations_on_all_images(
+def test_registration_slice_overlays_native_and_registered_segmentations(
     tmp_path,
     monkeypatch,
 ):
@@ -184,4 +185,7 @@ def test_registration_slice_overlays_fixed_and_moving_segmentations_on_all_image
 
     figure, _ = figures[0]
     assert len(figure.legends) == 1
-    assert all(len(axis.collections) >= 2 for axis in figure.axes)
+    for row_start in (0, 3, 6):
+        assert len(figure.axes[row_start].collections) >= 1
+        assert len(figure.axes[row_start + 1].collections) >= 1
+        assert len(figure.axes[row_start + 2].collections) >= 2

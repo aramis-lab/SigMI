@@ -52,6 +52,61 @@ def test_registration_dataset_keeps_native_xyz_tensor_order(
     )
 
 
+def test_registration_dataset_keeps_each_image_voxel_to_world_affine(
+    tmp_path,
+    monkeypatch,
+):
+    image = np.arange(3**3, dtype=np.float32).reshape(3, 3, 3)
+    fixed_path = tmp_path / "fixed.nii.gz"
+    moving_path = tmp_path / "moving.nii.gz"
+    fixed_affine = np.diag([1.0, 2.0, 3.0, 1.0])
+    moving_affine = np.array(
+        [
+            [0.0, -2.0, 0.0, 12.0],
+            [1.0, 0.0, 0.0, -4.0],
+            [0.0, 0.0, 3.0, 7.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
+    nib.save(nib.Nifti1Image(image, fixed_affine), fixed_path)
+    nib.save(nib.Nifti1Image(image, moving_affine), moving_path)
+    monkeypatch.setattr(
+        datasets,
+        "_fixed_registration_rows",
+        lambda data_cfg, selection_cfg, seed: [
+            {
+                "sample_id": "header-geometry",
+                "orig_id": "header-geometry",
+                "category": "test",
+                "transform_type": "fixed",
+                "fixed_path": str(fixed_path),
+                "moving_path": str(moving_path),
+            }
+        ],
+    )
+    selection_cfg = SimpleNamespace(
+        synthesize_moving_image=False,
+        annotated_only=False,
+        n_samples=None,
+        sample_ids=None,
+    )
+
+    sample = RegistrationDataset(
+        data_cfg=SimpleNamespace(),
+        selection_cfg=selection_cfg,
+        seed=42,
+    )[0]
+
+    torch.testing.assert_close(
+        sample["fixed_nifti_affine"],
+        torch.from_numpy(fixed_affine),
+    )
+    torch.testing.assert_close(
+        sample["moving_nifti_affine"],
+        torch.from_numpy(moving_affine),
+    )
+
+
 def test_registration_dataset_loads_selected_synthetic_pair(
     tmp_path,
     monkeypatch,
