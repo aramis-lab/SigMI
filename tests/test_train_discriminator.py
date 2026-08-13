@@ -306,7 +306,7 @@ def test_train_augmentation_ablations_disable_one_augmentation(
         "gaussian_smooth": 0.5,
         "gaussian_noise": 0.5,
         "bias_field": 0.5,
-        "adjust_contrast": 0.5,
+        "adjust_contrast": 0.0,
         "affine": 0.5,
     }
     if disabled_augmentation is not None:
@@ -363,12 +363,49 @@ def test_combined_train_augmentation_ablations_compose(
         )
     OmegaConf.resolve(cfg)
 
-    for augmentation in ("adjust_contrast", "gaussian_noise", "affine"):
-        expected_probability = 0.0 if augmentation in disabled_augmentations else 0.5
+    base_probabilities = {
+        "adjust_contrast": 0.0,
+        "gaussian_noise": 0.5,
+        "affine": 0.5,
+    }
+    for augmentation, base_probability in base_probabilities.items():
+        expected_probability = (
+            0.0 if augmentation in disabled_augmentations else base_probability
+        )
         assert (
             cfg.train.data_pipeline.train_aug[augmentation].prob
             == expected_probability
         )
+
+
+@pytest.mark.parametrize(
+    "ablation",
+    [
+        "log_uniform_0p75_5",
+        "uniform_0p75_5",
+        "uniform_0p75_3",
+        "uniform_1p5_5",
+        "uniform_1p5_3",
+        "constant_2",
+    ],
+)
+def test_spacing_ablations_inherit_no_contrast_and_no_extensive_validation(
+    ablation,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/train_spacing={ablation}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.train.data_pipeline.train_aug.adjust_contrast.prob == 0.0
+    assert cfg.train.extensive_validation.registration.enabled is False
+    assert cfg.train.extensive_validation.controlled_deformation.enabled is False
 
 
 @pytest.mark.parametrize(
