@@ -7,6 +7,3 @@ train:
         mode: const
         const:
           pixdim: [2.0, 2.0, 2.0]
-    train_aug:
-      adjust_contrast:
-        prob: 0.0

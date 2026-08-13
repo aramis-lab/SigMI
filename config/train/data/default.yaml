@@ -148,7 +148,7 @@ train_aug:
     std: 0.1
     sample_std: true
   adjust_contrast:
-    prob: 0.5
+    prob: 0.0
     gamma: [0.5, 2.0]
     invert_image: false
     retain_stats: false
