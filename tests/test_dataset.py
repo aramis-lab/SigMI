@@ -24,6 +24,7 @@ import nibabel as nib
 import pytest
 import torch
 import monai.transforms as mT
+from lightning.fabric.utilities.data import sized_len
 from monai.data import MetaTensor
 from monai.transforms.lazy.utils import affine_from_pending
 from monai.utils import TraceKeys
@@ -3019,7 +3020,6 @@ def test_spacing_sampler_plans_minimal_complete_variable_source_batches():
     batches = list(sampler)
     visited_indices = []
 
-    assert len(batches) == len(sampler)
     assert len({len(batch) for batch in batches}) > 1
     for batch in batches:
         spacings = {request.spacing for request in batch}
@@ -3038,6 +3038,43 @@ def test_spacing_sampler_plans_minimal_complete_variable_source_batches():
         visited_indices.extend(request.index for request in batch)
 
     assert len(visited_indices) == len(set(visited_indices))
+
+
+def test_spacing_sampler_is_unsized_and_consumes_each_variable_length_plan(
+    monkeypatch,
+):
+    class RequestDataset:
+        def __len__(self):
+            return 4
+
+        def __getitem__(self, request):
+            return request.index
+
+    sampler = _make_spacing_sampler()
+    expected_plan_lengths = [2, 5, 3]
+    plans = iter(
+        [
+            [
+                [
+                    SpacingBatchIndex(
+                        index=batch_index % 4,
+                        spacing=(2.0, 2.0, 2.0),
+                    )
+                ]
+                for batch_index in range(plan_length)
+            ]
+            for plan_length in expected_plan_lengths
+        ]
+    )
+    monkeypatch.setattr(sampler, "_build_plan", lambda: next(plans))
+    loader = StatefulDataLoader(
+        RequestDataset(),
+        batch_sampler=sampler,
+        num_workers=0,
+    )
+
+    assert sized_len(loader) is None
+    assert [len(list(loader)) for _ in expected_plan_lengths] == expected_plan_lengths
 
 
 def test_spacing_sampler_draws_one_uniform_isotropic_spacing_per_batch():

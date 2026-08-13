@@ -274,7 +274,6 @@ class SpacingAwareBatchSampler(Sampler):
             plan=self._plan_for_iteration(),
         )
 
-    def __len__(self):
-        if self.plan is None:
-            self.plan = self._build_plan()
-        return len(self.plan)
+    # Intentionally unsized: plan lengths vary between iterations. Lightning
+    # otherwise freezes the first length as an epoch limit and can leave longer
+    # plans partially consumed, causing the same plan to be reused indefinitely.
