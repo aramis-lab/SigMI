@@ -6,6 +6,8 @@ patch_batch_size: 1024
 # Skip masked-background patches that were not represented by training positives.
 minimum_mask_fraction: 0.0
 # Keep masks for spatial support while optionally retaining image values outside them.
+# With ConvexAdam, zero_outside_mask=false only makes sense when solver.use_masks=false;
+# otherwise DeepMI mixes unmasked feature content with masked optimizer support.
 zero_outside_mask: true
 loss_mode: sliding_window # resize | sliding_window | random_patches
 embedding_score: cosine # cosine | p_joint
