@@ -102,9 +102,11 @@ def moving_voxel_displacement(deformation_to_moving, moving):
     moving_voxel_coordinates = (
         moving.coordinate_system.to_voxel_coordinates @ deformation_to_moving
     )
-    return moving_voxel_coordinates.sample(
-        data_format=DataFormat.voxel_displacements()
+    absolute_moving_voxels = moving_voxel_coordinates.sample(
+        data_format=DataFormat.world_coordinates()
     ).generate_values()
+    fixed_voxels = deformation_to_moving.coordinate_system.voxel_grid.generate_values()
+    return absolute_moving_voxels - fixed_voxels
 
 
 def select_mapping_channels(values, channel_mode):

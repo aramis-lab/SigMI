@@ -286,6 +286,30 @@ def test_world_identity_includes_header_offset_in_evaluator_displacement():
     )
 
 
+def test_world_identity_stays_zero_with_non_unit_voxel_spacing():
+    values = torch.zeros((1, 1, 4, 5, 6))
+    nifti_affine = torch.diag(
+        torch.tensor([2.0, 3.0, 4.0, 1.0], dtype=torch.float64)
+    )
+    fixed = tensor_to_mapping(
+        image=values,
+        mask=None,
+        nifti_affine=nifti_affine,
+    )
+    moving = tensor_to_mapping(
+        image=values,
+        mask=None,
+        nifti_affine=nifti_affine,
+    )
+    world_identity = Identity(dtype=torch.float32).assign_coordinates(
+        fixed.coordinate_system
+    )
+
+    displacement = moving_voxel_displacement(world_identity, moving)
+
+    torch.testing.assert_close(displacement, torch.zeros_like(displacement))
+
+
 class RecordingMetric(RegistrationMetric):
     name = "recording"
     is_symmetric = False
