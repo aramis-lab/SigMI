@@ -59,7 +59,10 @@ def _evaluator_displacement(
     moving_nifti_affine,
 ):
     """convert the solver field to original fixed-to-moving voxel offsets."""
-    displacement_xyz = _crop_spatial(displacement, padding)[0, [2, 1, 0]]
+    # Upstream's correlate() reorders its affine_grid candidate lattice so the
+    # optimized field channels follow the input tensor's spatial axis order.
+    # Project registration tensors are XYZ, so the field is already XYZ here.
+    displacement_xyz = _crop_spatial(displacement, padding)[0]
     return compose_voxel_displacement_with_header_affines(
         displacement_xyz,
         fixed_nifti_affine,

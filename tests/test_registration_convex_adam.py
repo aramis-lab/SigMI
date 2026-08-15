@@ -540,6 +540,23 @@ def test_evaluator_displacement_includes_moving_header_offset():
     )
 
 
+def test_evaluator_displacement_preserves_solver_xyz_channel_order():
+    displacement = torch.zeros((1, 3, 4, 5, 6))
+    displacement[:, 0] = 1.0
+    displacement[:, 1] = 2.0
+    displacement[:, 2] = 3.0
+
+    evaluator_displacement = _evaluator_displacement(
+        displacement,
+        ((0, 0), (0, 0), (0, 0)),
+        torch.eye(4, dtype=torch.float64),
+        torch.eye(4, dtype=torch.float64),
+    )
+
+    assert evaluator_displacement.shape == (3, 4, 5, 6)
+    torch.testing.assert_close(evaluator_displacement, displacement[0])
+
+
 def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
     assert _padding_to_multiple((192, 224, 160), 6) == (
         (0, 0),
@@ -866,10 +883,10 @@ def test_plain_convex_adam_convex_stage_matches_upstream_stepwise_and_reports_ru
 
 def test_plain_convex_adam_matches_upstream_all_optimization_stages():
     fixed_3d = torch.rand(
-        (12, 12, 12),
+        (12, 14, 16),
         generator=torch.Generator().manual_seed(6),
     )
-    moving_3d = torch.roll(fixed_3d, shifts=1, dims=2)
+    moving_3d = torch.roll(fixed_3d, shifts=1, dims=0)
     expected = convex_adam_pt(
         img_fixed=fixed_3d,
         img_moving=moving_3d,
@@ -897,7 +914,7 @@ def test_plain_convex_adam_matches_upstream_all_optimization_stages():
         sample=_sample(fixed, moving),
         sample_dir=None,
     )["displacement"]
-    expected = torch.from_numpy(expected).permute(3, 0, 1, 2).flip(0).float()
+    expected = torch.from_numpy(expected).permute(3, 0, 1, 2).float()
 
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
 
