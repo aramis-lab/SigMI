@@ -86,9 +86,9 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.val_loader_kwargs.batch_size == (
         2 * cfg.train.data_pipeline.spacing.val.num_spacings
     )
-    assert cfg.train.data_pipeline.spacing.val.pixdim_min == [0.75, 0.75, 0.75]
-    assert cfg.train.data_pipeline.spacing.val.pixdim_max == [5.0, 5.0, 5.0]
-    assert cfg.train.data_pipeline.spacing.val.num_spacings == 8
+    assert cfg.train.data_pipeline.spacing.val.pixdim_min == [1.5, 1.5, 1.5]
+    assert cfg.train.data_pipeline.spacing.val.pixdim_max == [3.0, 3.0, 3.0]
+    assert cfg.train.data_pipeline.spacing.val.num_spacings == 3
     assert cfg.train.val_patches_per_volume == 8
     assert cfg.train.num_validation_epochs == 50
     assert cfg.train.trainer_kwargs.max_steps == 100000
@@ -160,6 +160,23 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert masking_cfg.nonlinear_deformation.amplitude_min == pytest.approx(0.15)
     assert masking_cfg.nonlinear_deformation.amplitude_max == pytest.approx(3.0)
     assert "data" not in cfg
+
+
+def test_default_config_uses_uniform_1p5_3_spacing_without_contrast():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    OmegaConf.resolve(cfg)
+
+    spacing_cfg = cfg.train.data_pipeline.spacing.train
+    assert spacing_cfg.mode == "cont"
+    assert spacing_cfg.cont.pixdim_min == [1.5, 1.5, 1.5]
+    assert spacing_cfg.cont.pixdim_max == [3.0, 3.0, 3.0]
+    assert spacing_cfg.cont.distribution == "uniform"
+    assert cfg.train.data_pipeline.spacing.val.pixdim_min == [1.5, 1.5, 1.5]
+    assert cfg.train.data_pipeline.spacing.val.pixdim_max == [3.0, 3.0, 3.0]
+    assert cfg.train.data_pipeline.spacing.val.num_spacings == 3
+    assert cfg.train.data_pipeline.train_aug.adjust_contrast.prob == 0.0
 
 
 def test_train_config_only_exposes_spacing_aware_source_batching(
