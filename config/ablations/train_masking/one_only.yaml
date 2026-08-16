@@ -1,0 +1,11 @@
+# @package _global_
+
+train:
+  data_pipeline:
+    train_aug:
+      masking:
+        prob: 0.3
+        scenario_probabilities:
+          same_both: 0.0
+          one: 1.0
+          different_both: 0.0
