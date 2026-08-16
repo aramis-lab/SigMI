@@ -1,0 +1,41 @@
+# @package eval.registration.hpo
+
+study_name: convex_adam_anatomix
+
+search_space:
+  # Anatomix Appendix A.2 endpoint range; integral displacement-grid spacing.
+  adam_grid_spacing:
+    path: eval.registration.solver.adam_grid_spacing
+    distribution: int
+    low: 1
+    high: 2
+    log: false
+  # Continuous, broadened version of Anatomix's discrete 0.25..2.5 sweep.
+  lambda_weight:
+    path: eval.registration.solver.lambda_weight
+    distribution: float
+    low: 1.0e-1
+    high: 1.0e1
+    log: true
+  # Exact Anatomix Appendix A.2 integer range; it is a spatial indexing stride.
+  grid_spacing:
+    path: eval.registration.solver.grid_spacing
+    distribution: int
+    low: 2
+    high: 6
+    log: false
+  # Exact Anatomix Appendix A.2 integer displacement-radius range.
+  displacement_half_width:
+    path: eval.registration.solver.displacement_half_width
+    distribution: int
+    low: 1
+    high: 5
+    log: false
+  # Upstream Anatomix fixes 1.0 and marks it as a future hyperparameter. The
+  # 0.1..2.0 log range contains that reference without extreme grid updates.
+  deformation_learning_rate:
+    path: eval.registration.solver.learning_rate
+    distribution: float
+    low: 1.0e-1
+    high: 2.0
+    log: true

@@ -358,10 +358,6 @@ def _selected_overrides(hpo_cfg, selected):
 def run_registration_hpo(cfg, model, output_dir):
     """run and resume LoCoR-style registration hyperparameter selection."""
     hpo_cfg = cfg.eval.registration.hpo
-    assert bool(hpo_cfg.method.supported), (
-        f"HPO method is configured but not implemented: "
-        f"method={hpo_cfg.method.name}, reason={hpo_cfg.method.reason}"
-    )
     assert hpo_cfg.sampler.name in ("hebo", "grid")
     assert hpo_cfg.objective.direction in ("minimize", "maximize")
     assert len(hpo_cfg.search_space) > 0, (
@@ -391,7 +387,7 @@ def run_registration_hpo(cfg, model, output_dir):
             f"grid_size={configured_grid_size}"
         )
     study = optuna.create_study(
-        study_name=str(hpo_cfg.method.name),
+        study_name=str(hpo_cfg.study_name),
         storage=f"sqlite:///{output_dir / 'study.sqlite3'}",
         direction=str(hpo_cfg.objective.direction),
         sampler=sampler,
@@ -436,7 +432,7 @@ def run_registration_hpo(cfg, model, output_dir):
         output_dir=output_dir,
     )
     summary = {
-        "method": str(hpo_cfg.method.name),
+        "method": str(hpo_cfg.study_name),
         "objective": OmegaConf.to_container(hpo_cfg.objective, resolve=True),
         "n_trials": target_trials,
         "sample_ids": sample_ids,

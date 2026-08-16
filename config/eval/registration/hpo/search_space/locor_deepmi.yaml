@@ -1,34 +1,26 @@
 # @package eval.registration.hpo
 
-method:
-  name: deepmi
-  supported: true
-  reason: null
+study_name: locor_deepmi
 
-# solver hparam spaces taken from locor repository
 search_space:
+  # Exact upstream LoCoR log range from its MIND-SSC solver ablation.
   regularization_weight:
     path: eval.registration.solver.regularization_base_weight
     distribution: float
     low: 1.0e-1
     high: 1.0e4
     log: true
+  # Exact upstream LoCoR affine-Adam range.
   affine_learning_rate:
     path: eval.registration.solver.affine.transformation_learning_rate
     distribution: float
     low: 1.0e-3
     high: 1.0e-1
     log: true
+  # Exact upstream LoCoR dense-Adam base range; stage multipliers stay fixed.
   base_dense_learning_rate:
     path: eval.registration.solver.base_dense_learning_rate
     distribution: float
     low: 1.0e-3
     high: 1.0e-1
     log: true
-  sliding_window_stride:
-    path: eval.registration.metric.sliding_window.stride
-    distribution: categorical
-    choices:
-      - [16, 16, 16]
-      - [24, 24, 24]
-      - [32, 32, 32]

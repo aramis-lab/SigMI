@@ -1,0 +1,31 @@
+# @package _global_
+
+defaults:
+  - /eval/registration/hpo: default
+  - override /data@eval.registration.data: lumir
+  - override /eval/registration/hpo/search_space: convex_adam_deepmi
+  - override /eval/registration/metric: deepmi
+  - override /eval/registration/solver: convex_adam
+  - _self_
+
+eval:
+  registration:
+    data:
+      metadata:
+        filename: dataset_metadata_fold_0.json
+    hpo:
+      objective:
+        metric: lumir_public_dice_mean
+        direction: maximize
+        constraint: null
+    dataset:
+      split: val
+      n_samples: null
+      sample_ids: null
+    metric:
+      # LuMIR is unmasked; DeepMI otherwise keeps its fixed jittered stride-24 setup.
+      zero_outside_mask: false
+    solver:
+      use_masks: false
+    visualization:
+      max_samples: 0

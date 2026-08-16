@@ -1006,12 +1006,15 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
 @pytest.mark.parametrize(
     "profile,metric_name",
     [
-        ("convex_adam_mindssc", "mindssc"),
-        ("convex_adam_anatomix", "anatomix"),
-        ("convex_adam_deepmi", "deepmi"),
+        ("lumir_convex_adam_mindssc", "mindssc"),
+        ("lumir_convex_adam_anatomix", "anatomix"),
+        ("lumir_convex_adam_deepmi", "deepmi"),
     ],
 )
-def test_convex_adam_profiles_use_existing_hpo_contract(profile, metric_name):
+def test_convex_adam_hpo_profiles_use_one_metric_for_both_stages(
+    profile,
+    metric_name,
+):
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
         cfg = compose(
             config_name="pipeline",
@@ -1024,31 +1027,16 @@ def test_convex_adam_profiles_use_existing_hpo_contract(profile, metric_name):
     assert cfg.eval.registration.metric.name == metric_name
     assert cfg.eval.registration.solver.name == "convex_adam"
     assert cfg.eval.registration.solver.coupled_convex_variant == "convex_adam"
-    assert cfg.eval.registration.hpo.method.name == "convex_adam"
-    assert cfg.eval.registration.hpo.method.supported is True
-    if profile == "convex_adam_deepmi":
-        assert cfg.eval.registration.solver.convex_stage_metric is None
+    assert cfg.eval.registration.solver.convex_stage_metric is None
+    assert cfg.eval.registration.hpo.study_name == f"convex_adam_{metric_name}"
     assert {
         parameter.path
         for parameter in cfg.eval.registration.hpo.search_space.values()
+        if str(parameter.path).startswith("eval.registration.solver")
     } == {
         "eval.registration.solver.adam_grid_spacing",
         "eval.registration.solver.lambda_weight",
         "eval.registration.solver.grid_spacing",
         "eval.registration.solver.displacement_half_width",
+        "eval.registration.solver.learning_rate",
     }
-
-
-def test_deepmi_adam_only_profile_uses_mindssc_for_the_convex_stage():
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=[
-                "run.name=test",
-                "+ablations/registration_hpo=convex_adam_deepmi_adam_only",
-            ],
-        )
-
-    assert cfg.eval.registration.metric.name == "deepmi"
-    assert cfg.eval.registration.solver.name == "convex_adam"
-    assert cfg.eval.registration.solver.convex_stage_metric.name == "mindssc"

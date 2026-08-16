@@ -1,0 +1,31 @@
+# @package _global_
+
+defaults:
+  - /eval/registration/hpo: default
+  - override /data@eval.registration.data: lumir
+  - override /eval/registration/hpo/search_space: convex_adam_anatomix
+  - override /eval/registration/metric: anatomix
+  - override /eval/registration/solver: convex_adam
+  - _self_
+
+eval:
+  registration:
+    data:
+      metadata:
+        filename: dataset_metadata_fold_0.json
+    hpo:
+      objective:
+        metric: lumir_public_dice_mean
+        direction: maximize
+        constraint: null
+    dataset:
+      split: val
+      n_samples: null
+      sample_ids: null
+    metric:
+      # The published [-450,450] clip is CT-specific and has no meaning for LuMIR MRI.
+      fixed_clip: null
+    solver:
+      use_masks: false
+    visualization:
+      max_samples: 0

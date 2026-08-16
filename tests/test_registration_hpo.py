@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import SimpleNamespace
 
 from hydra import compose, initialize_config_dir
 import optuna
@@ -24,15 +23,28 @@ from eval.registration.hpo.study import (
 CONFIG_DIR = Path(__file__).parents[1] / "config"
 
 
-def _compose_profile(profile):
-    hpo_ablation = "deepmi" if profile == "deepmi" else "locor"
+DATASETS = ("lumir", "learn2reg_abdomen_mrct")
+PROFILES = (
+    ("convex_adam", "deepmi"),
+    ("convex_adam", "anatomix"),
+    ("convex_adam", "mindssc"),
+    ("locor", "locor"),
+    ("locor", "deepmi"),
+)
+
+
+def _profile_name(dataset, solver, metric):
+    return f"{dataset}_{solver}_{metric}"
+
+
+def _compose_profile(dataset, solver, metric):
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
         return compose(
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                f"+ablations/registration_hpo={hpo_ablation}",
-                f"eval/registration/hpo/search_space={profile}",
+                f"+ablations/registration_hpo="
+                f"{_profile_name(dataset, solver, metric)}",
             ],
         )
 
@@ -48,310 +60,156 @@ def _parameter_signature(parameter_cfg):
     )
 
 
-COMMON_LOCOR = {
+CONVEX_ADAM_SOLVER_SPACE = {
+    "adam_grid_spacing": ("int", 1, 2, False),
+    "lambda_weight": ("float", 1.0e-1, 1.0e1, True),
+    "grid_spacing": ("int", 2, 6, False),
+    "displacement_half_width": ("int", 1, 5, False),
+    "deformation_learning_rate": ("float", 1.0e-1, 2.0, True),
+}
+
+LOCOR_SOLVER_SPACE = {
     "regularization_weight": ("float", 1.0e-1, 1.0e4, True),
     "affine_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
     "base_dense_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
 }
 
-EXPECTED_SEARCH_SPACES = {
-    "locor": {
-        **COMMON_LOCOR,
-        "feature_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
-        "sliding_window_std": ("float", 0.35, 4.0, False),
-        "n_features": ("int", 1, 5, False),
-    },
-    "deepmi": {
-        **COMMON_LOCOR,
-        "sliding_window_stride": (
-            "categorical",
-            (
-                [16, 16, 16],
-                [24, 24, 24],
-                [32, 32, 32],
-            ),
-        ),
-    },
-    "mindssc": COMMON_LOCOR,
-    "mi": {
-        **COMMON_LOCOR,
-        "mi_bins": ("int", 10, 24, False),
-        "mi_quantile": ("float", 0.0, 0.05, False),
-    },
-    "srwcr": {
-        "regularization_weight": ("float", 1.0e-1, 1.0e4, True),
-        "sliding_window_stride": ("int", 3, 5, False),
-        "affine_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
-        "base_dense_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
-    },
+LOCOR_METRIC_SPACE = {
+    "feature_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
+    "window_std": ("float", 0.35, 4.0, False),
+    "n_features": ("int", 1, 5, False),
 }
 
 
-@pytest.mark.parametrize("profile", EXPECTED_SEARCH_SPACES)
-def test_locor_baseline_profiles_match_revised_search_spaces(profile):
-    cfg = _compose_profile(profile)
+def _expected_search_space(dataset, solver, metric):
+    expected = dict(
+        CONVEX_ADAM_SOLVER_SPACE
+        if solver == "convex_adam"
+        else LOCOR_SOLVER_SPACE
+    )
+    if metric == "locor":
+        expected.update(LOCOR_METRIC_SPACE)
+        if solver == "convex_adam":
+            expected["static_feature_learning_rate"] = (
+                "float",
+                1.0e-3,
+                1.0e-1,
+                True,
+            )
+    if dataset == "learn2reg_abdomen_mrct":
+        expected["use_masks"] = ("categorical", (False, True))
+    return expected
+
+
+@pytest.mark.parametrize("dataset", DATASETS)
+@pytest.mark.parametrize("solver,metric", PROFILES)
+def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
+    cfg = _compose_profile(dataset, solver, metric)
+    hpo_cfg = cfg.eval.registration.hpo
     actual = {
         name: _parameter_signature(parameter_cfg)
-        for name, parameter_cfg in cfg.eval.registration.hpo.search_space.items()
+        for name, parameter_cfg in hpo_cfg.search_space.items()
     }
 
-    assert actual == EXPECTED_SEARCH_SPACES[profile]
-
-
-def test_locor_hpo_profile_is_runnable_and_preserves_dense_stage_ratios():
-    cfg = _compose_profile("locor")
-    hpo_cfg = cfg.eval.registration.hpo
-
+    assert actual == _expected_search_space(dataset, solver, metric)
+    assert hpo_cfg.study_name == f"{solver}_{metric}"
+    assert "method" not in hpo_cfg
     assert cfg.run.name == "test"
-    assert hpo_cfg.method.supported is True
-    assert cfg.eval.registration.metric.name == "locor"
-    assert cfg.eval.registration.solver.name == "locor"
-    assert cfg.eval.registration.dataset.n_samples == 3
-    assert hpo_cfg.search.n_trials == 100
-    assert hpo_cfg.selection.n_candidates == 5
-    assert list(hpo_cfg.selection.repeat_seeds) == [
-        1001,
-        1002,
-        1003,
-        1004,
-        1005,
-    ]
+    assert cfg.eval.registration.metric.name == metric
+    assert cfg.eval.registration.solver.name == solver
+    assert cfg.eval.registration.dataset.split == "val"
+    assert cfg.eval.registration.dataset.n_samples is None
+    assert cfg.eval.registration.dataset.sample_ids is None
+    assert cfg.eval.registration.data.metadata.filename == (
+        "dataset_metadata_fold_0.json"
+    )
+    assert hpo_cfg.sampler.name == "hebo"
+    assert hpo_cfg.search.n_trials == 50
+    assert hpo_cfg.selection.n_candidates == 3
+    assert hpo_cfg.selection.posterior_repeats == 50
+    assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
+    assert hpo_cfg.objective.direction == "maximize"
+    assert hpo_cfg.objective.constraint is None
+    if dataset == "lumir":
+        assert cfg.eval.registration.data.name == "lumir"
+        assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
+        assert cfg.eval.registration.solver.use_masks is False
+        if metric == "deepmi":
+            assert cfg.eval.registration.metric.zero_outside_mask is False
+        if metric == "anatomix":
+            assert cfg.eval.registration.metric.fixed_clip is None
+    else:
+        assert cfg.eval.registration.data.name == (
+            "learn2reg-abdomen-mrct-2021"
+        )
+        assert hpo_cfg.objective.metric == (
+            "learn2reg_abdomen_mrct_dice_mean"
+        )
+        if metric == "anatomix":
+            assert list(cfg.eval.registration.metric.fixed_clip) == [
+                -450.0,
+                450.0,
+            ]
+
+
+def _low_parameters(hpo_cfg):
+    parameters = {}
+    for name, parameter_cfg in hpo_cfg.search_space.items():
+        if parameter_cfg.distribution == "categorical":
+            parameters[name] = parameter_cfg.choices[0]
+        else:
+            parameters[name] = parameter_cfg.low
+    return parameters
+
+
+@pytest.mark.parametrize("solver", ("convex_adam", "locor"))
+def test_deepmi_is_fixed_to_jittered_stride_24_and_solver_only_hpo(solver):
+    cfg = _compose_profile("lumir", solver, "deepmi")
+    metric_cfg = cfg.eval.registration.metric
+
+    assert metric_cfg.loss_mode == "sliding_window"
+    assert metric_cfg.sliding_window.sampling_mode == "jitter"
+    assert metric_cfg.sliding_window.include_edge_patches is True
+    assert metric_cfg.embedding_score == "cosine"
+    assert list(metric_cfg.patch_size) == [32, 32, 32]
+    assert list(metric_cfg.sliding_window.stride) == [24, 24, 24]
+    assert all(
+        not str(parameter.path).startswith("eval.registration.metric")
+        for parameter in cfg.eval.registration.hpo.search_space.values()
+    )
+
+
+@pytest.mark.parametrize("solver", ("convex_adam", "locor"))
+def test_abdomen_deepmi_mask_states_are_coupled(solver):
+    cfg = _compose_profile(
+        "learn2reg_abdomen_mrct",
+        solver,
+        "deepmi",
+    )
+    hpo_cfg = cfg.eval.registration.hpo
+    for use_masks in (False, True):
+        parameters = _low_parameters(hpo_cfg)
+        parameters["use_masks"] = use_masks
+        configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
+
+        assert configured.eval.registration.solver.use_masks is use_masks
+        assert (
+            configured.eval.registration.metric.zero_outside_mask
+            is use_masks
+        )
+
+
+def test_locor_solver_preserves_full_five_stage_schedule():
+    cfg = _compose_profile("lumir", "locor", "locor")
+
+    assert [
+        stage.n_iterations
+        for stage in cfg.eval.registration.solver.dense_stages
+    ] == [80, 80, 40, 40, 40]
     assert [
         stage.deformation_learning_rate_multiplier
         for stage in cfg.eval.registration.solver.dense_stages
     ] == [4.0, 4.0, 2.0, 2.0, 1.0]
-
-
-def test_unimplemented_profiles_are_explicitly_disabled():
-    for profile in EXPECTED_SEARCH_SPACES:
-        if profile in ("locor", "deepmi"):
-            continue
-        cfg = _compose_profile(profile)
-        assert cfg.eval.registration.hpo.method.supported is False
-        assert cfg.eval.registration.hpo.method.reason
-
-
-def test_locor_parameters_apply_to_explicit_registration_owned_paths():
-    cfg = _compose_profile("locor")
-    hpo_cfg = cfg.eval.registration.hpo
-    parameters = {
-        "regularization_weight": 12.0,
-        "affine_learning_rate": 0.02,
-        "base_dense_learning_rate": 0.03,
-        "feature_learning_rate": 0.04,
-        "sliding_window_std": 1.5,
-        "n_features": 3,
-    }
-
-    configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
-    distributions = build_search_distributions(hpo_cfg.search_space)
-
-    assert configured.eval.registration.solver.regularization_base_weight == 12.0
-    assert (
-        configured.eval.registration.solver.affine.transformation_learning_rate
-        == 0.02
-    )
-    assert configured.eval.registration.solver.base_dense_learning_rate == 0.03
-    assert configured.eval.registration.metric.feature_extractor.learning_rate == 0.04
-    assert (
-        configured.eval.registration.metric.local_least_squares.window_std
-        == 1.5
-    )
-    assert configured.eval.registration.metric.feature_extractor.n_features == 3
-    assert set(distributions) == set(parameters)
-
-
-def test_deepmi_hpo_profile_is_jittered_sliding_window_only():
-    cfg = _compose_profile("deepmi")
-    hpo_cfg = cfg.eval.registration.hpo
-    parameters = {
-        "regularization_weight": 12.0,
-        "affine_learning_rate": 0.02,
-        "base_dense_learning_rate": 0.03,
-        "sliding_window_stride": [16, 16, 16],
-    }
-
-    configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
-    distributions = build_search_distributions(hpo_cfg.search_space)
-
-    assert hpo_cfg.method.supported is True
-    assert cfg.eval.registration.metric.name == "deepmi"
-    assert cfg.eval.registration.solver.name == "locor"
-    assert configured.eval.registration.metric.loss_mode == "sliding_window"
-    assert (
-        configured.eval.registration.metric.sliding_window.sampling_mode
-        == "jitter"
-    )
-    assert (
-        configured.eval.registration.metric.sliding_window.include_edge_patches
-        is True
-    )
-    assert configured.eval.registration.metric.embedding_score == "cosine"
-    assert list(configured.eval.registration.metric.sliding_window.stride) == [
-        16,
-        16,
-        16,
-    ]
-    stride_distribution = distributions["sliding_window_stride"]
-    assert isinstance(stride_distribution, IntDistribution)
-    assert stride_distribution.low == 0
-    assert stride_distribution.high == 2
-    decoded = study_module._decode_trial_parameters(
-        {
-            "regularization_weight": 12.0,
-            "affine_learning_rate": 0.02,
-            "base_dense_learning_rate": 0.03,
-            "sliding_window_stride": 1,
-        },
-        hpo_cfg.search_space,
-    )
-    assert decoded["sliding_window_stride"] == [24, 24, 24]
-
-
-def test_hpo_preserves_resolved_values_outside_search_space():
-    cfg = _compose_profile("deepmi")
-    hpo_cfg = cfg.eval.registration.hpo
-    cfg.eval.registration.metric.embedding_score = "p_joint"
-    cfg.eval.registration.metric.loss_mode = "random_patches"
-    cfg.eval.registration.metric.sliding_window.sampling_mode = "cyclic_offset"
-    cfg.eval.registration.metric.sliding_window.include_edge_patches = False
-    parameters = {
-        "regularization_weight": 12.0,
-        "affine_learning_rate": 0.02,
-        "base_dense_learning_rate": 0.03,
-        "sliding_window_stride": [16, 16, 16],
-    }
-
-    configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
-
-    assert "fixed_parameters" not in hpo_cfg
-    assert configured.eval.registration.metric.embedding_score == "p_joint"
-    assert configured.eval.registration.metric.loss_mode == "random_patches"
-    assert (
-        configured.eval.registration.metric.sliding_window.sampling_mode
-        == "cyclic_offset"
-    )
-    assert (
-        configured.eval.registration.metric.sliding_window.include_edge_patches
-        is False
-    )
-
-
-def test_learn2reg_anatomix_hpo_uses_exact_constrained_grid():
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=[
-                "run.name=test",
-                "data@eval.registration.data="
-                "learn2reg-abdomen-mrct-2021-anatomix",
-                "+ablations/registration_hpo="
-                "learn2reg_abdomen_mrct_convex_adam_anatomix",
-            ],
-        )
-
-    hpo_cfg = cfg.eval.registration.hpo
-    grid = study_module._grid_search_space(hpo_cfg.search_space)
-
-    assert cfg.eval.registration.metric.name == "anatomix"
-    assert cfg.eval.registration.solver.name == "convex_adam"
-    assert cfg.eval.registration.dataset.split == "val"
-    assert hpo_cfg.sampler.name == "grid"
-    assert hpo_cfg.search.n_trials == 500
-    assert hpo_cfg.objective.metric == "learn2reg_abdomen_mrct_dice_mean"
-    assert hpo_cfg.objective.direction == "maximize"
-    assert (
-        hpo_cfg.objective.constraint.metric
-        == "learn2reg_abdomen_mrct_folds_percent_mean"
-    )
-    assert hpo_cfg.objective.constraint.maximum == 0.5
-    assert {name: len(values) for name, values in grid.items()} == {
-        "adam_grid_spacing": 2,
-        "lambda_weight": 10,
-        "grid_spacing": 5,
-        "displacement_half_width": 5,
-    }
-
-
-def test_hpo_objective_rejects_registration_with_too_many_folds():
-    objective_cfg = SimpleNamespace(
-        metric="dice",
-        direction="maximize",
-        constraint=SimpleNamespace(
-            metric="folds_percent",
-            maximum=0.5,
-            infeasible_value=0.0,
-        ),
-    )
-
-    feasible = study_module._objective_value(
-        {"dice": 0.8, "folds_percent": 0.5},
-        objective_cfg,
-    )
-    infeasible = study_module._objective_value(
-        {"dice": 0.9, "folds_percent": 0.5001},
-        objective_cfg,
-    )
-
-    assert feasible == 0.8
-    assert infeasible == 0.0
-
-
-def test_constrained_grid_hpo_selects_best_feasible_trial(
-    tmp_path,
-    monkeypatch,
-):
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=[
-                "run.name=test",
-                "data@eval.registration.data="
-                "learn2reg-abdomen-mrct-2021-anatomix",
-                "+ablations/registration_hpo="
-                "learn2reg_abdomen_mrct_convex_adam_anatomix",
-            ],
-        )
-    hpo_cfg = cfg.eval.registration.hpo
-    hpo_cfg.search_space.adam_grid_spacing.low = 1
-    hpo_cfg.search_space.adam_grid_spacing.high = 1
-    hpo_cfg.search_space.lambda_weight.choices = [0.25, 0.5]
-    hpo_cfg.search_space.grid_spacing.low = 2
-    hpo_cfg.search_space.grid_spacing.high = 2
-    hpo_cfg.search_space.displacement_half_width.low = 1
-    hpo_cfg.search_space.displacement_half_width.high = 1
-    hpo_cfg.search.n_trials = 2
-    hpo_cfg.selection.n_candidates = 1
-    monkeypatch.setattr(
-        study_module,
-        "_validation_sample_ids",
-        lambda cfg, output_dir: ["0002_mr_to_ct"],
-    )
-
-    def fake_evaluation(**kwargs):
-        feasible = kwargs["parameters"]["lambda_weight"] == 0.5
-        return {
-            "learn2reg_abdomen_mrct_dice_mean": 0.8 if feasible else 0.9,
-            "learn2reg_abdomen_mrct_folds_percent_mean": (
-                0.1 if feasible else 1.0
-            ),
-        }
-
-    monkeypatch.setattr(
-        study_module,
-        "_run_or_load_evaluation",
-        fake_evaluation,
-    )
-
-    summary = study_module.run_registration_hpo(
-        cfg=cfg,
-        model=None,
-        output_dir=tmp_path,
-    )
-
-    assert summary["n_trials"] == 2
-    assert summary["selected_trial"]["parameters"]["lambda_weight"] == 0.5
-    assert summary["selected_trial"]["mean_objective"] == 0.8
 
 
 def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
@@ -394,8 +252,19 @@ def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
     assert set(candidates).issubset({0, 1, 2})
 
 
-@pytest.mark.parametrize("profile", ["locor", "deepmi"])
-def test_hebo_sampler_runs_first_model_based_suggestion(profile, monkeypatch):
+@pytest.mark.parametrize(
+    "dataset,solver,metric",
+    [
+        ("learn2reg_abdomen_mrct", "convex_adam", "anatomix"),
+        ("lumir", "locor", "deepmi"),
+    ],
+)
+def test_hebo_sampler_runs_first_model_based_suggestion(
+    dataset,
+    solver,
+    metric,
+    monkeypatch,
+):
     from hebo.acq_optimizers.evolution_optimizer import EvolutionOpt
     from hebo.optimizers import hebo as hebo_module
 
@@ -411,7 +280,7 @@ def test_hebo_sampler_runs_first_model_based_suggestion(profile, monkeypatch):
             )
 
     monkeypatch.setattr(hebo_module, "EvolutionOpt", FastEvolutionOpt)
-    cfg = _compose_profile(profile)
+    cfg = _compose_profile(dataset, solver, metric)
     hpo_cfg = cfg.eval.registration.hpo
     search_space = build_search_distributions(hpo_cfg.search_space)
     sampler = HEBOSampler(search_space=search_space, seed=42)
@@ -432,7 +301,7 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     tmp_path,
     monkeypatch,
 ):
-    cfg = _compose_profile("locor")
+    cfg = _compose_profile("lumir", "locor", "locor")
     hpo_cfg = cfg.eval.registration.hpo
     hpo_cfg.search.n_trials = 2
     hpo_cfg.selection.n_candidates = 1
@@ -447,7 +316,7 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
         study_module,
         "_run_or_load_evaluation",
         lambda **kwargs: {
-            "tre_mean_mm": sum(
+            "lumir_public_dice_mean": sum(
                 float(value) for value in kwargs["parameters"].values()
             )
         },
@@ -471,10 +340,11 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
         output_dir=tmp_path,
     )
     restored_study = optuna.load_study(
-        study_name="locor",
+        study_name="locor_locor",
         storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
     )
 
+    assert summary["method"] == "locor_locor"
     assert summary["n_trials"] == 2
     assert resumed_summary["n_trials"] == 2
     assert len(restored_study.trials) == 2

@@ -2,33 +2,37 @@
 
 defaults:
   - /eval/registration/hpo: default
-  - _self_
-  - override /eval/registration/hpo/search_space: convex_adam
+  - override /data@eval.registration.data: learn2reg-abdomen-mrct-2021
+  - override /eval/registration/hpo/search_space: convex_adam_deepmi
   - override /eval/registration/metric: deepmi
   - override /eval/registration/solver: convex_adam
+  - _self_
 
 eval:
   registration:
+    data:
+      metadata:
+        filename: dataset_metadata_fold_0.json
     hpo:
       objective:
         metric: learn2reg_abdomen_mrct_dice_mean
         direction: maximize
-        constraint:
-          metric: learn2reg_abdomen_mrct_folds_percent_mean
-          maximum: 0.5
-          infeasible_value: 0.0
-      sampler:
-        name: grid
-      search:
-        # use the identical Anatomix solver grid for a controlled metric ablation.
-        n_trials: 500
-      selection:
-        n_candidates: 5
-        posterior_repeats: 1
-        repeat_seeds: [1001]
+        constraint: null
+      search_space:
+        # zero_outside_mask below follows this sample, leaving only the coherent
+        # states (unmasked,false) and (ROI-masked,true).
+        use_masks:
+          path: eval.registration.solver.use_masks
+          distribution: categorical
+          choices: [false, true]
     dataset:
       split: val
       n_samples: null
       sample_ids: null
+    metric:
+      # Prevent both undefined mixed mask policies without conditional-HPO code.
+      zero_outside_mask: ${eval.registration.solver.use_masks}
+    solver:
+      use_masks: false
     visualization:
       max_samples: 0
