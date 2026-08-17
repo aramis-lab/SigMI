@@ -15,10 +15,11 @@ def create_registration_folds(
     source_split,
     n_folds,
     excluded_categories,
+    max_folds=None,
 ):
     """create category-aware strided folds beside registration metadata.
 
-    each fold validates on one stride and tests on its complement.
+    each generated fold validates on one stride and tests on its complement.
     """
     metadata_path = Path(metadata_path)
     metadata = json.loads(metadata_path.read_text())
@@ -26,6 +27,10 @@ def create_registration_folds(
     excluded_categories = set(excluded_categories)
 
     assert n_folds > 1
+    if max_folds is None:
+        max_folds = n_folds
+    assert 0 < max_folds <= n_folds
+
     assert source_pairs
     assert all("category" in pair for pair in source_pairs)
     assert all("sample_id" in pair for pair in source_pairs)
@@ -53,7 +58,7 @@ def create_registration_folds(
     }
     source_hash = _source_sha256(metadata_path)
     output_paths = []
-    for fold_index in range(n_folds):
+    for fold_index in range(max_folds):
         validation_pairs_by_category = {
             category: pairs[fold_index::n_folds]
             for category, pairs in included_pairs_by_category.items()
@@ -94,6 +99,7 @@ def create_registration_folds(
         fold_metadata["registration_fold"] = {
             "index": fold_index,
             "n_folds": n_folds,
+            "n_generated_folds": max_folds,
             "method": "category_aware_stride",
             "source_file": metadata_path.name,
             "source_sha256": source_hash,
@@ -131,6 +137,12 @@ def main():
     parser.add_argument("--source-split", required=True)
     parser.add_argument("--n-folds", type=int, required=True)
     parser.add_argument(
+        "--max-folds",
+        type=int,
+        default=None,
+        help="write only the first N folds while retaining the n-fold stride",
+    )
+    parser.add_argument(
         "--exclude-category",
         action="append",
         default=[],
@@ -143,6 +155,7 @@ def main():
         source_split=args.source_split,
         n_folds=args.n_folds,
         excluded_categories=args.excluded_categories,
+        max_folds=args.max_folds,
     )
     print(f"Wrote {len(output_paths)} folds beside {args.metadata}")
     for output_path in output_paths:

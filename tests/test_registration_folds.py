@@ -106,3 +106,58 @@ def test_create_registration_folds_uses_category_strides_and_complements(
 
     assert set(all_validation_ids) == eligible_ids
     assert len(all_validation_ids) == len(eligible_ids)
+
+
+def test_create_registration_folds_limits_outputs_without_changing_stride(
+    tmp_path,
+):
+    source_pairs = [
+        _pair(f"{category}{index}", category)
+        for index in range(9)
+        for category in ("a", "b", "c")
+    ]
+    metadata = {
+        "source": {"name": "synthetic"},
+        "categories": {},
+        "registration_pairs": {
+            "train": [],
+            "val": [],
+            "test": source_pairs,
+        },
+    }
+    metadata_path = tmp_path / "dataset_metadata.json"
+    metadata_path.write_text(json.dumps(metadata))
+
+    output_paths = create_registration_folds(
+        metadata_path=metadata_path,
+        source_split="test",
+        n_folds=9,
+        excluded_categories=[],
+        max_folds=4,
+    )
+
+    assert output_paths == [
+        tmp_path / f"dataset_metadata_fold_{fold_index}.json"
+        for fold_index in range(4)
+    ]
+    for fold_index, output_path in enumerate(output_paths):
+        fold = json.loads(output_path.read_text())
+        validation_pairs = fold["registration_pairs"]["val"]
+        test_pairs = fold["registration_pairs"]["test"]
+        validation_ids_by_category = fold["registration_fold"][
+            "validation_sample_ids_by_category"
+        ]
+
+        assert len(validation_pairs) == 3
+        assert len(test_pairs) == 24
+        assert validation_ids_by_category == {
+            "a": [f"a{fold_index}"],
+            "b": [f"b{fold_index}"],
+            "c": [f"c{fold_index}"],
+        }
+        assert fold["registration_fold"]["n_folds"] == 9
+        assert fold["registration_fold"]["n_generated_folds"] == 4
+        assert fold["registration_fold"]["stride"] == {
+            "start": fold_index,
+            "step": 9,
+        }
