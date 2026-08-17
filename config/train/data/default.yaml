@@ -105,12 +105,11 @@ patch_size: [32, 32, 32]
 train_aug:
   non_spatial_sampling: independent # shared | independent (augment contrasts independently or not)
   masking:
-    # prob: 0.30
-    prob: 0.0
+    prob: 0.3
     scenario_probabilities:
-      same_both: 0.3333333333333333
-      one: 0.3333333333333333
-      different_both: 0.3333333333333333
+      same_both: 0.0
+      one: 0.0
+      different_both: 1.0
     fill_value: 0.0
     minimum_intersection_fraction: 0.25
     max_resample_attempts: 16
