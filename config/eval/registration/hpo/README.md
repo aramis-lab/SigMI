@@ -34,14 +34,16 @@ subset.
 
 ## ConvexAdam solver space
 
-This five-parameter block is identical for all three ConvexAdam metric profiles.
+This five-parameter block is shared by the three ConvexAdam metric profiles,
+except that DeepMI uses narrower convex-grid ranges because it enumerates every
+displacement candidate instead of constructing the cost volume vectorially.
 
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |
 | `adam_grid_spacing` | integer uniform `[1,2]` | Anatomix Appendix A.2 endpoints. It controls tensor-grid resolution and therefore cannot be meaningfully continuous. |
 | `lambda_weight` | log-uniform `[0.1,10]` | Anatomix searches discrete values `0.25..2.5`. We make the trade-off continuous and broaden it equally for all metrics because their similarity losses have different scales. |
-| `grid_spacing` | integer uniform `[2,6]` | Anatomix Appendix A.2 exact integer range. It is a sampling/indexing stride, so non-integers are undefined. |
-| `displacement_half_width` | integer uniform `[1,5]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets. |
+| `grid_spacing` | integer uniform `[2,6]`; DeepMI `[4,6]` | Anatomix Appendix A.2 exact integer range. It is a sampling/indexing stride, so non-integers are undefined. DeepMI excludes 2 and 3 because profiling showed that their dense convex grids dominate runtime. |
+| `displacement_half_width` | integer uniform `[1,5]`; DeepMI `[1,4]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets. DeepMI excludes 5 because its enumerated candidate count would rise to 1,331 per grid point. |
 | `deformation_learning_rate` | log-uniform `[0.1,2]` | Upstream Anatomix fixes Adam to `1.0` and marks it as a future hyperparameter. The range contains that reference and accommodates metric differences without the implausibly large control-grid steps produced by `10.0`. |
 
 Both coupled-convex initialization and Adam refinement use the selected primary

@@ -88,6 +88,9 @@ def _expected_search_space(dataset, solver, metric):
         if solver == "convex_adam"
         else LOCOR_SOLVER_SPACE
     )
+    if solver == "convex_adam" and metric == "deepmi":
+        expected["grid_spacing"] = ("int", 4, 6, False)
+        expected["displacement_half_width"] = ("int", 1, 4, False)
     if metric == "locor":
         expected.update(LOCOR_METRIC_SPACE)
         if solver == "convex_adam":

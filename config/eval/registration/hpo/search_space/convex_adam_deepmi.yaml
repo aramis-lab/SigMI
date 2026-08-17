@@ -17,19 +17,23 @@ search_space:
     low: 1.0e-1
     high: 1.0e1
     log: true
-  # Exact Anatomix Appendix A.2 integer range; it is a spatial indexing stride.
+  # DeepMI exception to the shared Anatomix [2,6] range: DeepMI enumerates every
+  # displacement candidate, so grid spacings 2 and 3 made the convex stage
+  # dominate runtime. Keeping [4,6] retains upstream ConvexAdam's default 6.
   grid_spacing:
     path: eval.registration.solver.grid_spacing
     distribution: int
-    low: 2
+    low: 4
     high: 6
     log: false
-  # Exact Anatomix Appendix A.2 integer displacement-radius range.
+  # DeepMI exception to the shared Anatomix [1,5] range: candidate count scales
+  # as (2 * half_width + 1)^3, and half-width 5 creates 1331 DeepMI evaluations
+  # per convex-grid point. Capping at 4 retains ConvexAdam's default setting.
   displacement_half_width:
     path: eval.registration.solver.displacement_half_width
     distribution: int
     low: 1
-    high: 5
+    high: 4
     log: false
   # Upstream Anatomix fixes 1.0. Searching 0.1..2.0 accommodates the DeepMI
   # objective without allowing implausibly large control-grid steps.
