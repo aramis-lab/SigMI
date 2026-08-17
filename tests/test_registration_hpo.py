@@ -18,6 +18,7 @@ from eval.registration.hpo.study import (
     apply_hpo_parameters,
     build_search_distributions,
 )
+from eval.registration.exceptions import EmptyRegistrationOverlapError
 
 
 CONFIG_DIR = Path(__file__).parents[1] / "config"
@@ -354,3 +355,54 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     assert (tmp_path / "study.sqlite3").exists()
     assert (tmp_path / "study_summary.json").exists()
     assert (tmp_path / "selected_overrides.yaml").exists()
+
+
+def test_registration_hpo_continues_until_target_after_empty_mask_trial(
+    tmp_path,
+    monkeypatch,
+):
+    cfg = _compose_profile("lumir", "locor", "locor")
+    cfg.eval.registration.hpo.search.n_trials = 2
+    cfg.eval.registration.hpo.selection.n_candidates = 1
+    cfg.eval.registration.hpo.selection.posterior_repeats = 1
+    cfg.eval.registration.hpo.selection.repeat_seeds = [11]
+    monkeypatch.setattr(
+        study_module,
+        "_validation_sample_ids",
+        lambda cfg, output_dir: ["case_a"],
+    )
+
+    def evaluate(**kwargs):
+        if kwargs["output_dir"].name == "trial_0":
+            raise EmptyRegistrationOverlapError("no overlap")
+        return {
+            "lumir_public_dice_mean": sum(
+                float(value) for value in kwargs["parameters"].values()
+            )
+        }
+
+    monkeypatch.setattr(study_module, "_run_or_load_evaluation", evaluate)
+    monkeypatch.setattr(
+        study_module,
+        "best_posterior_trial_numbers",
+        lambda study, sampler, n_candidates, repeats: [
+            study.best_trial.number
+        ],
+    )
+
+    study_module.run_registration_hpo(
+        cfg=cfg,
+        model=None,
+        output_dir=tmp_path,
+    )
+    restored_study = optuna.load_study(
+        study_name="locor_locor",
+        storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
+    )
+
+    assert [trial.state for trial in restored_study.trials].count(
+        optuna.trial.TrialState.FAIL
+    ) == 1
+    assert [trial.state for trial in restored_study.trials].count(
+        optuna.trial.TrialState.COMPLETE
+    ) == 2

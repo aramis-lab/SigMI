@@ -13,6 +13,7 @@ import torch
 import torch.nn as nn
 
 from eval.registration.metrics.anatomix import AnatomixMetric
+from eval.registration.metrics.cost_volume import enumerate_cost_volume
 from eval.registration.metrics.deepmi import DeepMIMetric
 from eval.registration.metrics.interface import (
     RegistrationMetric,
@@ -956,6 +957,44 @@ def test_deepmi_cost_volume_matches_upstream_candidate_axis_order():
 
     assert costs.shape == (2, 4, 4, 4)
     assert costs[1, :, :, :-1].mean() < costs[0, :, :, :-1].mean()
+
+
+def test_cost_volume_rounds_only_numerically_integral_displacements():
+    displacements = []
+
+    def local_costs(**kwargs):
+        displacements.append(kwargs["displacement"])
+        return torch.tensor(0.0)
+
+    enumerate_cost_volume(
+        local_costs=local_costs,
+        direction_index=0,
+        fixed=None,
+        moving=None,
+        displacement_mesh=torch.tensor(
+            [
+                [1.99999988],
+                [-0.99999994],
+                [-7.4505806e-8],
+            ]
+        ),
+        sampling_spacing=4,
+    )
+
+    assert displacements == [(-8, 4, 0)]
+
+    with pytest.raises(
+        AssertionError,
+        match="displacement candidates must be numerically integral",
+    ):
+        enumerate_cost_volume(
+            local_costs=local_costs,
+            direction_index=0,
+            fixed=None,
+            moving=None,
+            displacement_mesh=torch.tensor([[1.1], [0.0], [0.0]]),
+            sampling_spacing=4,
+        )
 
 
 def test_deepmi_local_costs_cache_fixed_embeddings_and_batch_candidates():

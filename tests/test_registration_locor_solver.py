@@ -1,11 +1,16 @@
 from omegaconf import OmegaConf
+import pytest
 import torch
 
 from data.registration_transforms import identity_affine
 from eval.registration.mapping_utils import registration_sample_mapping
 from eval.registration.metrics.locor import LocorMetric
 from eval.registration.metrics.ssd import SSDMetric
-from eval.registration.solvers.locor import LocorSolver
+from eval.registration.exceptions import EmptyRegistrationOverlapError
+from eval.registration.solvers.locor import (
+    LocorSolver,
+    _require_nonempty_stage_mask,
+)
 
 
 def _metric_cfg():
@@ -72,6 +77,19 @@ def _ssd_cfg():
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
     )
+
+
+def test_empty_stage_masks_raise_project_specific_overlap_error():
+    _require_nonempty_stage_mask(torch.ones(2, 2, 2, dtype=torch.bool), "fixed image")
+
+    with pytest.raises(
+        EmptyRegistrationOverlapError,
+        match="warped moving image has no valid voxels",
+    ):
+        _require_nonempty_stage_mask(
+            torch.zeros(2, 2, 2, dtype=torch.bool),
+            "warped moving image",
+        )
 
 
 class VisualizationRecordingSSDMetric(SSDMetric):

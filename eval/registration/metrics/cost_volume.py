@@ -13,15 +13,15 @@ def enumerate_cost_volume(
     costs = []
     with torch.no_grad():
         for mesh_displacement in displacement_mesh.reshape(3, -1).transpose(0, 1):
+            rounded_mesh_displacement = mesh_displacement.round()
+            assert torch.allclose(
+                mesh_displacement,
+                rounded_mesh_displacement,
+                rtol=0.0,
+                atol=1.0e-5,
+            ), "cost-volume displacement candidates must be numerically integral"
             integer_mesh_displacement = tuple(
-                int(value.item()) for value in mesh_displacement
-            )
-            assert all(
-                float(value.item()) == integer_value
-                for value, integer_value in zip(
-                    mesh_displacement,
-                    integer_mesh_displacement,
-                )
+                int(value.item()) for value in rounded_mesh_displacement
             )
             moving_displacement = tuple(
                 -value * sampling_spacing for value in integer_mesh_displacement

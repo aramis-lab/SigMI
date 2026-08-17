@@ -24,6 +24,7 @@ from tqdm import tqdm
 from eval.registration.artifact_utils import (
     maybe_create_metric_stage_visualization_dir,
 )
+from eval.registration.exceptions import EmptyRegistrationOverlapError
 from eval.registration.mapping_utils import (
     inner_grid_coordinate_system,
     moving_voxel_displacement,
@@ -84,6 +85,14 @@ def _active_direction_items(
     return direction_items
 
 
+def _require_nonempty_stage_mask(mask, description):
+    """reject a registration stage with no valid spatial support."""
+    if not bool(mask.any()):
+        raise EmptyRegistrationOverlapError(
+            f"{description} has no valid voxels in the current stage coordinates"
+        )
+
+
 def _initialize_metric_registration_stage(
     initial_deformations,
     fixed,
@@ -131,18 +140,20 @@ def _initialize_metric_registration_stage(
             reference=Center(),
             spatial_shape=OriginalFOV(fitting_method="ceil"),
         )
+        fixed_stage_mask = fixed_stage.sample_to(
+            fixed_coordinate_system
+        ).generate_mask()[0, 0]
+        warped_moving_mask = warped_moving.sample_to(
+            fixed_coordinate_system
+        ).generate_mask()[0, 0]
+        _require_nonempty_stage_mask(fixed_stage_mask, "fixed image")
+        if stage_cfg.sampling_coordinates_padding is not None:
+            _require_nonempty_stage_mask(warped_moving_mask, "warped moving image")
         fixed_coordinate_system = optimal_coordinates(
             masks_and_paddings=[
+                (fixed_stage_mask, 0),
                 (
-                    fixed_stage.sample_to(
-                        fixed_coordinate_system
-                    ).generate_mask()[0, 0],
-                    0,
-                ),
-                (
-                    warped_moving.sample_to(
-                        fixed_coordinate_system
-                    ).generate_mask()[0, 0],
+                    warped_moving_mask,
                     stage_cfg.sampling_coordinates_padding,
                 ),
             ],

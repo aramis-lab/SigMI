@@ -15,6 +15,7 @@ from optuna.trial import TrialState
 
 from eval.registration.datasets import RegistrationDataset
 from eval.registration.evaluator import run_registration_eval
+from eval.registration.exceptions import EmptyRegistrationOverlapError
 from eval.registration.hpo.candidate_selection import (
     best_posterior_trial_numbers,
 )
@@ -418,9 +419,13 @@ def run_registration_hpo(cfg, model, output_dir):
         )
         return value
 
-    remaining_trials = target_trials - len(completed_trials)
-    if remaining_trials > 0:
-        study.optimize(objective, n_trials=remaining_trials)
+    while len(_completed_trial_map(study)) < target_trials:
+        remaining_trials = target_trials - len(_completed_trial_map(study))
+        study.optimize(
+            objective,
+            n_trials=remaining_trials,
+            catch=(EmptyRegistrationOverlapError,),
+        )
 
     selected, candidates = _select_candidate(
         cfg=cfg,
