@@ -27,6 +27,7 @@ class MINDSSCMetric(RegistrationMetric):
         self.mask_erosion_kernel_size = int(metric_cfg.mask.erosion_kernel_size)
         self.mask_erosion_threshold = float(metric_cfg.mask.erosion_threshold)
         self.mask_downsample_factor = int(metric_cfg.mask.downsample_factor)
+        self.preprocess_spatial_multiple = self.mask_downsample_factor
         validate_spatial_feature_ssd_config(metric_cfg.local_cost)
 
     def preprocess(

@@ -7,6 +7,7 @@ class RegistrationMetric(ABC):
     name: str
     is_symmetric: bool
     channel_mode: str
+    preprocess_spatial_multiple: int = 1
 
     @abstractmethod
     def preprocess(

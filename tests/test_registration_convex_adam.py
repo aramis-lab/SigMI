@@ -570,6 +570,7 @@ def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
     moving = torch.roll(fixed, shifts=1, dims=4)
     registration_cfg = _solver_registration_cfg(n_iterations=1)
     registration_cfg.solver.grid_spacing = 3
+    registration_cfg.solver.adam_grid_spacing = 1
 
     solution = ConvexAdamSolver(
         registration_cfg=registration_cfg,

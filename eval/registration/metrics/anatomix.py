@@ -47,6 +47,7 @@ class AnatomixMetric(RegistrationMetric):
         )
         self.mask_erosion_threshold = float(metric_cfg.mind.mask.erosion_threshold)
         self.mask_downsample_factor = int(metric_cfg.mind.mask.downsample_factor)
+        self.preprocess_spatial_multiple = self.mask_downsample_factor
         self.loss_scale = float(metric_cfg.loss_scale)
         self.feature_scale = float(metric_cfg.feature_scale)
         self.roi_size = tuple(int(value) for value in metric_cfg.sliding_window.roi_size)

@@ -316,11 +316,20 @@ class ConvexAdamSolver(RegistrationSolver):
         use_masks = bool(solver_cfg.use_masks) and sample["fixed_mask"] is not None
         fixed_nifti_affine = sample["fixed_nifti_affine"]
         moving_nifti_affine = sample["moving_nifti_affine"]
+        preprocess_spatial_multiple = lcm(
+            int(metric.preprocess_spatial_multiple),
+            (
+                1
+                if self.convex_stage_metric is None
+                else int(self.convex_stage_metric.preprocess_spatial_multiple)
+            ),
+        )
         sample, padding = _pad_registration_sample(
             sample,
             lcm(
                 int(solver_cfg.grid_spacing),
                 int(solver_cfg.adam_grid_spacing),
+                preprocess_spatial_multiple,
             ),
         )
         fixed_mapping = registration_sample_mapping(
