@@ -1,0 +1,6 @@
+# @package _global_
+
+defaults:
+  - override /data@train.data: synthetic-85-5-10
+  - override /data@train.extensive_validation.registration.data: synthetic-85-5-10
+  - override /data@train.extensive_validation.controlled_deformation.data: synthetic-85-5-10
