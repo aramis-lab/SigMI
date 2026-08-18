@@ -35,8 +35,11 @@ subset.
 ## ConvexAdam solver space
 
 This five-parameter block is shared by the three ConvexAdam metric profiles,
-except that DeepMI uses narrower convex-grid ranges because it enumerates every
-displacement candidate instead of constructing the cost volume vectorially.
+except that DeepMI uses narrower convex-grid ranges because its neural patch
+lattice and final cost volume still scale with every candidate-control-point
+pair. DeepMI encodes every unique patch center once and constructs candidate
+costs from embedding-lattice slices, but the coupled-convex stage still consumes
+the complete discrete cost volume.
 
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |

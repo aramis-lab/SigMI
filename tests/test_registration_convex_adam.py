@@ -17,6 +17,7 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
     inverse_consistency,
 )
 from eval.registration.metrics.anatomix import AnatomixMetric, _minmax
+from eval.registration.metrics.cost_volume import enumerate_cost_volume
 from eval.registration.metrics.deepmi import DeepMIMetric
 from eval.registration.metrics.factory import build_metric
 from eval.registration.metrics.interface import (
@@ -180,6 +181,52 @@ def test_convex_adam_deepmi_dumps_convex_and_adam_stage_artifacts(tmp_path):
     adam = np.load(tmp_path / "metric_stages" / "adam" / "overlap_crop.npz")
     np.testing.assert_allclose(convex["spacing_xyz"], [1.0, 1.0, 1.0])
     np.testing.assert_allclose(adam["spacing_xyz"], [2.0, 2.0, 2.0])
+
+
+def test_deepmi_vectorized_cost_volume_preserves_full_convex_adam_solution():
+    fixed = torch.rand(
+        (1, 1, 8, 8, 8),
+        generator=torch.Generator().manual_seed(74),
+    )
+    moving = torch.roll(fixed, shifts=(1, -1), dims=(2, 4))
+    registration_cfg = _solver_registration_cfg(n_iterations=3)
+    registration_cfg.solver.use_masks = False
+    registration_cfg.visualization.step_indices = []
+    vectorized = ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=None,
+    ).register(
+        metric=DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
+        sample=_sample(fixed, moving),
+        sample_dir=None,
+    )
+    enumerated = ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=None,
+    ).register(
+        metric=EnumeratingDeepMIMetric(
+            _deepmi_cfg(),
+            MeanEnergyEmbeddingModel(),
+        ),
+        sample=_sample(fixed, moving),
+        sample_dir=None,
+    )
+
+    torch.testing.assert_close(
+        vectorized["displacement"],
+        enumerated["displacement"],
+        rtol=0.0,
+        atol=0.0,
+    )
+    torch.testing.assert_close(
+        vectorized["warped_moving"],
+        enumerated["warped_moving"],
+        rtol=0.0,
+        atol=0.0,
+    )
+    assert vectorized["history"] == enumerated["history"]
 
 
 def _sample(fixed, moving):
@@ -354,6 +401,27 @@ class MeanEnergyEmbeddingModel(torch.nn.Module):
     def encode_multiple(self, images):
         embeddings = self.encode(torch.cat(images, dim=0))
         return embeddings.split(images[0].shape[0], dim=0)
+
+
+class EnumeratingDeepMIMetric(DeepMIMetric):
+    """retain the pre-vectorization cost volume as a solver-level oracle."""
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        return enumerate_cost_volume(
+            local_costs=self.local_costs,
+            direction_index=direction_index,
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
 
 
 def _deepmi_cfg():

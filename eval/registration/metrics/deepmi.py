@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.metrics.cost_volume import (
     enumerate_cost_volume,
+    integer_displacement_candidates,
 )
 from eval.registration.metrics.deepmi_visualization import (
     save_deepmi_patch_pairs,
@@ -68,6 +69,58 @@ def _displaced_patch_slices(patch_slices, displacement):
     ]
 
 
+def _regular_patch_grid_view(
+    image,
+    patch_size,
+    sampling_spacing,
+    lattice_bounds,
+):
+    """expose one padded regular patch lattice without copying every patch."""
+    assert image.ndim == 5 and image.shape[0] == 1
+    assert len(patch_size) == len(lattice_bounds) == 3
+    padding = []
+    crop_slices = []
+    lattice_shape = []
+    for spatial_size, patch_size_value, (first_index, last_index) in zip(
+        image.shape[2:],
+        patch_size,
+        lattice_bounds,
+    ):
+        assert first_index <= last_index
+        first_start = (
+            sampling_spacing // 2
+            - patch_size_value // 2
+            + first_index * sampling_spacing
+        )
+        last_start = (
+            sampling_spacing // 2
+            - patch_size_value // 2
+            + last_index * sampling_spacing
+        )
+        pad_before = max(0, -first_start)
+        pad_after = max(0, last_start + patch_size_value - spatial_size)
+        padding.append((pad_before, pad_after))
+        crop_slices.append(
+            slice(
+                first_start + pad_before,
+                last_start + patch_size_value + pad_before,
+            )
+        )
+        lattice_shape.append(last_index - first_index + 1)
+    flat_padding = tuple(value for pair in reversed(padding) for value in pair)
+    padded = F.pad(image, flat_padding, value=0)
+    patch_view = padded[(slice(None), slice(None), *crop_slices)]
+    for axis, patch_size_value in enumerate(patch_size, start=2):
+        patch_view = patch_view.unfold(
+            axis,
+            patch_size_value,
+            sampling_spacing,
+        )
+    assert tuple(patch_view.shape[2:5]) == tuple(lattice_shape)
+    assert tuple(patch_view.shape[5:]) == tuple(patch_size)
+    return patch_view, tuple(lattice_shape)
+
+
 class DeepMIMetric(RegistrationMetric):
     name = "deepmi"
 
@@ -120,6 +173,14 @@ class DeepMIMetric(RegistrationMetric):
         displacement_mesh,
         sampling_spacing,
     ):
+        if self.model.architecture in EMBEDDING_ARCHITECTURES:
+            return self._embedding_cost_volume(
+                direction_index=direction_index,
+                fixed=fixed,
+                moving=moving,
+                displacement_mesh=displacement_mesh,
+                sampling_spacing=sampling_spacing,
+            )
         return enumerate_cost_volume(
             local_costs=self.local_costs,
             direction_index=direction_index,
@@ -128,6 +189,131 @@ class DeepMIMetric(RegistrationMetric):
             displacement_mesh=displacement_mesh,
             sampling_spacing=sampling_spacing,
         )
+
+    def _embedding_cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        """encode regular lattices once, then slice all displacement costs."""
+        fixed_values = mapping_values(fixed)
+        moving_values = mapping_values(moving)
+        assert fixed_values.shape == moving_values.shape
+        assert fixed_values.ndim == 5 and fixed_values.shape[0] == 1
+        assert sampling_spacing > 0
+        spatial_shape = tuple(int(value) for value in fixed_values.shape[2:])
+        assert all(size % sampling_spacing == 0 for size in spatial_shape)
+        control_shape = tuple(size // sampling_spacing for size in spatial_shape)
+        patch_size = tuple(int(value) for value in self.metric_cfg.patch_size)
+        assert len(patch_size) == 3
+        integer_candidates = integer_displacement_candidates(displacement_mesh)
+        candidate_minimum = tuple(
+            int(value) for value in integer_candidates.min(dim=0).values
+        )
+        candidate_maximum = tuple(
+            int(value) for value in integer_candidates.max(dim=0).values
+        )
+        fixed_model, moving_model = self.local_cost_images[direction_index]
+        assert fixed_model.shape == fixed_values.shape
+        assert moving_model.shape == moving_values.shape
+        fixed_embeddings = self._regular_patch_embedding_lattice(
+            image=fixed_model,
+            patch_size=patch_size,
+            sampling_spacing=sampling_spacing,
+            lattice_bounds=tuple((0, size - 1) for size in control_shape),
+        )
+        moving_embeddings = self._regular_patch_embedding_lattice(
+            image=moving_model,
+            patch_size=patch_size,
+            sampling_spacing=sampling_spacing,
+            lattice_bounds=tuple(
+                (minimum, size - 1 + maximum)
+                for minimum, maximum, size in zip(
+                    candidate_minimum,
+                    candidate_maximum,
+                    control_shape,
+                )
+            ),
+        )
+        if self.embedding_score == "cosine":
+            fixed_embeddings = F.normalize(fixed_embeddings, dim=-1)
+            moving_embeddings = F.normalize(moving_embeddings, dim=-1)
+        costs = []
+        with torch.no_grad():
+            for candidate in integer_candidates.tolist():
+                moving_candidate = moving_embeddings[
+                    tuple(
+                        slice(
+                            offset - minimum,
+                            offset - minimum + size,
+                        )
+                        for offset, minimum, size in zip(
+                            candidate,
+                            candidate_minimum,
+                            control_shape,
+                        )
+                    )
+                ]
+                if self.embedding_score == "cosine":
+                    candidate_costs = -(
+                        fixed_embeddings * moving_candidate
+                    ).sum(dim=-1)
+                else:
+                    candidate_costs = self._embedding_costs(
+                        fixed_emb=fixed_embeddings.reshape(
+                            -1,
+                            fixed_embeddings.shape[-1],
+                        ),
+                        moving_emb=moving_candidate.reshape(
+                            -1,
+                            moving_candidate.shape[-1],
+                        ),
+                    ).reshape(control_shape)
+                costs.append(candidate_costs)
+        return torch.stack(costs)
+
+    def _regular_patch_embedding_lattice(
+        self,
+        image,
+        patch_size,
+        sampling_spacing,
+        lattice_bounds,
+    ):
+        """encode one regular patch lattice in bounded contiguous batches."""
+        patch_view, lattice_shape = _regular_patch_grid_view(
+            image=image,
+            patch_size=patch_size,
+            sampling_spacing=sampling_spacing,
+            lattice_bounds=lattice_bounds,
+        )
+        batch_size = int(self.metric_cfg.patch_batch_size)
+        assert batch_size > 0
+        n_patches = prod(lattice_shape)
+        embeddings = []
+        with torch.no_grad():
+            for start in range(0, n_patches, batch_size):
+                flat_indices = torch.arange(
+                    start,
+                    min(start + batch_size, n_patches),
+                    device=image.device,
+                )
+                first_indices = flat_indices // (lattice_shape[1] * lattice_shape[2])
+                remainder = flat_indices % (lattice_shape[1] * lattice_shape[2])
+                second_indices = remainder // lattice_shape[2]
+                third_indices = remainder % lattice_shape[2]
+                patch_batch = patch_view[
+                    0,
+                    :,
+                    first_indices,
+                    second_indices,
+                    third_indices,
+                ].permute(1, 0, 2, 3, 4).contiguous()
+                embeddings.append(self._embedding(patch_batch).detach())
+        embedding_values = torch.cat(embeddings, dim=0)
+        return embedding_values.reshape(*lattice_shape, embedding_values.shape[-1])
 
     def initialize_pair(self, fixed, moving):
         self.local_cost_grid_cache = {}

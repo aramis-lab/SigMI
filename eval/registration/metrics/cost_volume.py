@@ -1,6 +1,22 @@
 import torch
 
 
+def integer_displacement_candidates(displacement_mesh):
+    """validate and transfer an integer candidate lattice with one device sync."""
+    rounded_displacements = displacement_mesh.round()
+    assert torch.allclose(
+        displacement_mesh,
+        rounded_displacements,
+        rtol=0.0,
+        atol=1.0e-5,
+    ), "cost-volume displacement candidates must be numerically integral"
+    return (
+        rounded_displacements.reshape(3, -1)
+        .transpose(0, 1)
+        .to(device="cpu", dtype=torch.int64)
+    )
+
+
 def enumerate_cost_volume(
     local_costs,
     direction_index,
@@ -11,20 +27,11 @@ def enumerate_cost_volume(
 ):
     """enumerate candidates around a spatially batched local-cost function."""
     costs = []
+    integer_candidates = integer_displacement_candidates(displacement_mesh)
     with torch.no_grad():
-        for mesh_displacement in displacement_mesh.reshape(3, -1).transpose(0, 1):
-            rounded_mesh_displacement = mesh_displacement.round()
-            assert torch.allclose(
-                mesh_displacement,
-                rounded_mesh_displacement,
-                rtol=0.0,
-                atol=1.0e-5,
-            ), "cost-volume displacement candidates must be numerically integral"
-            integer_mesh_displacement = tuple(
-                int(value.item()) for value in rounded_mesh_displacement
-            )
+        for integer_candidate in integer_candidates.tolist():
             moving_displacement = tuple(
-                -value * sampling_spacing for value in integer_mesh_displacement
+                -value * sampling_spacing for value in integer_candidate
             )
             costs.append(
                 local_costs(

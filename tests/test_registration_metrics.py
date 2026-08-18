@@ -208,6 +208,45 @@ class CalibratedSiglipModel(CountingEmbeddingModel):
         return torch.sigmoid(4.0 * cosine - 1.25)
 
 
+class ConvolutionalEmbeddingModel(nn.Module):
+    architecture = "siglip"
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv3d(1, 3, kernel_size=3, padding=1)
+        with torch.no_grad():
+            self.conv.weight.copy_(
+                torch.linspace(-0.2, 0.2, self.conv.weight.numel()).reshape_as(
+                    self.conv.weight
+                )
+            )
+            self.conv.bias.copy_(torch.tensor([-0.1, 0.0, 0.1]))
+
+    def encode(self, imgs):
+        return torch.tanh(self.conv(imgs)).mean(dim=(2, 3, 4))
+
+
+class EnumeratingDeepMIMetric(DeepMIMetric):
+    """retain the pre-vectorization cost volume as a test oracle."""
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        return enumerate_cost_volume(
+            local_costs=self.local_costs,
+            direction_index=direction_index,
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
+
+
 def _mapping(values, mask=None):
     return tensor_to_mapping(
         image=values,
@@ -957,6 +996,184 @@ def test_deepmi_cost_volume_matches_upstream_candidate_axis_order():
 
     assert costs.shape == (2, 4, 4, 4)
     assert costs[1, :, :, :-1].mean() < costs[0, :, :, :-1].mean()
+
+
+@pytest.mark.parametrize("direction_index", [0, 1])
+@pytest.mark.parametrize("embedding_score", ["cosine", "p_joint"])
+@pytest.mark.parametrize(
+    ("spatial_shape", "patch_size", "sampling_spacing", "half_width"),
+    [
+        ((8, 10, 12), (2, 2, 2), 2, 1),
+        ((9, 12, 15), (4, 3, 5), 3, 2),
+        ((12, 8, 16), (5, 4, 3), 4, 1),
+    ],
+)
+def test_deepmi_vectorized_cost_volume_exactly_matches_enumeration(
+    direction_index,
+    embedding_score,
+    spatial_shape,
+    patch_size,
+    sampling_spacing,
+    half_width,
+):
+    generator = torch.Generator().manual_seed(71)
+    fixed_values = torch.rand((1, 1, *spatial_shape), generator=generator)
+    moving_values = torch.rand((1, 1, *spatial_shape), generator=generator)
+    fixed_mask = torch.ones_like(fixed_values, dtype=torch.bool)
+    moving_mask = torch.ones_like(moving_values, dtype=torch.bool)
+    fixed_mask[:, :, 0] = False
+    moving_mask[:, :, :, -1] = False
+    fixed = _mapping(fixed_values, fixed_mask)
+    moving = _mapping(moving_values, moving_mask)
+    cfg = _deepmi_sliding_window_cfg(embedding_score=embedding_score)
+    cfg.patch_size = list(patch_size)
+    cfg.patch_batch_size = 5
+    model_type = (
+        CountingEmbeddingModel
+        if embedding_score == "cosine"
+        else CalibratedSiglipModel
+    )
+    vectorized = DeepMIMetric(cfg, model=model_type())
+    enumerated = EnumeratingDeepMIMetric(cfg, model=model_type())
+    vectorized.initialize_pair(fixed, moving)
+    enumerated.initialize_pair(fixed, moving)
+    candidates = torch.tensor(
+        list(product(range(-half_width, half_width + 1), repeat=3)),
+        dtype=torch.float32,
+    ).transpose(0, 1)
+
+    vectorized_costs = vectorized.cost_volume(
+        direction_index=direction_index,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=candidates,
+        sampling_spacing=sampling_spacing,
+    )
+    enumerated_costs = enumerated.cost_volume(
+        direction_index=direction_index,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=candidates,
+        sampling_spacing=sampling_spacing,
+    )
+
+    torch.testing.assert_close(
+        vectorized_costs,
+        enumerated_costs,
+        rtol=0.0,
+        atol=0.0,
+    )
+    assert torch.equal(vectorized_costs.argmin(0), enumerated_costs.argmin(0))
+
+
+def test_deepmi_vectorized_cost_volume_preserves_sparse_candidate_order():
+    fixed_values = torch.rand(
+        (1, 1, 8, 8, 8),
+        generator=torch.Generator().manual_seed(72),
+    )
+    moving_values = torch.flip(fixed_values, dims=(2, 4))
+    fixed = _mapping(fixed_values)
+    moving = _mapping(moving_values)
+    cfg = _deepmi_sliding_window_cfg()
+    cfg.patch_size = [4, 4, 4]
+    cfg.patch_batch_size = 7
+    vectorized = DeepMIMetric(cfg, model=CountingEmbeddingModel())
+    enumerated = EnumeratingDeepMIMetric(cfg, model=CountingEmbeddingModel())
+    vectorized.initialize_pair(fixed, moving)
+    enumerated.initialize_pair(fixed, moving)
+    candidates = torch.tensor(
+        [
+            [-1.0000001, 2.0, 0.0, -2.0],
+            [2.0, -1.0, 0.0, 1.0],
+            [0.0, 1.0, -2.0, 2.0],
+        ]
+    )
+
+    actual = vectorized.cost_volume(
+        direction_index=0,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=candidates,
+        sampling_spacing=2,
+    )
+    expected = enumerated.cost_volume(
+        direction_index=0,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=candidates,
+        sampling_spacing=2,
+    )
+
+    torch.testing.assert_close(actual, expected, rtol=0.0, atol=0.0)
+
+
+@pytest.mark.parametrize("direction_index", [0, 1])
+def test_deepmi_vectorized_cost_volume_matches_nonlinear_encoder(
+    direction_index,
+):
+    generator = torch.Generator().manual_seed(76)
+    fixed_values = torch.rand((1, 1, 12, 9, 15), generator=generator)
+    moving_values = torch.rand((1, 1, 12, 9, 15), generator=generator)
+    fixed = _mapping(fixed_values)
+    moving = _mapping(moving_values)
+    cfg = _deepmi_sliding_window_cfg()
+    cfg.patch_size = [6, 5, 7]
+    cfg.patch_batch_size = 7
+    vectorized = DeepMIMetric(cfg, model=ConvolutionalEmbeddingModel())
+    enumerated = EnumeratingDeepMIMetric(
+        cfg,
+        model=ConvolutionalEmbeddingModel(),
+    )
+    vectorized.initialize_pair(fixed, moving)
+    enumerated.initialize_pair(fixed, moving)
+    candidates = torch.tensor(
+        list(product(range(-1, 2), repeat=3)),
+        dtype=torch.float32,
+    ).transpose(0, 1)
+
+    actual = vectorized.cost_volume(
+        direction_index=direction_index,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=candidates,
+        sampling_spacing=3,
+    )
+    expected = enumerated.cost_volume(
+        direction_index=direction_index,
+        fixed=fixed,
+        moving=moving,
+        displacement_mesh=candidates,
+        sampling_spacing=3,
+    )
+
+    torch.testing.assert_close(actual, expected, rtol=1.0e-6, atol=1.0e-7)
+    assert torch.equal(actual.argmin(0), expected.argmin(0))
+
+
+def test_deepmi_vectorized_cost_volume_encodes_each_lattice_center_once():
+    model = CountingEmbeddingModel()
+    metric = DeepMIMetric(_deepmi_sliding_window_cfg(), model=model)
+    values = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(73),
+    )
+    mapping = _mapping(values)
+    metric.initialize_pair(mapping, mapping)
+    candidates = torch.tensor(
+        list(product(range(-1, 2), repeat=3)),
+        dtype=torch.float32,
+    ).transpose(0, 1)
+
+    metric.cost_volume(
+        direction_index=0,
+        fixed=mapping,
+        moving=mapping,
+        displacement_mesh=candidates,
+        sampling_spacing=2,
+    )
+
+    assert sum(model.encode_batch_sizes) == 2**3 + 4**3
+    assert model.encode_batch_sizes == [4] * 18
 
 
 def test_cost_volume_rounds_only_numerically_integral_displacements():
