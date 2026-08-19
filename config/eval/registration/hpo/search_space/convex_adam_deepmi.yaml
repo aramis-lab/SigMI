@@ -10,21 +10,24 @@ search_space:
     low: 1
     high: 2
     log: false
-  # Broadened from Anatomix's 0.25..2.5 to cover metric-dependent loss scales.
+  # Shared ConvexAdam range. The completed searches favored weak diffusion
+  # regularization, so extend the lower end while retaining 1.0.
   lambda_weight:
     path: eval.registration.solver.lambda_weight
     distribution: float
-    low: 1.0e-1
-    high: 1.0e1
+    low: 1.0e-2
+    high: 1.0
     log: true
   # DeepMI exception to the shared Anatomix [2,6] range: even with unique patch
   # centers encoded once, cost-volume size scales with the dense control grid.
-  # Grid spacings 2 and 3 dominated runtime in profiling; [4,6] retains default 6.
+  # Grid spacings 2 and 3 dominated runtime in the original implementation.
+  # The vectorized cost volume makes 3 feasible, and both completed DeepMI
+  # searches selected the previous lower bound 4. Keep excluding grid 2.
   grid_spacing:
     path: eval.registration.solver.grid_spacing
     distribution: int
-    low: 4
-    high: 6
+    low: 3
+    high: 5
     log: false
   # DeepMI exception to the shared Anatomix [1,5] range: candidate count scales
   # as (2 * half_width + 1)^3, and half-width 5 creates 1331 cost-volume labels
@@ -43,3 +46,9 @@ search_space:
     low: 1.0e-1
     high: 2.0
     log: true
+  # DeepMI-only metric parameter. A zero threshold retains patches with no valid
+  # overlap, whose all-zero contents can create meaningless embedding matches.
+  minimum_mask_fraction:
+    path: eval.registration.metric.minimum_mask_fraction
+    distribution: categorical
+    choices: [0.0, 0.1, 0.25]

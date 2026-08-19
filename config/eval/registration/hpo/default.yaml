@@ -14,7 +14,7 @@ sampler:
   seed: 42
 
 search:
-  n_trials: 50
+  n_trials: 100
   seed: 1001
 
 selection:

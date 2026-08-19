@@ -24,3 +24,9 @@ search_space:
     low: 1.0e-3
     high: 1.0e-1
     log: true
+  # DeepMI-only metric parameter. A zero threshold retains patches with no valid
+  # overlap, whose all-zero contents can create meaningless embedding matches.
+  minimum_mask_fraction:
+    path: eval.registration.metric.minimum_mask_fraction
+    distribution: categorical
+    choices: [0.0, 0.1, 0.25]

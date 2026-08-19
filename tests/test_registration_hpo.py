@@ -63,7 +63,7 @@ def _parameter_signature(parameter_cfg):
 
 CONVEX_ADAM_SOLVER_SPACE = {
     "adam_grid_spacing": ("int", 1, 2, False),
-    "lambda_weight": ("float", 1.0e-1, 1.0e1, True),
+    "lambda_weight": ("float", 1.0e-2, 1.0, True),
     "grid_spacing": ("int", 2, 6, False),
     "displacement_half_width": ("int", 1, 5, False),
     "deformation_learning_rate": ("float", 1.0e-1, 2.0, True),
@@ -89,8 +89,13 @@ def _expected_search_space(dataset, solver, metric):
         else LOCOR_SOLVER_SPACE
     )
     if solver == "convex_adam" and metric == "deepmi":
-        expected["grid_spacing"] = ("int", 4, 6, False)
+        expected["grid_spacing"] = ("int", 3, 5, False)
         expected["displacement_half_width"] = ("int", 1, 4, False)
+    if metric == "deepmi":
+        expected["minimum_mask_fraction"] = (
+            "categorical",
+            (0.0, 0.1, 0.25),
+        )
     if metric == "locor":
         expected.update(LOCOR_METRIC_SPACE)
         if solver == "convex_adam":
@@ -128,7 +133,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         "dataset_metadata_fold_0.json"
     )
     assert hpo_cfg.sampler.name == "hebo"
-    assert hpo_cfg.search.n_trials == 50
+    assert hpo_cfg.search.n_trials == 100
     assert hpo_cfg.selection.n_candidates == 3
     assert hpo_cfg.selection.posterior_repeats == 50
     assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
@@ -167,7 +172,7 @@ def _low_parameters(hpo_cfg):
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "locor"))
-def test_deepmi_is_fixed_to_jittered_stride_24_and_solver_only_hpo(solver):
+def test_deepmi_keeps_stride_24_and_only_searches_patch_validity(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
     metric_cfg = cfg.eval.registration.metric
 
@@ -177,10 +182,11 @@ def test_deepmi_is_fixed_to_jittered_stride_24_and_solver_only_hpo(solver):
     assert metric_cfg.embedding_score == "cosine"
     assert list(metric_cfg.patch_size) == [32, 32, 32]
     assert list(metric_cfg.sliding_window.stride) == [24, 24, 24]
-    assert all(
-        not str(parameter.path).startswith("eval.registration.metric")
+    assert {
+        str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
-    )
+        if str(parameter.path).startswith("eval.registration.metric")
+    } == {"eval.registration.metric.minimum_mask_fraction"}
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "locor"))

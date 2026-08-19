@@ -15,9 +15,9 @@ active/supported/enabled state.
 | Setting | Value | Reason |
 | --- | --- | --- |
 | sampler | HEBO | Same model-based optimizer used by the upstream LoCoR experiments. |
-| search trials | 50 | Shared round-number budget for all 10 studies. We do not grow the budget exponentially with dimension. |
+| search trials | 100 | Matches the improved LoCoR arXiv v2 HEBO protocol for every study. We do not grow the budget exponentially with dimension. |
 | search seed | 1001 | Existing reproducible registration-HPO seed. |
-| posterior candidates | 3 | Keeps candidate confirmation affordable after each 50-trial search. |
+| posterior candidates | 3 | Keeps candidate confirmation affordable after each 100-trial search. |
 | posterior GP repeats | 50 | Upstream LoCoR posterior-mean ranking protocol. These are cheap model fits, not registrations. |
 | validation repeat seeds | 1001, 1002, 1003 | Three full-validation confirmations per selected posterior candidate, using existing code only. |
 | objective | mean validation Dice | `lumir_public_dice_mean` or `learn2reg_abdomen_mrct_dice_mean`; folding is recorded but is not an HPO constraint. |
@@ -28,7 +28,7 @@ validation pairs each. Abdomen has four folds with 2 validation pairs each.
 Select another fold by overriding only
 `eval.registration.data.metadata.filename=dataset_metadata_fold_<index>.json`.
 
-The 50-trial search plus 3 candidates x 3 repeat seeds means 59 complete
+The 100-trial search plus 3 candidates x 3 repeat seeds means 109 complete
 validation evaluations per profile and fold. No trial evaluates a validation
 subset.
 
@@ -44,8 +44,8 @@ the complete discrete cost volume.
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |
 | `adam_grid_spacing` | integer uniform `[1,2]` | Anatomix Appendix A.2 endpoints. It controls tensor-grid resolution and therefore cannot be meaningfully continuous. |
-| `lambda_weight` | log-uniform `[0.1,10]` | Anatomix searches discrete values `0.25..2.5`. We make the trade-off continuous and broaden it equally for all metrics because their similarity losses have different scales. |
-| `grid_spacing` | integer uniform `[2,6]`; DeepMI `[4,6]` | Anatomix Appendix A.2 exact integer range. It is a sampling/indexing stride, so non-integers are undefined. DeepMI excludes 2 and 3 because profiling showed that their dense convex grids dominate runtime. |
+| `lambda_weight` | log-uniform `[0.01,1]` | Shared across all ConvexAdam metrics. The completed searches favored weak diffusion regularization, including a DeepMI abdomen optimum at the former `0.1` lower bound, so the range moves one decade lower while retaining the upstream `1.0` reference. |
+| `grid_spacing` | integer uniform `[2,6]`; DeepMI `[3,5]` | Anatomix Appendix A.2 supplies the shared range. DeepMI remains the runtime exception: the vectorized cost volume makes 3 feasible, both completed searches selected the former lower bound 4, and grid 2 remains prohibitively dense. |
 | `displacement_half_width` | integer uniform `[1,5]`; DeepMI `[1,4]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets. DeepMI excludes 5 because its enumerated candidate count would rise to 1,331 per grid point. |
 | `deformation_learning_rate` | log-uniform `[0.1,2]` | Upstream Anatomix fixes Adam to `1.0` and marks it as a future hyperparameter. The range contains that reference and accommodates metric differences without the implausibly large control-grid steps produced by `10.0`. |
 
@@ -89,7 +89,9 @@ Only LoCoR exposes metric hyperparameters in the upstream experiments.
 The remaining metrics deliberately add no metric dimensions:
 
 - **DeepMI:** fixed `32^3` patches, cosine score, jittered sliding window, and
-  stride `[24,24,24]`, as agreed. Only the selected solver is optimized.
+  stride `[24,24,24]`, as agreed. In addition to the selected solver,
+  `minimum_mask_fraction` is categorical in `{0, 0.1, 0.25}` so HPO can reject
+  low-validity patches without changing stride handling.
 - **Anatomix:** fixed published feature scale `0.1`, MIND radius/dilation `1/2`,
   loss scale `12`, network architecture, and `128^3` sliding-window extraction
   with overlap `0.8`. Upstream Anatomix searches solver parameters, not these
@@ -99,9 +101,10 @@ The remaining metrics deliberately add no metric dimensions:
   aggregation. Neither upstream LoCoR's MIND ablation nor Anatomix searches the
   descriptor settings.
 
-This yields 5 dimensions for every ConvexAdam profile, 6 dimensions for LoCoR
-with LoCoR, and 3 dimensions for LoCoR with DeepMI. Abdomen adds the mask
-dimension to every study, producing 6, 7, and 4 dimensions respectively.
+This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC, 6 for
+ConvexAdam with DeepMI, 6 for LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
+Abdomen adds the mask dimension to every study, producing 6, 7, 7, and 5
+dimensions respectively.
 
 ## Mask policy
 
