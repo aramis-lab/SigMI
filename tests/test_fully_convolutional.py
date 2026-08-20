@@ -1,0 +1,250 @@
+import math
+
+import pytest
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from omegaconf import OmegaConf
+
+from discriminator.fully_convolutional import (
+    FullyConvolutional3DSigLIP,
+    infer_negatives_per_positive,
+    main,
+    p_joint,
+)
+
+
+def _model(embedding_dim=8, n_negatives_per_positive=31):
+    return FullyConvolutional3DSigLIP(
+        embedding_dim=embedding_dim,
+        n_negatives_per_positive=n_negatives_per_positive,
+        siglip_temp=10.0,
+        siglip_bias=-math.log(n_negatives_per_positive),
+    )
+
+
+def _negative_sampling_cfg(mode, group_size=8, micro_batch_size=8):
+    return OmegaConf.create(
+        {
+            "train": {
+                "micro_batch_size": micro_batch_size,
+                "data_pipeline": {
+                    "grouping": {"group_size": group_size},
+                    "neg_construction": {
+                        "mode": mode,
+                        "random": {"n_negatives_per_positive": 5},
+                    },
+                },
+            }
+        }
+    )
+
+
+def _make_all_convolution_paths_positive(model):
+    with torch.no_grad():
+        for module in model.modules():
+            if isinstance(module, nn.Conv3d):
+                fan_in = module.weight[0].numel()
+                module.weight.fill_(1.0 / fan_in)
+                if module.bias is not None:
+                    module.bias.zero_()
+
+
+def test_model_is_standalone_and_derives_resnet_stage_widths():
+    model = _model(embedding_dim=256)
+
+    assert type(model).__bases__ == (nn.Module,)
+    assert model.stage_channels == (32, 64, 128, 256)
+
+
+def test_sixteen_valid_spatial_convolutions_define_receptive_field_33():
+    model = _model()
+    spatial_convolutions = [
+        module
+        for module in model.modules()
+        if isinstance(module, nn.Conv3d) and module.kernel_size == (3, 3, 3)
+    ]
+
+    assert len(spatial_convolutions) == 16
+    assert all(module.stride == (1, 1, 1) for module in spatial_convolutions)
+    assert all(module.padding == (0, 0, 0) for module in spatial_convolutions)
+    assert all(module.dilation == (1, 1, 1) for module in spatial_convolutions)
+
+    receptive_field = 1
+    for convolution in spatial_convolutions:
+        receptive_field += convolution.dilation[0] * (
+            convolution.kernel_size[0] - 1
+        )
+
+    assert receptive_field == model.receptive_field == 33
+
+
+def test_encode_reduces_each_arbitrary_spatial_dimension_by_32():
+    torch.set_num_threads(1)
+    model = _model().eval()
+    volumes = torch.randn(2, 1, 34, 35, 36)
+
+    with torch.no_grad():
+        embeddings = model.encode(volumes)
+
+    assert embeddings.shape == (2, 8, 2, 3, 4)
+
+
+def test_encode_padded_returns_exactly_one_embedding_per_input_voxel(monkeypatch):
+    torch.set_num_threads(1)
+    model = _model().eval()
+    volumes = torch.randn(2, 1, 5, 6, 7)
+    encode_inputs = []
+    original_encode = model.encode
+
+    def recorded_encode(padded_volumes):
+        encode_inputs.append(padded_volumes)
+        return original_encode(padded_volumes)
+
+    monkeypatch.setattr(model, "encode", recorded_encode)
+    with torch.no_grad():
+        embeddings = model.encode_padded(volumes)
+
+    expected_padded_volumes = F.pad(volumes, (16,) * 6, value=0.0)
+    assert embeddings.shape == (2, 8, 5, 6, 7)
+    assert len(encode_inputs) == 1
+    assert torch.equal(encode_inputs[0], expected_padded_volumes)
+
+
+def test_encode_multiple_calls_encode_once_and_restores_batch_groups(monkeypatch):
+    torch.set_num_threads(1)
+    model = _model().eval()
+    volume_batches = [
+        torch.randn(2, 1, 34, 34, 34),
+        torch.randn(1, 1, 34, 34, 34),
+    ]
+    encode_calls = 0
+    original_encode = model.encode
+
+    def counted_encode(volumes):
+        nonlocal encode_calls
+        encode_calls += 1
+        return original_encode(volumes)
+
+    monkeypatch.setattr(model, "encode", counted_encode)
+    with torch.no_grad():
+        multiple_embeddings = model.encode_multiple(volume_batches)
+        expected_embeddings = original_encode(torch.cat(volume_batches, dim=0))
+
+    assert encode_calls == 1
+    assert isinstance(multiple_embeddings, tuple)
+    assert [embeddings.shape for embeddings in multiple_embeddings] == [
+        (2, 8, 2, 2, 2),
+        (1, 8, 2, 2, 2),
+    ]
+    torch.testing.assert_close(
+        torch.cat(multiple_embeddings, dim=0),
+        expected_embeddings,
+    )
+
+
+def test_logit_uses_siglip_temp_dot_product_and_siglip_bias_at_any_shape():
+    model = _model(embedding_dim=3)
+    with torch.no_grad():
+        model.siglip_temp.fill_(2.5)
+        model.siglip_bias.fill_(-0.75)
+    first_embeddings = torch.randn(2, 3, 4, 2, 1)
+    second_embeddings = torch.randn(2, 3, 4, 2, 1)
+
+    logits = model.logit(first_embeddings, second_embeddings)
+    expected_dot_product = (
+        F.normalize(first_embeddings, dim=1)
+        * F.normalize(second_embeddings, dim=1)
+    ).sum(dim=1, keepdim=True)
+
+    assert logits.shape == (2, 1, 4, 2, 1)
+    torch.testing.assert_close(logits, 2.5 * expected_dot_product - 0.75)
+
+
+def test_pmi_removes_training_prior_log_odds():
+    model = _model(n_negatives_per_positive=31)
+    logits = torch.tensor([-4.0, 0.0, 2.0])
+
+    pmi = model.pmi(logits)
+
+    torch.testing.assert_close(model.pi, torch.tensor(1.0 / 32.0))
+    torch.testing.assert_close(pmi, logits + math.log(31.0))
+
+
+def test_initial_siglip_bias_and_pmi_prior_correction_cancel():
+    model = _model(n_negatives_per_positive=31)
+    embeddings = torch.randn(2, 8, 3, 2, 1)
+
+    logits = model.logit(embeddings, embeddings)
+    pmi = model.pmi(logits)
+
+    torch.testing.assert_close(pmi, torch.full_like(pmi, 10.0))
+
+
+def test_p_joint_is_a_sigmoid_wrapper():
+    logits = torch.tensor([-2.0, 0.0, 2.0])
+
+    torch.testing.assert_close(p_joint(logits), torch.sigmoid(logits))
+
+
+@pytest.mark.parametrize(
+    ("cfg", "expected_negatives"),
+    [
+        (_negative_sampling_cfg("random"), 5),
+        (_negative_sampling_cfg("derange"), 1),
+        (_negative_sampling_cfg("all", group_size=6), 5),
+        (_negative_sampling_cfg("all", group_size=-1, micro_batch_size=8), 7),
+    ],
+)
+def test_infer_negatives_per_positive(cfg, expected_negatives):
+    assert infer_negatives_per_positive(cfg) == expected_negatives
+
+
+def test_center_embedding_is_byte_identical_under_different_outer_padding():
+    torch.set_num_threads(1)
+    torch.manual_seed(0)
+    model = _model().train()
+    patch = torch.randn(1, 1, 33, 33, 33)
+    first_padded_patch = F.pad(patch, (4, 2, 3, 5, 2, 6), value=-2.0)
+    second_padded_patch = F.pad(patch, (1, 5, 6, 2, 4, 4), value=3.0)
+
+    with torch.no_grad():
+        first_embeddings = model.encode(first_padded_patch)
+        second_embeddings = model.encode(second_padded_patch)
+
+    first_center_embedding = first_embeddings[0, :, 2, 3, 4]
+    second_center_embedding = second_embeddings[0, :, 4, 6, 1]
+    assert torch.equal(first_center_embedding, second_center_embedding)
+
+
+def test_center_embedding_gradient_support_is_exact_contiguous_33_cube():
+    torch.set_num_threads(1)
+    model = _model().double().eval()
+    _make_all_convolution_paths_positive(model)
+    volume = torch.ones(
+        1,
+        1,
+        35,
+        35,
+        35,
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+
+    center_embedding = model.encode(volume)[0, 0, 1, 1, 1]
+    center_embedding.backward()
+
+    gradient_support = volume.grad[0, 0] != 0
+    expected_support = torch.zeros_like(gradient_support)
+    expected_support[1:34, 1:34, 1:34] = True
+    assert torch.equal(gradient_support, expected_support)
+    assert gradient_support.sum() == 33**3
+
+
+def test_main_reports_equal_center_embeddings(capsys):
+    torch.set_num_threads(1)
+
+    main()
+
+    stdout = capsys.readouterr().out
+    assert "center embeddings are equal: True" in stdout
