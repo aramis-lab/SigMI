@@ -12,19 +12,25 @@ def infer_negatives_per_positive(cfg):
     """
     neg_construction_cfg = cfg.train.data_pipeline.neg_construction
     if neg_construction_cfg.mode == "random":
-        n_negatives = int(neg_construction_cfg.random.n_negatives_per_positive)
+        n_constructed_negatives = int(
+            neg_construction_cfg.random.n_negatives_per_positive
+        )
     elif neg_construction_cfg.mode == "derange":
-        n_negatives = 1
+        n_constructed_negatives = 1
     elif neg_construction_cfg.mode == "all":
         group_size = int(cfg.train.data_pipeline.grouping.group_size)
         if group_size == -1:
             group_size = int(cfg.train.micro_batch_size)
-        n_negatives = group_size - 1
+        n_constructed_negatives = group_size - 1
     else:
         raise ValueError(
             f"Unsupported negative construction mode: {neg_construction_cfg.mode}"
         )
 
+    n_direct_negatives = int(
+        cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive
+    )
+    n_negatives = n_constructed_negatives + n_direct_negatives
     assert n_negatives >= 1, "SigLIP requires at least one negative per positive"
     return n_negatives
 
@@ -83,10 +89,7 @@ def _stage_channels(embedding_dim):
 
 
 class FullyConvolutional3DSigLIP(nn.Module):
-    """encode every valid 33-cubed window with one shared 3d ResNet.
-
-    the class is standalone and does not use the old discriminator hierarchy.
-    """
+    """encode every valid 33-cubed window with one shared 3d ResNet."""
 
     receptive_field = 33
 
@@ -94,12 +97,15 @@ class FullyConvolutional3DSigLIP(nn.Module):
         self,
         embedding_dim,
         n_negatives_per_positive,
-        siglip_temp,
-        siglip_bias,
+        siglip_temp_init,
+        siglip_temp_learnable,
+        siglip_bias_init,
+        siglip_bias_learnable,
     ):
         super().__init__()
         assert embedding_dim >= 1, "embedding_dim must be positive"
         assert n_negatives_per_positive >= 1, "training requires negative pairs"
+        assert siglip_temp_init > 0.0, "siglip_temp.init must be positive"
 
         self.embedding_dim = embedding_dim
         self.stage_channels = _stage_channels(embedding_dim)
@@ -123,8 +129,14 @@ class FullyConvolutional3DSigLIP(nn.Module):
             kernel_size=1,
         )
 
-        self.siglip_temp = nn.Parameter(torch.tensor(float(siglip_temp)))
-        self.siglip_bias = nn.Parameter(torch.tensor(float(siglip_bias)))
+        self.siglip_log_temp = nn.Parameter(
+            torch.tensor(math.log(float(siglip_temp_init))),
+            requires_grad=siglip_temp_learnable,
+        )
+        self.siglip_bias = nn.Parameter(
+            torch.tensor(float(siglip_bias_init)),
+            requires_grad=siglip_bias_learnable,
+        )
 
         pi = 1.0 / (n_negatives_per_positive + 1)
         self.register_buffer("pi", torch.tensor(pi))
@@ -138,6 +150,10 @@ class FullyConvolutional3DSigLIP(nn.Module):
                 )
                 if module.bias is not None:
                     nn.init.zeros_(module.bias)
+
+    @property
+    def siglip_temp(self):
+        return self.siglip_log_temp.exp()
 
     def encode(self, volumes):
         """return one dense embedding for every valid 33-cubed input window."""
@@ -167,7 +183,10 @@ class FullyConvolutional3DSigLIP(nn.Module):
         return self.siglip_temp * dot_product + self.siglip_bias
 
     def pmi(self, logits):
-        """remove the fixed training prior odds from posterior logits."""
+        """PMI estimate (log density ratio of joint vs product of marginals).
+
+        this module stores the ratio of positive to negative samples it saw during training and corrects the estimates accordingly.
+        """
         return logits - torch.log(self.pi / (1.0 - self.pi))
 
 
@@ -176,8 +195,10 @@ def main():
     net = FullyConvolutional3DSigLIP(
         embedding_dim=8,
         n_negatives_per_positive=31,
-        siglip_temp=10.0,
-        siglip_bias=-math.log(31.0),
+        siglip_temp_init=10.0,
+        siglip_temp_learnable=True,
+        siglip_bias_init=-10.0,
+        siglip_bias_learnable=True,
     ).eval()
     patch = torch.randn(1, 1, 33, 33, 33)
 

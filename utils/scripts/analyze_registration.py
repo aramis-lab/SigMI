@@ -23,7 +23,6 @@ FOLD_METADATA_FILENAME = re.compile(
     r"(?P<source_stem>.+)_fold_(?P<fold_index>\d+)\.json"
 )
 SOURCE_LABEL_CONFIG_KEYS = [
-    "discriminator.architecture",
     "discriminator.embedding_dim",
     "train.data_pipeline.grouping.group_size",
     "train.data_pipeline.spacing.train.mode",

@@ -10,17 +10,9 @@ from utils.offline_logging import (
 )
 
 
-LOSS_COMPONENT_METRICS = [
-    "train/bce_loss",
-    "train/infonce_loss",
-    "train/loss",
-    "val/bce_loss",
-    "val/infonce_loss",
-    "val/loss",
-]
 MAIN_CURVE_METRICS = [
-    "train/bce_loss",
-    "val/bce_loss",
+    "train/siglip_loss",
+    "val/siglip_loss",
     "val/precision",
     "val/recall",
     "val/auroc",
@@ -73,7 +65,6 @@ class LocalCurvePlotCallback(Callback):
         row = {"step": int(pl_module.global_step)}
         for metric_name in (
             MAIN_CURVE_METRICS
-            + LOSS_COMPONENT_METRICS
             + CONTROLLED_DEFORMATION_METRICS
             + EXPENSIVE_EVALUATED_METRICS
         ):
@@ -98,14 +89,8 @@ class LocalCurvePlotCallback(Callback):
 
         self._plot_curves(
             curves_dir / "loss.png",
-            ["train/bce_loss", "val/bce_loss"],
-            "bce loss",
-            history,
-        )
-        self._plot_curves(
-            curves_dir / "loss_components.png",
-            LOSS_COMPONENT_METRICS,
-            "ce, infonce, and total loss",
+            ["train/siglip_loss", "val/siglip_loss"],
+            "siglip loss",
             history,
         )
         self._plot_curves(
@@ -160,7 +145,6 @@ class LocalCurvePlotCallback(Callback):
             metrics_path,
             (
                 MAIN_CURVE_METRICS
-                + LOSS_COMPONENT_METRICS
                 + CONTROLLED_DEFORMATION_METRICS
                 + EXPENSIVE_EVALUATED_METRICS
             ),

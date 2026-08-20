@@ -100,7 +100,7 @@ spacing:
     pixdim_max: [3.0, 3.0, 3.0]
     num_spacings: 3
 
-patch_size: [32, 32, 32]
+patch_size: [33, 33, 33]
 
 train_aug:
   non_spatial_sampling: independent # shared | independent (augment contrasts independently or not)

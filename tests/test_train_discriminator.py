@@ -147,7 +147,13 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.eval.registration.data.registration.output_dir.endswith(
         "/ds/registration/upenn-gbm"
     )
-    assert cfg.discriminator.encoder.type == "resnet10"
+    assert cfg.discriminator.embedding_dim == 256
+    assert cfg.discriminator.siglip_temp.init == pytest.approx(10.0)
+    assert cfg.discriminator.siglip_temp.learnable is True
+    assert cfg.discriminator.siglip_bias.init == pytest.approx(-10.0)
+    assert cfg.discriminator.siglip_bias.learnable is True
+    assert "architecture" not in cfg.discriminator
+    assert "encoder" not in cfg.discriminator
     assert cfg.train.lr_scheduler.type == "cosine_annealing"
     assert cfg.train.lr_scheduler.kwargs.T_max == 100000
     masking_cfg = cfg.train.data_pipeline.train_aug.masking
@@ -484,14 +490,19 @@ def test_batch_visualizations_log_the_first_fixed_batch_counts():
     assert cfg.train.batch_viz.val_batches == 5
 
 
-def test_siglip_pair_normalization_preserves_full_batch_loss_scale():
+def test_default_config_has_one_fixed_siglip_training_path():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.loss.discriminator_ce.normalization == "pair_count"
-    assert cfg.train.loss.discriminator_ce.weight == cfg.train.micro_batch_size
+    assert "loss" not in cfg.train
+    assert cfg.train.data_pipeline.grouping.group_size == 32
+    assert cfg.train.micro_batch_size == 32
+    assert cfg.train.effective_train_batch_size == 128
+    assert cfg.train.trainer_kwargs.accumulate_grad_batches == 4
+    assert "batch_size" not in cfg.train.train_loader_kwargs
+    assert cfg.train.data_pipeline.patch_size == [33, 33, 33]
 
 
 def test_cate_mri_us_config_exposes_variant_modality_subsets():
@@ -556,20 +567,17 @@ def test_dataset_configs_map_named_modalities_to_c1_and_c2(
 @pytest.mark.parametrize(
     (
         "ablation",
-        "encoder_type",
         "embedding_dim",
         "optimizer_type",
         "weight_decay",
         "scheduler_type",
     ),
     [
-        ("baseline", "resnet10", 256, "adam", 1e-5, "cosine_annealing"),
-        ("encoder_resnet10", "resnet10", 256, "adam", 1e-5, "cosine_annealing"),
-        ("embedding_dim128", "resnet10", 128, "adam", 1e-5, "cosine_annealing"),
-        ("cosine_decay", "resnet10", 256, "adam", 1e-5, "cosine_annealing"),
+        ("baseline", 256, "adam", 1e-5, "cosine_annealing"),
+        ("embedding_dim128", 128, "adam", 1e-5, "cosine_annealing"),
+        ("cosine_decay", 256, "adam", 1e-5, "cosine_annealing"),
         (
             "adamw_weight_decay_0p1",
-            "resnet10",
             256,
             "adamw",
             0.1,
@@ -579,7 +587,6 @@ def test_dataset_configs_map_named_modalities_to_c1_and_c2(
 )
 def test_training_rough_idea_ablations_compose_with_current_defaults(
     ablation,
-    encoder_type,
     embedding_dim,
     optimizer_type,
     weight_decay,
@@ -598,8 +605,8 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.discriminator.encoder.type == encoder_type
     assert cfg.discriminator.embedding_dim == embedding_dim
+    assert "encoder" not in cfg.discriminator
     assert cfg.train.optimizer.type == optimizer_type
     assert cfg.train.optimizer.kwargs.lr == pytest.approx(1e-4)
     assert cfg.train.optimizer.kwargs.weight_decay == pytest.approx(weight_decay)

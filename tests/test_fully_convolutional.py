@@ -14,12 +14,21 @@ from discriminator.fully_convolutional import (
 )
 
 
-def _model(embedding_dim=8, n_negatives_per_positive=31):
+def _model(
+    embedding_dim=8,
+    n_negatives_per_positive=31,
+    siglip_temp_init=10.0,
+    siglip_temp_learnable=True,
+    siglip_bias_init=-10.0,
+    siglip_bias_learnable=True,
+):
     return FullyConvolutional3DSigLIP(
         embedding_dim=embedding_dim,
         n_negatives_per_positive=n_negatives_per_positive,
-        siglip_temp=10.0,
-        siglip_bias=-math.log(n_negatives_per_positive),
+        siglip_temp_init=siglip_temp_init,
+        siglip_temp_learnable=siglip_temp_learnable,
+        siglip_bias_init=siglip_bias_init,
+        siglip_bias_learnable=siglip_bias_learnable,
     )
 
 
@@ -30,6 +39,7 @@ def _negative_sampling_cfg(mode, group_size=8, micro_batch_size=8):
                 "micro_batch_size": micro_batch_size,
                 "data_pipeline": {
                     "grouping": {"group_size": group_size},
+                    "deformed_negative_pairs": {"n_copies_per_positive": 0},
                     "neg_construction": {
                         "mode": mode,
                         "random": {"n_negatives_per_positive": 5},
@@ -146,7 +156,7 @@ def test_encode_multiple_calls_encode_once_and_restores_batch_groups(monkeypatch
 def test_logit_uses_siglip_temp_dot_product_and_siglip_bias_at_any_shape():
     model = _model(embedding_dim=3)
     with torch.no_grad():
-        model.siglip_temp.fill_(2.5)
+        model.siglip_log_temp.fill_(math.log(2.5))
         model.siglip_bias.fill_(-0.75)
     first_embeddings = torch.randn(2, 3, 4, 2, 1)
     second_embeddings = torch.randn(2, 3, 4, 2, 1)
@@ -171,14 +181,30 @@ def test_pmi_removes_training_prior_log_odds():
     torch.testing.assert_close(pmi, logits + math.log(31.0))
 
 
-def test_initial_siglip_bias_and_pmi_prior_correction_cancel():
+def test_siglip_temp_and_bias_initialization_and_learnability():
+    model = _model(
+        siglip_temp_init=7.5,
+        siglip_temp_learnable=False,
+        siglip_bias_init=-4.0,
+        siglip_bias_learnable=True,
+    )
+
+    torch.testing.assert_close(model.siglip_temp, torch.tensor(7.5))
+    torch.testing.assert_close(model.siglip_log_temp, torch.tensor(math.log(7.5)))
+    torch.testing.assert_close(model.siglip_bias, torch.tensor(-4.0))
+    assert model.siglip_log_temp.requires_grad is False
+    assert model.siglip_bias.requires_grad is True
+
+
+def test_initial_siglip_logit_and_pmi_with_default_calibration():
     model = _model(n_negatives_per_positive=31)
     embeddings = torch.randn(2, 8, 3, 2, 1)
 
     logits = model.logit(embeddings, embeddings)
     pmi = model.pmi(logits)
 
-    torch.testing.assert_close(pmi, torch.full_like(pmi, 10.0))
+    torch.testing.assert_close(logits, torch.zeros_like(logits))
+    torch.testing.assert_close(pmi, torch.full_like(pmi, math.log(31.0)))
 
 
 def test_p_joint_is_a_sigmoid_wrapper():
@@ -198,6 +224,13 @@ def test_p_joint_is_a_sigmoid_wrapper():
 )
 def test_infer_negatives_per_positive(cfg, expected_negatives):
     assert infer_negatives_per_positive(cfg) == expected_negatives
+
+
+def test_infer_negatives_per_positive_includes_direct_deformed_negatives():
+    cfg = _negative_sampling_cfg("all", group_size=6)
+    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 2
+
+    assert infer_negatives_per_positive(cfg) == 7
 
 
 def test_center_embedding_is_byte_identical_under_different_outer_padding():

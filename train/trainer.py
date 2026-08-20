@@ -20,7 +20,7 @@ from torchmetrics.functional.classification import (
 from train.log import (
     log_batch_viz,
 )
-from discriminator.model import Discriminator
+from discriminator.fully_convolutional import FullyConvolutional3DSigLIP, p_joint
 from train.gradients import discriminator_gradient_norms
 from eval.registration.controlled_deformation_dataset import (
     build_native_positive_patch_dataset,
@@ -119,62 +119,19 @@ def _compute_binary_metrics(pred_p_paired, labels):
     }
 
 
-def _symmetric_group_infonce_loss(emb_c1, emb_c2, group_idx, temperature):
-    assert temperature > 0.0, "InfoNCE temperature must be > 0"
-    assert emb_c1.shape == emb_c2.shape, "paired embeddings must have the same shape"
-    assert emb_c1.ndim == 2, "InfoNCE expects B x D embeddings"
-
-    group_idx = group_idx.to(device=emb_c1.device)
-    emb_c1 = F.normalize(emb_c1, dim=-1)
-    emb_c2 = F.normalize(emb_c2, dim=-1)
-
-    loss_sum = emb_c1.new_tensor(0.0)
-    n_queries = 0
-    for group_value in torch.unique(group_idx):
-        group_mask = group_idx == group_value
-        group_size = int(group_mask.sum().item())
-        assert group_size > 1, "InfoNCE requires at least two samples per group"
-
-        logits = emb_c1[group_mask] @ emb_c2[group_mask].T
-        logits = logits / temperature
-        targets = torch.arange(group_size, device=emb_c1.device)
-        loss_sum = loss_sum + F.cross_entropy(logits, targets, reduction="sum")
-        loss_sum = loss_sum + F.cross_entropy(logits.T, targets, reduction="sum")
-        n_queries += 2 * group_size
-
-    return loss_sum / n_queries
-
-
-def _bce_with_logits_loss(logits, labels, batch_size, normalization):
+def _siglip_loss(logits, labels, batch_size):
+    """sum candidate BCE per anchor, then average over the anchor batch."""
+    assert logits.shape == labels.shape
     per_pair_loss = F.binary_cross_entropy_with_logits(
         logits,
         labels,
         reduction="none",
     )
-    if normalization == "pair_count":
-        return per_pair_loss.mean(), per_pair_loss
-    if normalization == "batch_size":
-        return per_pair_loss.sum() / batch_size, per_pair_loss
-    raise ValueError(
-        "discriminator_ce.normalization must be pair_count or batch_size, "
-        f"got {normalization}"
-    )
-
-
-def _scale_variable_microbatch_loss(loss, batch_size, nominal_batch_size):
-    """
-    weight accumulated gradients by the number of samples actually present.
-    full microbatches retain the previous loss scale.
-    """
-    assert 1 <= batch_size <= nominal_batch_size, (
-        f"actual microbatch size {batch_size} must be within "
-        f"[1, {nominal_batch_size}]"
-    )
-    return loss * (batch_size / nominal_batch_size)
+    return per_pair_loss.sum() / batch_size, per_pair_loss
 
 
 class DiscriminatorTrainer(L.LightningModule):
-    def __init__(self, cfg, discriminator: Discriminator):
+    def __init__(self, cfg, discriminator: FullyConvolutional3DSigLIP):
         super().__init__()
         self.cfg = cfg
         self.discriminator = discriminator
@@ -205,8 +162,6 @@ class DiscriminatorTrainer(L.LightningModule):
         self.val_auroc = BinaryAUROC()
         self.val_spacing_outputs = []
 
-        is_embedding_discriminator = hasattr(discriminator, "encode_multiple")
-
         assert (
             cfg.train.trainer_kwargs.accumulate_grad_batches >= 1
         ), "accumulate_grad_batches must be >= 1"
@@ -230,27 +185,6 @@ class DiscriminatorTrainer(L.LightningModule):
         assert cfg.train.batch_viz.val_batches >= 0, (
             "batch_viz.val_batches must be non-negative"
         )
-        assert (
-            cfg.train.loss.infonce.temperature > 0.0
-        ), "InfoNCE temperature must be > 0"
-        assert (
-            cfg.train.loss.infonce.weight == 0.0 or is_embedding_discriminator
-        ), "InfoNCE loss is only supported for embedding discriminators"
-        assert cfg.train.loss.discriminator_ce.normalization in [
-            "pair_count",
-            "batch_size",
-        ], "discriminator_ce.normalization must be pair_count or batch_size"
-        if discriminator.architecture == "clip":
-            assert (
-                cfg.train.loss.discriminator_ce.weight == 0.0
-            ), "clip uses pure InfoNCE; set discriminator_ce.weight=0.0"
-            assert (
-                cfg.train.loss.infonce.weight > 0.0
-            ), "clip requires infonce.weight > 0.0"
-        assert (
-            cfg.train.loss.discriminator_ce.weight > 0.0
-            or cfg.train.loss.infonce.weight > 0.0
-        ), "at least one loss component must have positive weight"
 
     @property
     def wandb_run(self):
@@ -261,7 +195,7 @@ class DiscriminatorTrainer(L.LightningModule):
                 return trainer_logger.experiment
         raise ValueError("Expected a WandbLogger in trainer.loggers")
 
-    def _predict_embedding_pairs(
+    def _predict_pair_batch(
         self,
         c1,
         c2,
@@ -275,62 +209,15 @@ class DiscriminatorTrainer(L.LightningModule):
             neg_indices,
             is_positive_pair,
         )
-        logits = self.discriminator.discriminate_logits(left, right)
-        pred_p_paired = self.discriminator.logits_to_probabilities(logits)
+        logits = self.discriminator.logit(left, right).flatten(start_dim=1)
+        assert logits.shape == labels.shape
+        pred_p_paired = p_joint(logits)
         return (
             pred_p_paired,
             labels,
             indices_1,
             indices_2,
-            emb_c1,
-            emb_c2,
             logits,
-        )
-
-    def _predict_paired_channel_pairs(
-        self,
-        c1,
-        c2,
-        neg_indices,
-        is_positive_pair,
-    ):
-        left, right, labels, indices_1, indices_2 = _build_pairs(
-            c1,
-            c2,
-            neg_indices,
-            is_positive_pair,
-        )
-        logits = self.discriminator.discriminate_logits(left, right)
-        pred_p_paired = self.discriminator.logits_to_probabilities(logits)
-        return pred_p_paired, labels, indices_1, indices_2, None, None, logits
-
-    def _predict_pair_batch(
-        self,
-        c1,
-        c2,
-        neg_indices,
-        is_positive_pair,
-    ):
-        if self.discriminator.architecture in [
-            "mlp_head",
-            "clip",
-            "siglip",
-        ]:
-            return self._predict_embedding_pairs(
-                c1,
-                c2,
-                neg_indices,
-                is_positive_pair,
-            )
-        if self.discriminator.architecture == "paired_channel":
-            return self._predict_paired_channel_pairs(
-                c1,
-                c2,
-                neg_indices,
-                is_positive_pair,
-            )
-        raise ValueError(
-            f"Unsupported discriminator architecture: {self.discriminator.architecture}"
         )
 
     def _log_deformation_stats(self, batch, batch_size):
@@ -432,75 +319,13 @@ class DiscriminatorTrainer(L.LightningModule):
             ),
         )
 
-    def _compute_infonce_loss(
-        self,
-        emb_c1,
-        emb_c2,
-        group_idx,
-        is_positive_pair,
-    ):
-        if self.cfg.train.loss.infonce.weight == 0.0:
-            return None
-        assert (
-            emb_c1 is not None and emb_c2 is not None
-        ), "InfoNCE loss requires embeddings"
-        return _symmetric_group_infonce_loss(
-            emb_c1=emb_c1[is_positive_pair],
-            emb_c2=emb_c2[is_positive_pair],
-            group_idx=group_idx[is_positive_pair],
-            temperature=self.cfg.train.loss.infonce.temperature,
-        )
-
-    def _compute_loss(
-        self,
-        logits,
-        labels,
-        batch_size,
-        emb_c1,
-        emb_c2,
-        group_idx,
-        is_positive_pair,
-    ):
-        assert any(
-            loss_weight > 0.0
-            for loss_weight in [
-                self.cfg.train.loss.discriminator_ce.weight,
-                self.cfg.train.loss.infonce.weight,
-            ]
-        ), "at least one loss component must be enabled"
-
-        loss = 0.0
-        discriminator_loss = None
-        per_pair_bce_loss = None
-        if self.cfg.train.loss.discriminator_ce.weight > 0.0:
-            discriminator_loss, per_pair_bce_loss = _bce_with_logits_loss(
-                logits=logits,
-                labels=labels,
-                batch_size=batch_size,
-                normalization=self.cfg.train.loss.discriminator_ce.normalization,
-            )
-            loss = loss + self.cfg.train.loss.discriminator_ce.weight * discriminator_loss
-
-        infonce_loss = None
-        if self.cfg.train.loss.infonce.weight > 0.0:
-            infonce_loss = self._compute_infonce_loss(
-                emb_c1,
-                emb_c2,
-                group_idx,
-                is_positive_pair,
-            )
-            loss = loss + self.cfg.train.loss.infonce.weight * infonce_loss
-
-        return {
-            "loss": loss,
-            "discriminator_loss": discriminator_loss,
-            "per_pair_bce_loss": per_pair_bce_loss,
-            "infonce_loss": infonce_loss,
-        }
-
     def training_step(self, batch, batch_idx):
         is_positive_pair = batch["is_positive_pair"].bool()
         batch_size = int(is_positive_pair.sum().item())
+        assert batch_size == self.cfg.train.micro_batch_size, (
+            f"sampler produced {batch_size} positive patches, expected "
+            f"{self.cfg.train.micro_batch_size}"
+        )
 
         c1 = batch["c1"]
         c2 = batch["c2"]
@@ -511,8 +336,6 @@ class DiscriminatorTrainer(L.LightningModule):
             labels,
             indices_1,
             indices_2,
-            emb_c1,
-            emb_c2,
             logits,
         ) = self._predict_pair_batch(
             c1,
@@ -520,72 +343,16 @@ class DiscriminatorTrainer(L.LightningModule):
             neg_indices,
             is_positive_pair,
         )
-        losses = self._compute_loss(
-            logits=logits,
-            labels=labels,
-            batch_size=batch_size,
-            emb_c1=emb_c1,
-            emb_c2=emb_c2,
-            group_idx=batch["group_idx"],
-            is_positive_pair=is_positive_pair,
+        loss, _ = _siglip_loss(
+            logits,
+            labels,
+            batch_size,
         )
-        loss = losses["loss"]
-        discriminator_loss = losses["discriminator_loss"]
-        per_pair_bce_loss = losses["per_pair_bce_loss"]
-        infonce_loss = losses["infonce_loss"]
-        optimization_loss = _scale_variable_microbatch_loss(
-            loss=loss,
-            batch_size=batch_size,
-            nominal_batch_size=self.cfg.train.micro_batch_size,
-        )
-
-        if discriminator_loss is not None:
-            self.log(
-                "train/bce_loss",
-                discriminator_loss,
-                on_step=True,
-                prog_bar=True,
-                logger=True,
-                batch_size=batch_size,
-            )
-            self.log(
-                "train/bce_loss_per_pair",
-                per_pair_bce_loss.mean(),
-                on_step=True,
-                prog_bar=False,
-                logger=True,
-                batch_size=batch_size,
-            )
-        if infonce_loss is not None:
-            self.log(
-                "train/infonce_loss",
-                infonce_loss,
-                on_step=True,
-                prog_bar=True,
-                logger=True,
-                batch_size=batch_size,
-            )
         self.log(
-            "train/loss",
+            "train/siglip_loss",
             loss,
             on_step=True,
-            prog_bar=False,
-            logger=True,
-            batch_size=batch_size,
-        )
-        self.log(
-            "train/optimization_loss",
-            optimization_loss,
-            on_step=True,
-            prog_bar=False,
-            logger=True,
-            batch_size=batch_size,
-        )
-        self.log(
-            "train/micro_batch_size",
-            float(batch_size),
-            on_step=True,
-            prog_bar=False,
+            prog_bar=True,
             logger=True,
             batch_size=batch_size,
         )
@@ -612,7 +379,7 @@ class DiscriminatorTrainer(L.LightningModule):
             indices_2=indices_2,
         )
 
-        return optimization_loss
+        return loss
 
     def validation_step(self, batch, batch_idx):
         c1 = batch["c1"]
@@ -630,8 +397,6 @@ class DiscriminatorTrainer(L.LightningModule):
             labels,
             indices_1,
             indices_2,
-            emb_c1,
-            emb_c2,
             logits,
         ) = self._predict_pair_batch(
             c1,
@@ -639,19 +404,11 @@ class DiscriminatorTrainer(L.LightningModule):
             neg_indices,
             is_positive_pair,
         )
-        losses = self._compute_loss(
-            logits=logits,
-            labels=labels,
-            batch_size=batch_size,
-            emb_c1=emb_c1,
-            emb_c2=emb_c2,
-            group_idx=batch["group_idx"],
-            is_positive_pair=is_positive_pair,
+        loss, per_pair_siglip_loss = _siglip_loss(
+            logits,
+            labels,
+            batch_size,
         )
-        loss = losses["loss"]
-        discriminator_loss = losses["discriminator_loss"]
-        per_pair_bce_loss = losses["per_pair_bce_loss"]
-        infonce_loss = losses["infonce_loss"]
 
         labels_int = labels.long()
         self.val_accuracy(pred_p_paired, labels_int)
@@ -662,31 +419,13 @@ class DiscriminatorTrainer(L.LightningModule):
             {
                 "pred_p_paired": pred_p_paired.detach().cpu(),
                 "labels": labels.detach().cpu(),
-                "per_pair_bce_loss": (
-                    per_pair_bce_loss.detach().cpu()
-                    if per_pair_bce_loss is not None
-                    else None
-                ),
+                "per_pair_siglip_loss": per_pair_siglip_loss.detach().cpu(),
                 "spacing": batch["spacing"][indices_1].detach().cpu(),
             }
         )
 
-        if discriminator_loss is not None:
-            self.log(
-                "val/bce_loss",
-                discriminator_loss,
-                prog_bar=False,
-                batch_size=batch_size,
-            )
-        if infonce_loss is not None:
-            self.log(
-                "val/infonce_loss",
-                infonce_loss,
-                prog_bar=True,
-                batch_size=batch_size,
-            )
         self.log(
-            "val/loss",
+            "val/siglip_loss",
             loss,
             prog_bar=False,
             batch_size=batch_size,
@@ -742,13 +481,9 @@ class DiscriminatorTrainer(L.LightningModule):
             [output["labels"] for output in self.val_spacing_outputs],
             dim=0,
         )
-        per_pair_bce_loss_chunks = [
-            output["per_pair_bce_loss"] for output in self.val_spacing_outputs
-        ]
-        per_pair_bce_loss = (
-            None
-            if any(chunk is None for chunk in per_pair_bce_loss_chunks)
-            else torch.cat(per_pair_bce_loss_chunks, dim=0)
+        per_pair_siglip_loss = torch.cat(
+            [output["per_pair_siglip_loss"] for output in self.val_spacing_outputs],
+            dim=0,
         )
         spacing = torch.cat(
             [output["spacing"] for output in self.val_spacing_outputs],
@@ -770,10 +505,11 @@ class DiscriminatorTrainer(L.LightningModule):
                 spacing_metric_log[f"val/by_spacing/{spacing_key}/{metric_name}"] = (
                     metric_value
                 )
-            if per_pair_bce_loss is not None:
-                spacing_metric_log[f"val/by_spacing/{spacing_key}/bce_loss"] = (
-                    per_pair_bce_loss[spacing_mask].mean()
-                )
+            spacing_metric_log[
+                f"val/by_spacing/{spacing_key}/siglip_loss_per_pair"
+            ] = (
+                per_pair_siglip_loss[spacing_mask].mean()
+            )
             spacing_metric_log[f"val/by_spacing/{spacing_key}/n_pairs"] = (
                 spacing_mask.sum()
             )
@@ -912,9 +648,7 @@ class DiscriminatorTrainer(L.LightningModule):
 
         # log only the selected simple metrics to the hydra log
         simple_metrics = [
-            "train/bce_loss",
-            "train/infonce_loss",
-            "val/infonce_loss",
+            "train/siglip_loss",
             "val/auroc",
             "val/registration_tre_mean_mm",
         ]
