@@ -24,24 +24,20 @@ search_space:
     low: 1.0e-2
     high: 1.0
     log: true
-  # DeepMI exception to the shared Anatomix [2,6] range: cost-volume size scales
-  # with the dense control grid. Grid spacings 2 and 3 dominated runtime in the
-  # original implementation. Dense features make 3 feasible, and both completed
-  # DeepMI searches selected the previous lower bound 4. Keep excluding grid 2.
+  # Exact Anatomix Appendix A.2 integer range; the fully convolutional DeepMI
+  # implementation makes the full dense control-grid range feasible.
   grid_spacing:
     path: eval.registration.solver.grid_spacing
     distribution: int
-    low: 3
-    high: 5
+    low: 2
+    high: 6
     log: false
-  # DeepMI exception to the shared Anatomix [1,5] range: candidate count scales
-  # as (2 * half_width + 1)^3, and half-width 5 creates 1331 cost-volume labels
-  # per control point. Capping at 4 retains ConvexAdam's default setting.
+  # Exact Anatomix Appendix A.2 integer displacement-radius range.
   displacement_half_width:
     path: eval.registration.solver.displacement_half_width
     distribution: int
     low: 1
-    high: 4
+    high: 5
     log: false
   # Upstream Anatomix fixes 1.0. Searching 0.1..2.0 accommodates the DeepMI
   # objective without allowing implausibly large control-grid steps.

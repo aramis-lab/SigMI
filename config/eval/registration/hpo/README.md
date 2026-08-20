@@ -46,8 +46,8 @@ images and re-encodes the warped moving image for each loss evaluation.
 | --- | --- | --- |
 | `adam_grid_spacing` | integer uniform `[1,2]` | Anatomix Appendix A.2 endpoints. It controls tensor-grid resolution and therefore cannot be meaningfully continuous. |
 | `lambda_weight` | log-uniform `[0.01,1]` | Shared across all ConvexAdam metrics. The completed searches favored weak diffusion regularization, including a DeepMI abdomen optimum at the former `0.1` lower bound, so the range moves one decade lower while retaining the upstream `1.0` reference. |
-| `grid_spacing` | integer uniform `[2,6]`; DeepMI `[3,5]` | Anatomix Appendix A.2 supplies the shared range. DeepMI remains the runtime exception: the vectorized cost volume makes 3 feasible, both completed searches selected the former lower bound 4, and grid 2 remains prohibitively dense. |
-| `displacement_half_width` | integer uniform `[1,5]`; DeepMI `[1,4]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets. DeepMI excludes 5 because its enumerated candidate count would rise to 1,331 per grid point. |
+| `grid_spacing` | integer uniform `[2,6]` | Anatomix Appendix A.2 exact integer range. The fully convolutional DeepMI implementation makes the complete dense control-grid range feasible for every metric. |
+| `displacement_half_width` | integer uniform `[1,5]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets; the fully convolutional DeepMI implementation now searches the complete range too. |
 | `deformation_learning_rate` | log-uniform `[0.1,2]` | Upstream Anatomix fixes Adam to `1.0` and marks it as a future hyperparameter. The range contains that reference and accommodates metric differences without the implausibly large control-grid steps produced by `10.0`. |
 
 Both coupled-convex initialization and Adam refinement use the selected primary
