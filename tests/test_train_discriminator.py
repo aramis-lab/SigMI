@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -153,7 +154,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.discriminator.embedding_dim == 128
     assert cfg.discriminator.siglip_temp.init == pytest.approx(10.0)
     assert cfg.discriminator.siglip_temp.learnable is True
-    assert cfg.discriminator.siglip_bias.init == pytest.approx(-10.0)
+    assert cfg.discriminator.siglip_bias.init == pytest.approx(-math.log(31.0))
     assert cfg.discriminator.siglip_bias.learnable is True
     assert "architecture" not in cfg.discriminator
     assert "encoder" not in cfg.discriminator

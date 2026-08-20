@@ -5,5 +5,5 @@ siglip_temp:
   learnable: true
 
 siglip_bias:
-  init: -10.0
+  init: -3.4339872044851463 # -log(31), the log odds of pi_train = 1 / 32
   learnable: true

@@ -232,7 +232,7 @@ def main():
         n_negatives_per_positive=31,
         siglip_temp_init=10.0,
         siglip_temp_learnable=True,
-        siglip_bias_init=-10.0,
+        siglip_bias_init=-math.log(31.0),
         siglip_bias_learnable=True,
     ).eval()
     patch = torch.randn(1, 1, 33, 33, 33)

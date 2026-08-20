@@ -19,7 +19,7 @@ def _model(
     n_negatives_per_positive=31,
     siglip_temp_init=10.0,
     siglip_temp_learnable=True,
-    siglip_bias_init=-10.0,
+    siglip_bias_init=-math.log(31.0),
     siglip_bias_learnable=True,
 ):
     return FullyConvolutional3DSigLIP(
@@ -263,8 +263,11 @@ def test_initial_siglip_logit_and_pmi_with_default_calibration():
     logits = model.logit(embeddings, embeddings)
     pmi = model.pmi(logits)
 
-    torch.testing.assert_close(logits, torch.zeros_like(logits))
-    torch.testing.assert_close(pmi, torch.full_like(pmi, math.log(31.0)))
+    torch.testing.assert_close(
+        logits,
+        torch.full_like(logits, 10.0 - math.log(31.0)),
+    )
+    torch.testing.assert_close(pmi, torch.full_like(pmi, 10.0))
 
 
 def test_p_joint_adds_the_requested_test_prior_to_pmi():
