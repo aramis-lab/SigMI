@@ -236,7 +236,8 @@ def test_pmi_removes_training_prior_log_odds():
 
     pmi = model.pmi(logits)
 
-    torch.testing.assert_close(model.pi, torch.tensor(1.0 / 32.0))
+    torch.testing.assert_close(model.pi_train, torch.tensor(1.0 / 32.0))
+    assert "pi_train" in model.state_dict()
     torch.testing.assert_close(pmi, logits + math.log(31.0))
 
 
@@ -266,10 +267,27 @@ def test_initial_siglip_logit_and_pmi_with_default_calibration():
     torch.testing.assert_close(pmi, torch.full_like(pmi, math.log(31.0)))
 
 
-def test_p_joint_is_a_sigmoid_wrapper():
-    logits = torch.tensor([-2.0, 0.0, 2.0])
+def test_p_joint_adds_the_requested_test_prior_to_pmi():
+    pmi = torch.tensor([-2.0, 0.0, 2.0])
+    pi_test = 0.25
+    expected_logits = pmi + math.log(0.25 / 0.75)
 
-    torch.testing.assert_close(p_joint(logits), torch.sigmoid(logits))
+    torch.testing.assert_close(
+        p_joint(pmi, pi_test),
+        torch.sigmoid(expected_logits),
+    )
+
+
+def test_p_joint_recovers_training_posterior_from_pmi_and_training_prior():
+    model = _model(n_negatives_per_positive=31)
+    training_logits = torch.tensor([-4.0, 0.0, 2.0])
+
+    probability = p_joint(
+        model.pmi(training_logits),
+        float(model.pi_train.item()),
+    )
+
+    torch.testing.assert_close(probability, torch.sigmoid(training_logits))
 
 
 @pytest.mark.parametrize(

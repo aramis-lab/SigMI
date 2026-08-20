@@ -35,9 +35,11 @@ def infer_negatives_per_positive(cfg):
     return n_negatives
 
 
-def p_joint(logits):
-    """turn joint-versus-product logits into joint probabilities."""
-    return torch.sigmoid(logits)
+def p_joint(pmi, pi_test):
+    """turn PMI into a joint posterior under the test-time class prior."""
+    assert isinstance(pi_test, float) and 0.0 < pi_test < 1.0
+    prior_log_odds = math.log(pi_test / (1.0 - pi_test))
+    return torch.sigmoid(pmi + prior_log_odds)
 
 
 class _ValidResNetBlock3D(nn.Module):
@@ -149,8 +151,8 @@ class FullyConvolutional3DSigLIP(nn.Module):
             requires_grad=siglip_bias_learnable,
         )
 
-        pi = 1.0 / (n_negatives_per_positive + 1)
-        self.register_buffer("pi", torch.tensor(pi))
+        pi_train = 1.0 / (n_negatives_per_positive + 1)
+        self.register_buffer("pi_train", torch.tensor(pi_train))
 
         for module in self.modules():
             if isinstance(module, nn.Conv3d):
@@ -214,9 +216,11 @@ class FullyConvolutional3DSigLIP(nn.Module):
     def pmi(self, logits):
         """PMI estimate (log density ratio of joint vs product of marginals).
 
-        this module stores the ratio of positive to negative samples it saw during training and corrects the estimates accordingly.
+        pi_train removes the positive-to-negative sampling ratio used during training.
         """
-        return logits - torch.log(self.pi / (1.0 - self.pi))
+        return logits - torch.log(
+            self.pi_train / (1.0 - self.pi_train)
+        )
 
 
 def main():

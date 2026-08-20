@@ -25,8 +25,9 @@ TRAINING_SPACINGS = [
 
 
 class FakeFullyConvolutionalSigLIP(torch.nn.Module):
-    def __init__(self):
+    def __init__(self, pi_train=0.5):
         super().__init__()
+        self.register_buffer("pi_train", torch.tensor(pi_train))
 
     def encode_multiple(self, multiple_imgs):
         return tuple(
@@ -36,6 +37,11 @@ class FakeFullyConvolutionalSigLIP(torch.nn.Module):
 
     def logit(self, a, b):
         return (a[:, :1] - b[:, :1]) + 0.5
+
+    def pmi(self, logits):
+        return logits - torch.log(
+            self.pi_train / (1.0 - self.pi_train)
+        )
 
 
 def _trainer_cfg():
@@ -249,6 +255,7 @@ def test_fully_convolutional_prediction_returns_pairwise_outputs(spacing):
             c2,
             neg_indices,
             torch.ones(2, dtype=torch.bool),
+            pi_test=trainer.pi_train,
         )
     )
 
@@ -629,9 +636,35 @@ def test_prediction_uses_logits_with_existing_negative_indices():
         c2,
         neg_indices,
         torch.ones(3, dtype=torch.bool),
+        pi_test=trainer.pi_train,
     )
 
     assert labels.shape == (9, 1)
     assert indices_1.tolist() == [0, 1, 2, 0, 0, 1, 1, 2, 2]
     assert indices_2.tolist() == [0, 1, 2, 1, 2, 0, 2, 0, 1]
     torch.testing.assert_close(pred_p_paired, torch.sigmoid(logits))
+
+
+def test_prediction_rebases_pmi_to_the_requested_test_prior():
+    discriminator = FakeFullyConvolutionalSigLIP(pi_train=0.25)
+    trainer = DiscriminatorTrainer(
+        cfg=_trainer_cfg(),
+        discriminator=discriminator,
+    )
+    c1 = torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1)
+    c2 = torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1)
+    neg_indices = torch.tensor([[1], [0]])
+    pi_test = 0.5
+
+    pred_p_paired, _, _, _, balanced_logits = trainer._predict_pair_batch(
+        c1,
+        c2,
+        neg_indices,
+        torch.ones(2, dtype=torch.bool),
+        pi_test=pi_test,
+    )
+    training_logits = torch.tensor([[0.0], [0.0], [-1.0], [1.0]])
+    expected_pmi = discriminator.pmi(training_logits)
+
+    torch.testing.assert_close(balanced_logits, expected_pmi)
+    torch.testing.assert_close(pred_p_paired, torch.sigmoid(expected_pmi))

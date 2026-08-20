@@ -1,4 +1,5 @@
 import logging
+import math
 from pathlib import Path
 
 import lightning as L
@@ -187,6 +188,10 @@ class DiscriminatorTrainer(L.LightningModule):
         )
 
     @property
+    def pi_train(self):
+        return float(self.discriminator.pi_train.item())
+
+    @property
     def wandb_run(self):
         if not self.cfg.wandb.enabled:
             return None
@@ -201,6 +206,7 @@ class DiscriminatorTrainer(L.LightningModule):
         c2,
         neg_indices,
         is_positive_pair,
+        pi_test,
     ):
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
         left, right, labels, indices_1, indices_2 = _build_pairs(
@@ -209,9 +215,14 @@ class DiscriminatorTrainer(L.LightningModule):
             neg_indices,
             is_positive_pair,
         )
-        logits = self.discriminator.logit(left, right).flatten(start_dim=1)
-        assert logits.shape == labels.shape
-        pred_p_paired = p_joint(logits)
+        training_logits = self.discriminator.logit(left, right).flatten(
+            start_dim=1
+        )
+        assert training_logits.shape == labels.shape
+        pmi = self.discriminator.pmi(training_logits)
+        test_prior_log_odds = math.log(pi_test / (1.0 - pi_test))
+        logits = pmi + test_prior_log_odds
+        pred_p_paired = p_joint(pmi, pi_test)
         return (
             pred_p_paired,
             labels,
@@ -342,6 +353,7 @@ class DiscriminatorTrainer(L.LightningModule):
             c2,
             neg_indices,
             is_positive_pair,
+            pi_test=self.pi_train,
         )
         loss, _ = _siglip_loss(
             logits,
@@ -403,6 +415,7 @@ class DiscriminatorTrainer(L.LightningModule):
             c2,
             neg_indices,
             is_positive_pair,
+            pi_test=0.5,
         )
         loss, per_pair_siglip_loss = _siglip_loss(
             logits,
