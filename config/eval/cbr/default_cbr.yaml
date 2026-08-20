@@ -1,5 +1,6 @@
 defaults:
   - /data@data: synthetic
+  - /eval/metric@metric: deepmi
   - _self_
 
 spacings:

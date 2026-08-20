@@ -9,11 +9,12 @@ from eval.registration.mapping_utils import (
     shift_with_zeros,
     tensor_to_mapping,
 )
-from eval.registration.metrics.deepmi import (
+from eval.metrics.deepmi import (
     DeepMIMetric,
     _valid_encoding_geometry,
 )
-from eval.registration.metrics.factory import build_metric
+from eval.metrics.factory import build_encoded_metric, build_metric
+from eval.metrics.interface import EncodedMetric
 
 
 class DenseSiglipModel(nn.Module):
@@ -77,6 +78,32 @@ def test_factory_builds_dense_deepmi_directly_from_the_checkpoint_model():
     assert isinstance(metric, DeepMIMetric)
     assert metric.model is model
     assert metric.stride == 4
+
+
+def test_factory_builds_deepmi_as_an_encoded_metric():
+    metric = build_encoded_metric(_deepmi_cfg(), DenseSiglipModel())
+
+    assert isinstance(metric, EncodedMetric)
+
+
+def test_public_encode_pads_small_volumes_and_compare_returns_mean_pmi():
+    model = DenseSiglipModel()
+    metric = DeepMIMetric(_deepmi_cfg(), model)
+    zeros = torch.zeros((2, 1, 32, 32, 32))
+    comparisons = torch.stack(
+        [
+            torch.zeros((1, 32, 32, 32)),
+            torch.ones((1, 32, 32, 32)),
+        ]
+    )
+
+    first_encodings = metric.encode(zeros)
+    second_encodings = metric.encode(comparisons)
+    scores = metric.compare(first_encodings, second_encodings)
+
+    assert model.encoded_inputs[0].shape == (2, 1, 33, 33, 33)
+    assert first_encodings.shape == (2, 2, 1, 1, 1)
+    torch.testing.assert_close(scores, torch.tensor([1.25, -0.75]))
 
 
 def test_valid_encoding_geometry_handles_mixed_axis_sizes():

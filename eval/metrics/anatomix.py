@@ -11,12 +11,12 @@ from eval.registration.mapping_utils import (
     resample_mapping,
     sample_image_pair_and_valid_mask,
 )
-from eval.registration.metrics.interface import RegistrationMetric
-from eval.registration.metrics.spatial_feature_ssd import (
+from eval.metrics.interface import Metric
+from eval.metrics.spatial_feature_ssd import (
     spatial_feature_ssd_cost_volume,
     validate_spatial_feature_ssd_config,
 )
-from eval.registration.metrics.utils import fill_masked_image
+from eval.metrics.utils import fill_masked_image
 
 
 def _minmax(image, clip):
@@ -28,7 +28,7 @@ def _minmax(image, clip):
     return (image - image_min) / (image_max - image_min)
 
 
-class AnatomixMetric(RegistrationMetric):
+class AnatomixMetric(Metric):
     """combine published anatomix features with MIND-SSC.
 
     the configured feature scale reproduces the paper's SSD representation.

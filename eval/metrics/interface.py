@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
 
 
-class RegistrationMetric(ABC):
-    """define the behavior every registration metric must expose."""
+class Metric(ABC):
+    """define the metric lifecycle shared by downstream evaluations."""
 
     name: str
     is_symmetric: bool
@@ -55,3 +55,15 @@ class RegistrationMetric(ABC):
     @abstractmethod
     def optimizers(self):
         """return optimizers for metric-owned trainable state."""
+
+
+class EncodedMetric(Metric):
+    """factor a metric into reusable representations and pair comparison."""
+
+    @abstractmethod
+    def encode(self, volumes):
+        """encode one batch of volumes independently of its comparison partner."""
+
+    @abstractmethod
+    def compare(self, first_encodings, second_encodings):
+        """return one higher-is-better score per aligned encoding pair."""

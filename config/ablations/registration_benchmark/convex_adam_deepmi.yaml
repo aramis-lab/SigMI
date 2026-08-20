@@ -1,5 +1,5 @@
 # @package _global_
 
 defaults:
-  - override /eval/registration/metric: deepmi
+  - override /eval/metric@eval.registration.metric: deepmi
   - override /eval/registration/solver: convex_adam

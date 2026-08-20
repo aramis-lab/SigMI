@@ -1,4 +1,4 @@
-from eval.registration.metrics.factory import build_metric
+from eval.metrics.factory import build_metric
 from eval.registration.solvers.convex_adam import ConvexAdamSolver
 from eval.registration.solvers.locor import LocorSolver
 

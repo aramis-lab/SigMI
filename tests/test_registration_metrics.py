@@ -8,9 +8,9 @@ from omegaconf import OmegaConf
 import pytest
 import torch
 
-from eval.registration.metrics.cost_volume import enumerate_cost_volume
-from eval.registration.metrics.interface import (
-    RegistrationMetric,
+from eval.metrics.cost_volume import enumerate_cost_volume
+from eval.metrics.interface import (
+    Metric,
 )
 from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
@@ -23,9 +23,9 @@ from eval.registration.mapping_utils import (
     smooth_mapping,
     tensor_to_mapping,
 )
-from eval.registration.metrics.locor import LocorMetric
-from eval.registration.metrics.mindssc import MINDSSCMetric
-from eval.registration.metrics.ssd import SSDMetric
+from eval.metrics.locor import LocorMetric
+from eval.metrics.mindssc import MINDSSCMetric
+from eval.metrics.ssd import SSDMetric
 from eval.registration.locor_upstream.registration import (
     _normalize,
     _smoothed_mapping,
@@ -196,7 +196,7 @@ def test_world_identity_stays_zero_with_non_unit_voxel_spacing():
     torch.testing.assert_close(displacement, torch.zeros_like(displacement))
 
 
-class RecordingMetric(RegistrationMetric):
+class RecordingMetric(Metric):
     name = "recording"
     is_symmetric = False
     channel_mode = "first"
@@ -419,7 +419,7 @@ def test_mindssc_applies_solver_filter_before_extracting_features():
 def test_registration_metric_symmetry_contract():
     assert SSDMetric.is_symmetric
     assert not LocorMetric.is_symmetric
-    assert isabstract(RegistrationMetric)
+    assert isabstract(Metric)
 
 
 def test_locor_direction_selection_respects_symmetry_override():

@@ -126,7 +126,7 @@ the deformation-smoothing settings act on transformation parameters or fields.
 
 ## Metric interface
 
-`metrics/interface.py` contains only the behavior-free `RegistrationMetric`
+`../metrics/interface.py` contains the behavior-free shared `Metric`
 ABC. Every concrete metric implements every lifecycle method explicitly,
 including stateless no-ops, so reading a metric class is sufficient to see its
 complete contract.
@@ -239,14 +239,14 @@ normal metric configuration.
 
 For a new metric:
 
-1. Implement the full `RegistrationMetric` ABC, including the exact
+1. Implement the full `Metric` ABC, including the exact
    preprocessing order and explicit no-op lifecycle methods.
 2. Set `name`, `is_symmetric`, and the channel policy.
 3. Add pair state, fixed caching, or trainable metric state only when required.
 4. Implement `cost_volume` using either the enumerated or spatial-feature SSD
    helper.
 5. Put all important metric behavior in the metric Hydra config and register it
-   in `metrics/factory.py`; keep filtering parameters in solver config.
+   in `../metrics/factory.py`; keep filtering parameters in solver config.
 
 For a new solver:
 

@@ -41,8 +41,8 @@ def _batch_samples(batch):
     return samples
 
 
-def _encode_embedding_dataset(
-    model,
+def _encode_dataset(
+    metric,
     dataset,
     device,
     seed: int,
@@ -80,7 +80,8 @@ def _encode_embedding_dataset(
             c1 = torch.stack([sample["c1"] for sample in batch_samples]).to(device)
             c2 = torch.stack([sample["c2"] for sample in batch_samples]).to(device)
 
-            emb_c1, emb_c2 = model.encode_multiple([c1, c2])
+            encodings = metric.encode(torch.cat([c1, c2], dim=0))
+            emb_c1, emb_c2 = encodings.split(c1.shape[0], dim=0)
             emb_c1 = emb_c1.detach().cpu()
             emb_c2 = emb_c2.detach().cpu()
 
@@ -90,66 +91,25 @@ def _encode_embedding_dataset(
     emb_c1 = torch.cat(emb_c1_list, dim=0)
     emb_c2 = torch.cat(emb_c2_list, dim=0)
 
-    return emb_c1, emb_c2, samples  # embeddings are (n_samples, emb_dim) each
+    return emb_c1, emb_c2, samples
 
 
-def _extract_dataset_modalities(
-    dataset,
-    seed: int,
-    batch_size: int,
-    num_workers: int,
-    spacing_name: str,
-):
-    """
-    collect raw modality tensors for direct pair-scoring models.
-    block_size controls gpu memory later during the cross-product compare.
-    """
-    loader = DataLoader(
-        dataset,
-        batch_size=batch_size,
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=torch.cuda.is_available(),
-        drop_last=False,
-        generator=make_torch_generator(seed, offset=300),
-        worker_init_fn=make_worker_init_fn(),
-    )
-
-    c1_list = []
-    c2_list = []
-    samples = []
-    for batch in tqdm(
-        loader,
-        total=len(loader),
-        desc=f"{spacing_name} | extract",
-        leave=False,
-    ):
-        batch_samples = _batch_samples(batch)
-        samples.extend(batch_samples)
-        c1_list.append(torch.stack([sample["c1"] for sample in batch_samples]))
-        c2_list.append(torch.stack([sample["c2"] for sample in batch_samples]))
-
-    c1 = torch.cat(c1_list, dim=0)
-    c2 = torch.cat(c2_list, dim=0)
-    return c1, c2, samples
-
-
-def _discriminate_blockwise(
-    model,
+def _compare_blockwise(
+    metric,
     feats_q: torch.Tensor,
     feats_k: torch.Tensor,
     device,
     block_size: int,
     spacing_name: str,
 ):
-    model.eval()
-
-    n_queries, emb_dim = feats_q.shape
+    n_queries = feats_q.shape[0]
     n_candidates = feats_k.shape[0]
+    encoding_shape = feats_q.shape[1:]
+    assert feats_k.shape[1:] == encoding_shape
 
     feats_q = feats_q.to(device)
     feats_k = feats_k.to(device)
-    probs = torch.empty((n_queries, n_candidates), dtype=torch.float32)
+    score_matrix = torch.empty((n_queries, n_candidates), dtype=torch.float32)
 
     query_block_starts = list(range(0, n_queries, block_size))
     for qs in tqdm(
@@ -169,74 +129,32 @@ def _discriminate_blockwise(
             q = query_block_feats.shape[0]
             k = cand_block_feats.shape[0]
 
-            query_expanded = query_block_feats[:, None, :].expand(q, k, emb_dim)
-            cand_expanded = cand_block_feats[None, :, :].expand(q, k, emb_dim)
+            query_expanded = query_block_feats[:, None].expand(
+                q,
+                k,
+                *encoding_shape,
+            )
+            cand_expanded = cand_block_feats[None, :].expand(
+                q,
+                k,
+                *encoding_shape,
+            )
 
-            pair_query = query_expanded.reshape(q * k, emb_dim)
-            pair_cand = cand_expanded.reshape(q * k, emb_dim)
-
-            with torch.no_grad():
-                pred_p_paired = model.discriminate(pair_query, pair_cand)
-            pred_p_paired = pred_p_paired.reshape(q, k).detach().cpu()
-            pred_chunks.append(pred_p_paired)
-
-        probs[qs:qe] = torch.cat(pred_chunks, dim=1)
-
-    return probs  # (n_queries, n_candidates)
-
-
-def _discriminate_images_blockwise(
-    model,
-    imgs_q: torch.Tensor,
-    imgs_k: torch.Tensor,
-    device,
-    block_size: int,
-    spacing_name: str,
-):
-    model.eval()
-
-    n_queries = imgs_q.shape[0]
-    n_candidates = imgs_k.shape[0]
-    img_shape = imgs_q.shape[1:]
-    probs = torch.empty((n_queries, n_candidates), dtype=torch.float32)
-
-    query_block_starts = list(range(0, n_queries, block_size))
-    for qs in tqdm(
-        query_block_starts,
-        total=len(query_block_starts),
-        desc=f"{spacing_name} | compare",
-        leave=False,
-    ):
-        qe = min(qs + block_size, n_queries)
-        query_block_imgs = imgs_q[qs:qe].to(device)
-
-        pred_chunks = []
-        for cs in range(0, n_candidates, block_size):
-            ce = min(cs + block_size, n_candidates)
-            cand_block_imgs = imgs_k[cs:ce].to(device)
-
-            q = query_block_imgs.shape[0]
-            k = cand_block_imgs.shape[0]
-
-            query_expanded = query_block_imgs[:, None].expand(q, k, *img_shape)
-            cand_expanded = cand_block_imgs[None, :].expand(q, k, *img_shape)
-
-            pair_query = query_expanded.reshape(q * k, *img_shape)
-            pair_cand = cand_expanded.reshape(q * k, *img_shape)
+            pair_query = query_expanded.reshape(q * k, *encoding_shape)
+            pair_cand = cand_expanded.reshape(q * k, *encoding_shape)
 
             with torch.no_grad():
-                pred_p_paired = model.discriminate(pair_query, pair_cand)
-            pred_p_paired = pred_p_paired.reshape(q, k).detach().cpu()
-            pred_chunks.append(pred_p_paired)
+                scores = metric.compare(pair_query, pair_cand)
+            pred_chunks.append(scores.reshape(q, k).detach().cpu())
 
-        probs[qs:qe] = torch.cat(pred_chunks, dim=1)
+        score_matrix[qs:qe] = torch.cat(pred_chunks, dim=1)
 
-    return probs  # (n_queries, n_candidates)
+    return score_matrix
 
 
-def _retrieval_metrics_for_probs_matrix(probs_matrix: torch.Tensor, top_ks):
-    n_queries = probs_matrix.shape[0]
-    ranked = torch.argsort(probs_matrix, dim=1, descending=True)
+def _retrieval_metrics_for_score_matrix(score_matrix: torch.Tensor, top_ks):
+    n_queries = score_matrix.shape[0]
+    ranked = torch.argsort(score_matrix, dim=1, descending=True)
 
     positive_ranks = []
     per_query = []
@@ -246,12 +164,12 @@ def _retrieval_metrics_for_probs_matrix(probs_matrix: torch.Tensor, top_ks):
         )
         positive_ranks.append(rank)
 
-        pred_p_paired = float(probs_matrix[query_idx, query_idx].item())
+        positive_score = float(score_matrix[query_idx, query_idx].item())
 
         row = {
             "query_index": query_idx,
             "positive_rank": rank,
-            "pred_p_paired": pred_p_paired,
+            "positive_score": positive_score,
         }
         per_query.append(row)
 
@@ -268,7 +186,7 @@ def _retrieval_metrics_for_probs_matrix(probs_matrix: torch.Tensor, top_ks):
     return metrics, per_query, ranked
 
 
-def _evaluate_single_spacing(cfg, model, spacing):
+def _evaluate_single_spacing(cfg, metric, spacing):
     spacing_name = spacing_to_name(spacing)
     dataset = get_cbr_dataset(
         cfg=cfg.eval.cbr,
@@ -278,62 +196,44 @@ def _evaluate_single_spacing(cfg, model, spacing):
     )
     seed_dataset_transforms(dataset, seed=cfg.seed + 3000)
 
-    if model.architecture in [
-        "shared_embedding",
-        "mlp_head",
-        "clip",
-        "siglip",
-    ]:  # shared_embedding to load legacy models of type mlp_head
-        logger.info(f"Encoding for spacing={spacing_name}")
-        embs_c1, embs_c2, samples = _encode_embedding_dataset(
-            model=model,
-            dataset=dataset,
-            device=torch.device(cfg.device),
-            seed=cfg.seed,
-            batch_size=cfg.eval.cbr.batch_size_extract,
-            num_workers=cfg.eval.cbr.num_workers,
-            spacing_name=spacing_name,
-        )
-
-        logger.info(f"Comparing pairs for spacing={spacing_name}")
-        probs_12 = _discriminate_blockwise(
-            model=model,
-            feats_q=embs_c1,
-            feats_k=embs_c2,
-            device=torch.device(cfg.device),
-            block_size=cfg.eval.cbr.block_size,
-            spacing_name=spacing_name,
-        )
-    elif model.architecture == "paired_channel":
-        logger.info(f"Extracting modality volumes for spacing={spacing_name}")
-        imgs_c1, imgs_c2, samples = _extract_dataset_modalities(
-            dataset=dataset,
-            seed=cfg.seed,
-            batch_size=cfg.eval.cbr.batch_size_extract,
-            num_workers=cfg.eval.cbr.num_workers,
-            spacing_name=spacing_name,
-        )
-
-        logger.info(f"Comparing image pairs for spacing={spacing_name}")
-        probs_12 = _discriminate_images_blockwise(
-            model=model,
-            imgs_q=imgs_c1,
-            imgs_k=imgs_c2,
-            device=torch.device(cfg.device),
-            block_size=cfg.eval.cbr.block_size,
-            spacing_name=spacing_name,
-        )
-    else:
-        raise ValueError(
-            f"Unsupported discriminator architecture: {model.architecture}"
-        )
-    probs_21 = probs_12.t().contiguous()
-
-    metrics_12, per_query_12, ranked_12 = _retrieval_metrics_for_probs_matrix(
-        probs_12, cfg.eval.cbr.top_ks
+    logger.info(f"Encoding for spacing={spacing_name}")
+    embs_c1, embs_c2, samples = _encode_dataset(
+        metric=metric,
+        dataset=dataset,
+        device=torch.device(cfg.device),
+        seed=cfg.seed,
+        batch_size=cfg.eval.cbr.batch_size_extract,
+        num_workers=cfg.eval.cbr.num_workers,
+        spacing_name=spacing_name,
     )
-    metrics_21, per_query_21, ranked_21 = _retrieval_metrics_for_probs_matrix(
-        probs_21, cfg.eval.cbr.top_ks
+
+    logger.info(f"Comparing pairs for spacing={spacing_name}")
+    scores_12 = _compare_blockwise(
+        metric=metric,
+        feats_q=embs_c1,
+        feats_k=embs_c2,
+        device=torch.device(cfg.device),
+        block_size=cfg.eval.cbr.block_size,
+        spacing_name=spacing_name,
+    )
+    scores_21 = (
+        scores_12.t().contiguous()
+        if metric.is_symmetric
+        else _compare_blockwise(
+            metric=metric,
+            feats_q=embs_c2,
+            feats_k=embs_c1,
+            device=torch.device(cfg.device),
+            block_size=cfg.eval.cbr.block_size,
+            spacing_name=spacing_name,
+        )
+    )
+
+    metrics_12, per_query_12, ranked_12 = _retrieval_metrics_for_score_matrix(
+        scores_12, cfg.eval.cbr.top_ks
+    )
+    metrics_21, per_query_21, ranked_21 = _retrieval_metrics_for_score_matrix(
+        scores_21, cfg.eval.cbr.top_ks
     )
 
     avg_metrics = {
@@ -354,8 +254,8 @@ def _evaluate_single_spacing(cfg, model, spacing):
 
     return {
         "samples": samples,
-        "pred_p_paired_12": probs_12,
-        "pred_p_paired_21": probs_21,
+        "scores_12": scores_12,
+        "scores_21": scores_21,
         "per_query_12": per_query_12,
         "per_query_21": per_query_21,
         "ranked_12": ranked_12,
@@ -364,7 +264,7 @@ def _evaluate_single_spacing(cfg, model, spacing):
     }
 
 
-def run_cbr_eval(cfg, model, wandb_run, output_dir):
+def run_cbr_eval(cfg, metric, wandb_run, output_dir):
     all_results = {}
     local_dir = (
         output_dir / cfg.local_logging.cbr.dir
@@ -382,7 +282,7 @@ def run_cbr_eval(cfg, model, wandb_run, output_dir):
         logger.info(f"Running CBR eval at spacing={spacing}")
         eval_outputs = _evaluate_single_spacing(
             cfg=cfg,
-            model=model,
+            metric=metric,
             spacing=spacing,
         )
         logger.info(f"Logging metrics for spacing={spacing_name}")

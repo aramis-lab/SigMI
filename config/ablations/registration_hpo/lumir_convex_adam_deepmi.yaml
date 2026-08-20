@@ -4,7 +4,7 @@ defaults:
   - /eval/registration/hpo: default
   - override /data@eval.registration.data: lumir
   - override /eval/registration/hpo/search_space: convex_adam_deepmi
-  - override /eval/registration/metric: deepmi
+  - override /eval/metric@eval.registration.metric: deepmi
   - override /eval/registration/solver: convex_adam
   - _self_
 

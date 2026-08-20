@@ -4,8 +4,8 @@ import torch
 
 from data.registration_transforms import identity_affine
 from eval.registration.mapping_utils import registration_sample_mapping
-from eval.registration.metrics.locor import LocorMetric
-from eval.registration.metrics.ssd import SSDMetric
+from eval.metrics.locor import LocorMetric
+from eval.metrics.ssd import SSDMetric
 from eval.registration.exceptions import EmptyRegistrationOverlapError
 from eval.registration.solvers.locor import (
     LocorSolver,

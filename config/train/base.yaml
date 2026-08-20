@@ -2,7 +2,7 @@ defaults:
   - /data@data: synthetic
   - /data@extensive_validation.registration.data: synthetic
   - /train/data@data_pipeline: default
-  - /eval/registration/metric@extensive_validation.registration.metric: deepmi
+  - /eval/metric@extensive_validation.registration.metric: deepmi
   - /eval/registration/solver@extensive_validation.registration.solver: locor
   - /eval/controlled_deformation@extensive_validation.controlled_deformation: default
   - override /data@extensive_validation.controlled_deformation.data: synthetic

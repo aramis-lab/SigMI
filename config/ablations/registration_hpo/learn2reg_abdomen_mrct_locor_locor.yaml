@@ -4,7 +4,7 @@ defaults:
   - /eval/registration/hpo: default
   - override /data@eval.registration.data: learn2reg-abdomen-mrct-2021
   - override /eval/registration/hpo/search_space: locor_locor
-  - override /eval/registration/metric: locor
+  - override /eval/metric@eval.registration.metric: locor
   - override /eval/registration/solver: locor
   - _self_
 

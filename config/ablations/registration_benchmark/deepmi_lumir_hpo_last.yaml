@@ -2,7 +2,7 @@
 
 # Full LUMIR evaluation using the selected DeepMI HPO trial 75.
 defaults:
-  - override /eval/registration/metric: deepmi
+  - override /eval/metric@eval.registration.metric: deepmi
   - override /eval/registration/solver: locor
 
 eval:

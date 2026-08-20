@@ -11,8 +11,8 @@ from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
     tensor_to_mapping,
 )
-from eval.registration.metrics.locor import LocorMetric
-import eval.registration.metrics.locor as modular_metric
+from eval.metrics.locor import LocorMetric
+import eval.metrics.locor as modular_metric
 from eval.registration.solvers.locor import register_locor
 import eval.registration.solvers.locor as modular_solver
 from eval.registration.upstream_parity.common import (

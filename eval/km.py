@@ -7,7 +7,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from eval.datasets import get_km_dataset
-from eval.cbr import _discriminate_blockwise, _discriminate_images_blockwise
+from eval.cbr import _compare_blockwise
 from utils.determinism import make_torch_generator, make_worker_init_fn
 from utils.offline_logging import write_csv, write_json
 
@@ -74,7 +74,7 @@ def extract_patch_grid(image, patch_size, include_edge_patches):
     return patches, patch_slices
 
 
-def _encode_patches(model, patches_c1, patches_c2, device, batch_size, sample_name):
+def _encode_patches(metric, patches_c1, patches_c2, device, batch_size, sample_name):
     emb_c1_chunks = []
     emb_c2_chunks = []
     with torch.no_grad():
@@ -87,18 +87,19 @@ def _encode_patches(model, patches_c1, patches_c2, device, batch_size, sample_na
             end = min(start + batch_size, patches_c1.shape[0])
             c1 = patches_c1[start:end].to(device)
             c2 = patches_c2[start:end].to(device)
-            emb_c1, emb_c2 = model.encode_multiple([c1, c2])
+            encodings = metric.encode(torch.cat([c1, c2], dim=0))
+            emb_c1, emb_c2 = encodings.split(c1.shape[0], dim=0)
             emb_c1_chunks.append(emb_c1.detach().cpu())
             emb_c2_chunks.append(emb_c2.detach().cpu())
 
     return torch.cat(emb_c1_chunks, dim=0), torch.cat(emb_c2_chunks, dim=0)
 
 
-def _positive_ranks(probs_matrix):
-    n_queries, n_candidates = probs_matrix.shape
+def _positive_ranks(score_matrix):
+    n_queries, n_candidates = score_matrix.shape
     n_matchable = min(n_queries, n_candidates)
     assert n_matchable > 0, "matching requires at least one keypoint per image"
-    ranked = torch.argsort(probs_matrix, dim=1, descending=True)
+    ranked = torch.argsort(score_matrix, dim=1, descending=True)
     ranks = []
     for query_idx in range(n_matchable):
         rank = int(
@@ -191,40 +192,27 @@ def aggregate_pair_metrics(pair_rows, top_ks):
     }
 
 
-def _score_patch_pair(cfg, model, patches_c1, patches_c2, sample_name):
+def _score_patch_pair(cfg, metric, patches_c1, patches_c2, sample_name):
     device = torch.device(cfg.device)
-    if model.architecture in ["shared_embedding", "mlp_head", "clip", "siglip"]:
-        embs_c1, embs_c2 = _encode_patches(
-            model=model,
-            patches_c1=patches_c1,
-            patches_c2=patches_c2,
-            device=device,
-            batch_size=cfg.eval.km.batch_size_extract,
-            sample_name=sample_name,
-        )
-        return _discriminate_blockwise(
-            model=model,
-            feats_q=embs_c1,
-            feats_k=embs_c2,
-            device=device,
-            block_size=cfg.eval.km.block_size,
-            spacing_name=sample_name,
-        )
-
-    if model.architecture == "paired_channel":
-        return _discriminate_images_blockwise(
-            model=model,
-            imgs_q=patches_c1,
-            imgs_k=patches_c2,
-            device=device,
-            block_size=cfg.eval.km.block_size,
-            spacing_name=sample_name,
-        )
-
-    raise ValueError(f"Unsupported discriminator architecture: {model.architecture}")
+    embs_c1, embs_c2 = _encode_patches(
+        metric=metric,
+        patches_c1=patches_c1,
+        patches_c2=patches_c2,
+        device=device,
+        batch_size=cfg.eval.km.batch_size_extract,
+        sample_name=sample_name,
+    )
+    return _compare_blockwise(
+        metric=metric,
+        feats_q=embs_c1,
+        feats_k=embs_c2,
+        device=device,
+        block_size=cfg.eval.km.block_size,
+        spacing_name=sample_name,
+    )
 
 
-def _pair_row(cfg, model, sample):
+def _pair_row(cfg, metric, sample):
     patch_size = tuple(int(v) for v in cfg.eval.km.patch_size)
     patches_c1, slices_c1 = extract_patch_grid(
         image=sample["c1"],
@@ -239,17 +227,27 @@ def _pair_row(cfg, model, sample):
     assert slices_c1 == slices_c2, "paired modalities must share grid slices"
 
     sample_name = f"pair_{_sample_value(sample, 'id')}"
-    probs_12 = _score_patch_pair(
+    scores_12 = _score_patch_pair(
         cfg=cfg,
-        model=model,
+        metric=metric,
         patches_c1=patches_c1,
         patches_c2=patches_c2,
         sample_name=sample_name,
     )
-    probs_21 = probs_12.t().contiguous()
+    scores_21 = (
+        scores_12.t().contiguous()
+        if metric.is_symmetric
+        else _score_patch_pair(
+            cfg=cfg,
+            metric=metric,
+            patches_c1=patches_c2,
+            patches_c2=patches_c1,
+            sample_name=sample_name,
+        )
+    )
 
-    ranks_12 = _positive_ranks(probs_12)
-    ranks_21 = _positive_ranks(probs_21)
+    ranks_12 = _positive_ranks(scores_12)
+    ranks_21 = _positive_ranks(scores_21)
     metrics_12 = direction_metrics_from_ranks(
         ranks=ranks_12,
         top_ks=cfg.eval.km.top_ks,
@@ -311,7 +309,7 @@ def _log_results(cfg, results, pair_rows, wandb_run, local_dir):
         write_csv(local_dir / "pairs.csv", pair_rows, columns=columns)
 
 
-def run_km_eval(cfg, model, wandb_run, output_dir):
+def run_km_eval(cfg, metric, wandb_run, output_dir):
     dataset = get_km_dataset(
         cfg=cfg.eval.km,
         seed=cfg.seed,
@@ -330,7 +328,7 @@ def run_km_eval(cfg, model, wandb_run, output_dir):
     pair_rows = []
     with torch.no_grad():
         for sample in tqdm(loader, total=len(dataset), desc="KM pairs", leave=True):
-            pair_rows.append(_pair_row(cfg=cfg, model=model, sample=sample))
+            pair_rows.append(_pair_row(cfg=cfg, metric=metric, sample=sample))
 
     results = aggregate_pair_metrics(pair_rows=pair_rows, top_ks=cfg.eval.km.top_ks)
     local_dir = (

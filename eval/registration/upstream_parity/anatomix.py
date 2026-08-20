@@ -10,9 +10,9 @@ import torch
 import torch.nn.functional as F
 
 from data.registration_transforms import identity_affine
-from eval.registration.metrics.anatomix import AnatomixMetric
-import eval.registration.metrics.anatomix as modular_metric
-from eval.registration.metrics.mindssc import fill_masked_image
+from eval.metrics.anatomix import AnatomixMetric
+import eval.metrics.anatomix as modular_metric
+from eval.metrics.mindssc import fill_masked_image
 from eval.registration.solvers.convex_adam import ConvexAdamSolver
 import eval.registration.solvers.convex_adam as modular_solver
 from eval.registration.upstream_parity.common import (

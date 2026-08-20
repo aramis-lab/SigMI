@@ -16,7 +16,7 @@ def minmax_normalize_values(values):
     values = values.float()
     image_min = values.amin()
     image_max = values.amax()
-    assert image_max > image_min, "registration images must be non-constant"
+    assert image_max > image_min, "metric inputs must be non-constant"
     return (values - image_min) / (image_max - image_min)
 
 

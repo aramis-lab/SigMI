@@ -4,18 +4,18 @@ from eval.registration.mapping_utils import (
     resample_mapping,
     sample_image_pair_and_valid_mask,
 )
-from eval.registration.metrics.interface import RegistrationMetric
-from eval.registration.metrics.spatial_feature_ssd import (
+from eval.metrics.interface import Metric
+from eval.metrics.spatial_feature_ssd import (
     spatial_feature_ssd_cost_volume,
     validate_spatial_feature_ssd_config,
 )
-from eval.registration.metrics.utils import (
+from eval.metrics.utils import (
     metric_channel_mode,
     minmax_normalize_values,
 )
 
 
-class SSDMetric(RegistrationMetric):
+class SSDMetric(Metric):
     name = "ssd"
     is_symmetric = True
 

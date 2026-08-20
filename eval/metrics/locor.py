@@ -4,11 +4,11 @@ from composable_mapping import Center, OriginalFOV, no_sampling_cache, samplable
 import torch
 from torch.optim import Adam
 
-from eval.registration.metrics.interface import RegistrationMetric
-from eval.registration.metrics.cost_volume import (
+from eval.metrics.interface import Metric
+from eval.metrics.cost_volume import (
     enumerate_cost_volume,
 )
-from eval.registration.metrics.utils import (
+from eval.metrics.utils import (
     metric_channel_mode,
     minmax_normalize_values,
 )
@@ -39,7 +39,7 @@ def _window_mean(stride, jitter):
     ]
 
 
-class LocorMetric(RegistrationMetric):
+class LocorMetric(Metric):
     """run LoCoR's upstream local regression over mapping inputs."""
 
     name = "locor"

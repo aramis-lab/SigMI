@@ -1,6 +1,6 @@
 defaults:
   - /data@data: upenn-gbm
-  - /eval/registration/metric@metric: deepmi
+  - /eval/metric@metric: deepmi
   - _self_
 
 split: val

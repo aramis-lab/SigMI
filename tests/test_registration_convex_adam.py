@@ -15,13 +15,13 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
     coupled_convex,
     inverse_consistency,
 )
-from eval.registration.metrics.anatomix import AnatomixMetric, _minmax
-from eval.registration.metrics.deepmi import DeepMIMetric
-from eval.registration.metrics.factory import build_metric
-from eval.registration.metrics.interface import (
-    RegistrationMetric,
+from eval.metrics.anatomix import AnatomixMetric, _minmax
+from eval.metrics.deepmi import DeepMIMetric
+from eval.metrics.factory import build_metric
+from eval.metrics.interface import (
+    Metric,
 )
-from eval.registration.metrics.spatial_feature_ssd import (
+from eval.metrics.spatial_feature_ssd import (
     spatial_feature_ssd_cost_volume,
 )
 from eval.registration.mapping_utils import (
@@ -32,9 +32,9 @@ from eval.registration.mapping_utils import (
     sample_image_pair_and_valid_mask,
     tensor_to_mapping,
 )
-from eval.registration.metrics.locor import LocorMetric
-from eval.registration.metrics.mindssc import MINDSSCMetric
-from eval.registration.metrics.ssd import SSDMetric
+from eval.metrics.locor import LocorMetric
+from eval.metrics.mindssc import MINDSSCMetric
+from eval.metrics.ssd import SSDMetric
 from eval.registration.solvers.convex_adam import (
     ConvexAdamSolver,
     _cost_volume,
@@ -269,7 +269,7 @@ def _median_runtime(function):
     return median(runtimes)
 
 
-class CountingMetric(RegistrationMetric):
+class CountingMetric(Metric):
     name = "counting"
     is_symmetric = True
     channel_mode = "first"
@@ -691,7 +691,7 @@ def test_metric_configs_do_not_own_image_smoothing(metric_name):
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                f"eval/registration/metric={metric_name}",
+                f"eval/metric@eval.registration.metric={metric_name}",
             ],
         )
 

@@ -84,4 +84,4 @@ def test_aggregate_pair_metrics_weights_recall_and_means_matching_score():
     assert results["c1_to_c2"]["recall@1"] == pytest.approx(2 / 6)
     assert results["c1_to_c2"]["matching_score"] == pytest.approx(0.375)
     assert results["c2_to_c1"]["recall@1"] == pytest.approx(2 / 6)
-    assert results["avg"]["matching_score"] == pytest.approx(0.375)
+    assert results["avg"]["matching_score"] == pytest.approx(0.4375)

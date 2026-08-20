@@ -31,7 +31,7 @@ from eval.registration.mapping_utils import (
     registration_sample_mapping,
     smooth_mapping,
 )
-from eval.registration.metrics.interface import RegistrationMetric
+from eval.metrics.interface import Metric
 from eval.registration.solvers.interface import RegistrationSolver
 from eval.registration.locor_upstream.affine_transformation import (
     AffineTransformationTypeDefinition,
@@ -238,7 +238,7 @@ def register_locor(
     fixed: GridComposableMapping,
     moving: GridComposableMapping,
     solver_cfg,
-    metric: RegistrationMetric,
+    metric: Metric,
     bidirectional_for_symmetric_metrics: bool,
     debug_steps: set[int],
     devices: Sequence[torch_device] | None = None,
@@ -275,7 +275,7 @@ def _register(
     fixed: GridComposableMapping,
     moving: GridComposableMapping,
     solver_cfg,
-    metric: RegistrationMetric,
+    metric: Metric,
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     history: list[dict],
@@ -387,7 +387,7 @@ def _register_affine(
     moving: GridComposableMapping,
     stage_cfg,
     solver_cfg,
-    metric: RegistrationMetric,
+    metric: Metric,
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     rank: int | None,
@@ -546,7 +546,7 @@ def _register_dense(
     moving: GridComposableMapping,
     stage_cfg,
     solver_cfg,
-    metric: RegistrationMetric,
+    metric: Metric,
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     rank: int | None,

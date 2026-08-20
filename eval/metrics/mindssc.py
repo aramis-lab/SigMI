@@ -5,15 +5,15 @@ from eval.registration.mapping_utils import (
     resample_mapping,
     sample_image_pair_and_valid_mask,
 )
-from eval.registration.metrics.interface import RegistrationMetric
-from eval.registration.metrics.spatial_feature_ssd import (
+from eval.metrics.interface import Metric
+from eval.metrics.spatial_feature_ssd import (
     spatial_feature_ssd_cost_volume,
     validate_spatial_feature_ssd_config,
 )
-from eval.registration.metrics.utils import fill_masked_image
+from eval.metrics.utils import fill_masked_image
 
 
-class MINDSSCMetric(RegistrationMetric):
+class MINDSSCMetric(Metric):
     """extract MIND-SSC features and compare them with SSD."""
 
     name = "mindssc"

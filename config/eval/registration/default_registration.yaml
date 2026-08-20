@@ -1,6 +1,6 @@
 defaults:
   - /data@data: upenn-gbm
-  - metric: ssd
+  - /eval/metric@metric: ssd
   - solver: locor
   - _self_
 

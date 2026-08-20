@@ -6,5 +6,4 @@
 
 The file remains covered by the included MIT license. Checkpoint loading,
 preprocessing, MIND-SSC concatenation, and DeepMI metric integration live
-outside this directory in `eval/registration/metrics/anatomix.py`.
-
+outside this directory in `eval/metrics/anatomix.py`.
