@@ -22,8 +22,6 @@ eval:
       split: val
       n_samples: null
       sample_ids: null
-    metric:
-      zero_outside_mask: false
     solver:
       use_masks: false
     visualization:

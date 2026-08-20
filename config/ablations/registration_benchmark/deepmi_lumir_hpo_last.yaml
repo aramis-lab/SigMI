@@ -14,6 +14,3 @@ eval:
       affine:
         transformation_learning_rate: 0.06422334773825514
       base_dense_learning_rate: 0.0493641202219993
-    metric:
-      sliding_window:
-        stride: [16, 16, 16]

@@ -5,12 +5,6 @@ defaults:
   - override /eval/registration/solver: locor
 
 eval:
-  registration:
-    metric:
-      loss_mode: sliding_window
-      embedding_score: cosine
-      sliding_window:
-        stride: [24, 24, 24]
   target:
     run_id: 20260720_030648_siglip_newval_registration_100k
     checkpoint_glob: "best-val_registration_tre_mean_mm*.ckpt"

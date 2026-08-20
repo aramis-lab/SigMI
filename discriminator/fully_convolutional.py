@@ -202,6 +202,7 @@ def main():
     ).eval()
     patch = torch.randn(1, 1, 33, 33, 33)
 
+    # the same patch in different surroundings
     first_padded_patch = F.pad(
         patch,
         (4, 2, 3, 5, 2, 6),
@@ -213,9 +214,21 @@ def main():
         value=3.0,
     )
 
+    # the same patch with some values at the border changed
+    modified_patch = patch.clone()
+    modified_patch[0, 0, 0, 0, :] += 10_000.0
+    modified_padded_patch = F.pad(
+        modified_patch,
+        (4, 2, 3, 5, 2, 6),
+        value=-2.0,
+    )
+
     with torch.no_grad():
         first_embeddings = net.encode(first_padded_patch)
         second_embeddings = net.encode(second_padded_patch)
+        modified_embeddings = net.encode(modified_padded_patch)
+
+    print("embedding batch shape:", first_embeddings.shape)
 
     first_center_embedding = first_embeddings[0, :, 2, 3, 4]
     second_center_embedding = second_embeddings[0, :, 4, 6, 1]
@@ -224,9 +237,17 @@ def main():
         second_center_embedding,
     )
 
+    modified_center_embedding = modified_embeddings[0, :, 2, 3, 4]
+    eq_modified = torch.equal(
+        first_center_embedding,
+        modified_center_embedding,
+    )
+
     print(f"center embeddings are equal: {eq}")
-    print(f"first center embedding: {first_center_embedding}")
-    print(f"second center embedding: {second_center_embedding}")
+    print(f"first embedding: {first_center_embedding}")
+    print(f"second embedding: {second_center_embedding}")
+    print(f"embedding with modified border voxel is equal (should be False): {eq_modified}")
+    print(f"modified embedding: {modified_center_embedding}")
 
 
 if __name__ == "__main__":

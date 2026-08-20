@@ -160,12 +160,6 @@ extensive_validation:
         enabled: ${train.extensive_validation.registration.data.registration_integration.exports.lumir_learn2reg_2025}
         output_dir: exports/lumir_learn2reg_2025
 
-    metric:
-      loss_mode: sliding_window
-      sliding_window:
-        stride: [24, 24, 24]
-        sampling_mode: full
-
     # Every selected case gets the same artifacts as standalone registration eval.
     visualization:
       max_samples: ${train.extensive_validation.registration.dataset.n_samples}

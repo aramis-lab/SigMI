@@ -1,0 +1,252 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from omegaconf import OmegaConf
+
+from eval.registration.mapping_utils import (
+    axis_aligned_nifti_affine,
+    mapping_values_and_mask,
+    shift_with_zeros,
+    tensor_to_mapping,
+)
+from eval.registration.metrics.deepmi import (
+    DeepMIMetric,
+    _valid_encoding_geometry,
+)
+from eval.registration.metrics.factory import build_metric
+
+
+class DenseSiglipModel(nn.Module):
+    receptive_field = 33
+
+    def __init__(self, receptive_field=33):
+        super().__init__()
+        self.receptive_field = receptive_field
+        self.scale = nn.Parameter(torch.tensor(1.0))
+        self.encoded_inputs = []
+
+    def encode(self, volumes):
+        self.encoded_inputs.append(volumes.detach().clone())
+        radius = self.receptive_field // 2
+        centers = (
+            volumes
+            if radius == 0
+            else volumes[
+                ...,
+                radius:-radius,
+                radius:-radius,
+                radius:-radius,
+            ]
+        )
+        return self.scale * torch.cat([centers, 1.0 - centers], dim=1)
+
+    def logit(self, fixed_features, moving_features):
+        fixed_features = F.normalize(fixed_features, dim=1)
+        moving_features = F.normalize(moving_features, dim=1)
+        dot_product = (fixed_features * moving_features).sum(dim=1, keepdim=True)
+        return 2.0 * dot_product - 1.0
+
+    def pmi(self, logits):
+        return logits + 0.25
+
+
+def _mapping(values, mask=None):
+    return tensor_to_mapping(
+        image=values,
+        mask=mask,
+        nifti_affine=axis_aligned_nifti_affine(torch.ones(3)),
+    )
+
+
+def test_factory_builds_dense_deepmi_directly_from_the_checkpoint_model():
+    model = DenseSiglipModel()
+
+    metric = build_metric(
+        OmegaConf.create({"name": "deepmi", "requires_checkpoint": True}),
+        model,
+    )
+
+    assert isinstance(metric, DeepMIMetric)
+    assert metric.model is model
+
+
+def test_valid_encoding_geometry_handles_mixed_axis_sizes():
+    padding, feature_shape, input_start = _valid_encoding_geometry(
+        (31, 33, 35),
+        receptive_field=33,
+    )
+
+    assert padding == (0, 0, 0, 0, 1, 1)
+    assert feature_shape == (1, 1, 3)
+    assert input_start == (15, 16, 16)
+
+
+def test_fixed_cache_encodes_one_unmasked_volume_then_masks_dense_features():
+    model = DenseSiglipModel()
+    metric = DeepMIMetric(model)
+    values = torch.arange(35**3, dtype=torch.float32).reshape(1, 1, 35, 35, 35)
+    mask = torch.ones_like(values, dtype=torch.bool)
+    mask[:, :, 17, 17, 17] = False
+    mapping = _mapping(values, mask)
+
+    def require_unmasked_filter_input(filter_input):
+        _, filter_mask = mapping_values_and_mask(filter_input)
+        assert filter_mask.all()
+        return filter_input
+
+    prepared = metric.preprocess(
+        mapping,
+        role="fixed",
+        mapping_filter=require_unmasked_filter_input,
+    )
+    prepared_values, prepared_mask = mapping_values_and_mask(prepared)
+
+    assert model.encoded_inputs == []
+    torch.testing.assert_close(prepared_values, values / values.max())
+    assert torch.equal(prepared_mask, mask)
+
+    metric.initialize_fixed_cache(prepared)
+    features = metric.fixed_cache[0]
+    feature_values, feature_mask = mapping_values_and_mask(features)
+
+    assert len(model.encoded_inputs) == 1
+    assert model.encoded_inputs[0].shape == values.shape
+    torch.testing.assert_close(
+        model.encoded_inputs[0][~mask],
+        (values / values.max())[~mask],
+    )
+    assert feature_values.shape == (1, 2, 3, 3, 3)
+    assert feature_values[:, :, 1, 1, 1].eq(0.0).all()
+    assert torch.equal(feature_mask, mask[..., 16:-16, 16:-16, 16:-16])
+    first_feature_coordinate = (
+        features.coordinate_system.grid.generate_values()[0, :, 0, 0, 0]
+    )
+    torch.testing.assert_close(first_feature_coordinate, torch.full((3,), 16.0))
+    assert model.scale.requires_grad is False
+
+
+def test_encoding_pads_an_undersized_volume_to_one_receptive_field():
+    model = DenseSiglipModel()
+    metric = DeepMIMetric(model)
+    values = torch.arange(32**3, dtype=torch.float32).reshape(1, 1, 32, 32, 32)
+    mask = torch.ones_like(values, dtype=torch.bool)
+    mask[:, :, 16, 16, 16] = False
+
+    prepared = metric.preprocess(
+        _mapping(values, mask),
+        role="moving",
+        mapping_filter=lambda image: image,
+    )
+    metric.initialize_fixed_cache(prepared)
+    features = metric.fixed_cache[0]
+    feature_values, feature_mask = mapping_values_and_mask(features)
+
+    assert model.encoded_inputs[0].shape == (1, 1, 33, 33, 33)
+    torch.testing.assert_close(
+        model.encoded_inputs[0][..., :32, :32, :32],
+        values / values.max(),
+    )
+    assert model.encoded_inputs[0][..., -1, :, :].eq(0.0).all()
+    assert model.encoded_inputs[0][..., :, -1, :].eq(0.0).all()
+    assert model.encoded_inputs[0][..., :, :, -1].eq(0.0).all()
+    assert feature_values.shape == (1, 2, 1, 1, 1)
+    assert feature_values.eq(0.0).all()
+    assert feature_mask.eq(False).all()
+    feature_coordinate = (
+        features.coordinate_system.grid.generate_values()[0, :, 0, 0, 0]
+    )
+    torch.testing.assert_close(feature_coordinate, torch.full((3,), 16.0))
+
+
+def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
+    metric = DeepMIMetric(DenseSiglipModel(receptive_field=1))
+    fixed = torch.zeros((1, 1, 2, 2, 2))
+    moving = fixed.clone()
+    moving[:, :, 1, 1, 1] = 1.0
+    fixed_mask = torch.ones((1, 1, 2, 2, 2), dtype=torch.bool)
+    moving_mask = fixed_mask.clone()
+    moving_mask[:, :, 1, 1, 1] = False
+
+    fixed_mapping = _mapping(fixed, fixed_mask)
+    metric.initialize_fixed_cache(fixed_mapping)
+    loss = metric.loss(
+        fixed_mapping,
+        _mapping(moving, moving_mask),
+    )
+
+    torch.testing.assert_close(loss, torch.tensor(-1.25))
+
+
+def test_loss_and_backward_reencodes_warped_image_and_differentiates_it():
+    model = DenseSiglipModel(receptive_field=1)
+    metric = DeepMIMetric(model)
+    fixed = torch.full((1, 1, 2, 2, 2), 0.25)
+    moving_values = torch.full((1, 1, 2, 2, 2), 0.75)
+    moving = moving_values.requires_grad_()
+    mask = torch.ones((1, 1, 2, 2, 2), dtype=torch.bool)
+    mask[:, :, 1, 1, 1] = False
+
+    fixed_mapping = _mapping(fixed, mask)
+    metric.initialize_fixed_cache(fixed_mapping)
+    assert len(model.encoded_inputs) == 1
+
+    loss = metric.loss_and_backward(
+        fixed_mapping,
+        _mapping(moving, mask),
+    )
+
+    assert torch.isfinite(loss)
+    assert len(model.encoded_inputs) == 2
+    torch.testing.assert_close(model.encoded_inputs[-1], moving.detach())
+    assert moving.grad is not None
+    expanded_mask = mask.expand_as(moving)
+    assert moving.grad[expanded_mask].abs().sum() > 0
+    assert moving.grad[~expanded_mask].eq(0.0).all()
+
+
+def test_dense_cost_volume_prefers_the_known_feature_displacement():
+    metric = DeepMIMetric(DenseSiglipModel(receptive_field=1))
+    fixed = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(17),
+    )
+    moving = shift_with_zeros(fixed, (0, 0, 2))
+    mask = torch.ones((1, 1, 4, 4, 4), dtype=torch.bool)
+    displacement_mesh = torch.tensor(
+        [
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 1.0],
+        ]
+    )
+
+    costs = metric.cost_volume(
+        direction_index=0,
+        fixed=_mapping(fixed, mask),
+        moving=_mapping(moving, mask),
+        displacement_mesh=displacement_mesh,
+        sampling_spacing=2,
+    )
+
+    assert costs.shape == (2, 2, 2, 2)
+    assert costs[1, :, :, 0].mean() < costs[0, :, :, 0].mean()
+
+
+def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
+    metric = DeepMIMetric(DenseSiglipModel(receptive_field=3))
+    fixed = torch.rand(
+        (1, 1, 6, 6, 6),
+        generator=torch.Generator().manual_seed(18),
+    )
+    mask = torch.ones_like(fixed, dtype=torch.bool)
+
+    costs = metric.cost_volume(
+        direction_index=0,
+        fixed=_mapping(fixed, mask),
+        moving=_mapping(fixed.clone(), mask),
+        displacement_mesh=torch.zeros((3, 1)),
+        sampling_spacing=2,
+    )
+
+    assert costs.shape == (1, 3, 3, 3)
+    assert costs[0, 1, 1, 1] < 0

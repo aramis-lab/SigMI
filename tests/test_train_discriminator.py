@@ -120,9 +120,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         "/ds/registration/synthetic"
     )
     assert registration_cfg.metric.name == "deepmi"
-    assert registration_cfg.metric.loss_mode == "sliding_window"
-    assert registration_cfg.metric.sliding_window.stride == [24, 24, 24]
-    assert registration_cfg.metric.sliding_window.sampling_mode == "full"
+    assert set(registration_cfg.metric) == {"name", "requires_checkpoint"}
     assert registration_cfg.solver.name == "locor"
     assert registration_cfg.visualization.max_samples == 10
     assert registration_cfg.visualization.step_indices == [79, 159, 239, 279, 319, 359]

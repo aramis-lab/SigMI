@@ -15,7 +15,6 @@ from eval.registration.hpo.candidate_selection import (
     best_posterior_trial_numbers,
 )
 from eval.registration.hpo.study import (
-    apply_hpo_parameters,
     build_search_distributions,
 )
 from eval.registration.exceptions import EmptyRegistrationOverlapError
@@ -91,11 +90,6 @@ def _expected_search_space(dataset, solver, metric):
     if solver == "convex_adam" and metric == "deepmi":
         expected["grid_spacing"] = ("int", 3, 5, False)
         expected["displacement_half_width"] = ("int", 1, 4, False)
-    if metric == "deepmi":
-        expected["minimum_mask_fraction"] = (
-            "categorical",
-            (0.0, 0.1, 0.25),
-        )
     if metric == "locor":
         expected.update(LOCOR_METRIC_SPACE)
         if solver == "convex_adam":
@@ -143,8 +137,6 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         assert cfg.eval.registration.data.name == "lumir"
         assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
         assert cfg.eval.registration.solver.use_masks is False
-        if metric == "deepmi":
-            assert cfg.eval.registration.metric.zero_outside_mask is False
         if metric == "anatomix":
             assert cfg.eval.registration.metric.fixed_clip is None
     else:
@@ -161,52 +153,30 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
             ]
 
 
-def _low_parameters(hpo_cfg):
-    parameters = {}
-    for name, parameter_cfg in hpo_cfg.search_space.items():
-        if parameter_cfg.distribution == "categorical":
-            parameters[name] = parameter_cfg.choices[0]
-        else:
-            parameters[name] = parameter_cfg.low
-    return parameters
-
-
 @pytest.mark.parametrize("solver", ("convex_adam", "locor"))
-def test_deepmi_keeps_stride_24_and_only_searches_patch_validity(solver):
+def test_deepmi_has_no_registration_metric_hyperparameters(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
     metric_cfg = cfg.eval.registration.metric
 
-    assert metric_cfg.loss_mode == "sliding_window"
-    assert metric_cfg.sliding_window.sampling_mode == "jitter"
-    assert metric_cfg.sliding_window.include_edge_patches is True
-    assert metric_cfg.embedding_score == "cosine"
-    assert list(metric_cfg.patch_size) == [32, 32, 32]
-    assert list(metric_cfg.sliding_window.stride) == [24, 24, 24]
+    assert set(metric_cfg) == {"name", "requires_checkpoint"}
     assert {
         str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
         if str(parameter.path).startswith("eval.registration.metric")
-    } == {"eval.registration.metric.minimum_mask_fraction"}
+    } == set()
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "locor"))
-def test_abdomen_deepmi_mask_states_are_coupled(solver):
+def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     cfg = _compose_profile(
         "learn2reg_abdomen_mrct",
         solver,
         "deepmi",
     )
-    hpo_cfg = cfg.eval.registration.hpo
-    for use_masks in (False, True):
-        parameters = _low_parameters(hpo_cfg)
-        parameters["use_masks"] = use_masks
-        configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
-
-        assert configured.eval.registration.solver.use_masks is use_masks
-        assert (
-            configured.eval.registration.metric.zero_outside_mask
-            is use_masks
-        )
+    use_masks = cfg.eval.registration.hpo.search_space.use_masks
+    assert str(use_masks.path) == "eval.registration.solver.use_masks"
+    assert list(use_masks.choices) == [False, True]
+    assert set(cfg.eval.registration.metric) == {"name", "requires_checkpoint"}
 
 
 def test_locor_solver_preserves_full_five_stage_schedule():

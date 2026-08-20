@@ -35,11 +35,12 @@ subset.
 ## ConvexAdam solver space
 
 This five-parameter block is shared by the three ConvexAdam metric profiles,
-except that DeepMI uses narrower convex-grid ranges because its neural patch
-lattice and final cost volume still scale with every candidate-control-point
-pair. DeepMI encodes every unique patch center once and constructs candidate
-costs from embedding-lattice slices, but the coupled-convex stage still consumes
-the complete discrete cost volume.
+except that DeepMI uses narrower convex-grid ranges because its final cost
+volume still scales with every candidate-control-point pair. During discrete
+initialization DeepMI encodes each complete image into a dense valid descriptor
+volume once, pads its local costs to the full control grid, and supplies that
+complete cost volume to the coupled-convex stage. Adam subsequently deforms
+images and re-encodes the warped moving image for each loss evaluation.
 
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |
@@ -88,10 +89,8 @@ Only LoCoR exposes metric hyperparameters in the upstream experiments.
 
 The remaining metrics deliberately add no metric dimensions:
 
-- **DeepMI:** fixed `32^3` patches, cosine score, jittered sliding window, and
-  stride `[24,24,24]`, as agreed. In addition to the selected solver,
-  `minimum_mask_fraction` is categorical in `{0, 0.1, 0.25}` so HPO can reject
-  low-validity patches without changing stride handling.
+- **DeepMI:** no registration-specific hyperparameters. It computes one dense
+  feature per valid 33-cubed input window and registers the voxelwise mean PMI.
 - **Anatomix:** fixed published feature scale `0.1`, MIND radius/dilation `1/2`,
   loss scale `12`, network architecture, and `128^3` sliding-window extraction
   with overlap `0.8`. Upstream Anatomix searches solver parameters, not these
@@ -101,20 +100,14 @@ The remaining metrics deliberately add no metric dimensions:
   aggregation. Neither upstream LoCoR's MIND ablation nor Anatomix searches the
   descriptor settings.
 
-This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC, 6 for
-ConvexAdam with DeepMI, 6 for LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
-Abdomen adds the mask dimension to every study, producing 6, 7, 7, and 5
-dimensions respectively.
+This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC or DeepMI,
+6 for LoCoR with LoCoR, and 3 for LoCoR with DeepMI. Abdomen adds the mask
+dimension to every study, producing 6, 7, and 4 dimensions respectively.
 
 ## Mask policy
 
 LuMIR is always unmasked (`solver.use_masks: false`). Abdomen appends one
-categorical parameter, `solver.use_masks in {false,true}`, to every reusable
-solver-metric space, corresponding exactly to no ROI masks versus both provided
-ROI masks.
-
-For DeepMI, `metric.zero_outside_mask` interpolates the sampled
-`solver.use_masks` value. This permits only the coherent states
-`(use_masks=false, zero_outside_mask=false)` and
-`(use_masks=true, zero_outside_mask=true)`. It prevents both mixed policies
-without conditional-parameter code or changes to HEBO.
+categorical parameter, `solver.use_masks in {false,true}`, to every study,
+corresponding exactly to no ROI masks versus both provided ROI masks. When a
+mask is active, DeepMI's network still sees the unmasked image and only the
+resulting dense descriptors are masked voxelwise afterward.

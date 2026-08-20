@@ -10,7 +10,7 @@ def build_metric(metric_cfg, model):
     if metric_name == "ssd":
         return SSDMetric(metric_cfg=metric_cfg)
     if metric_name == "deepmi":
-        return DeepMIMetric(metric_cfg=metric_cfg, model=model)
+        return DeepMIMetric(model=model)
     if metric_name == "locor":
         return LocorMetric(metric_cfg=metric_cfg)
     if metric_name == "mindssc":

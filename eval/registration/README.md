@@ -136,6 +136,7 @@ complete contract.
 | `name` | stable result/configuration name | evaluator and logs |
 | `is_symmetric` | whether exchanging fixed and moving preserves the objective | LoCoR direction scheduling |
 | `channel_mode` | select the first input channel or all channels | common metric sampling |
+| `preprocess_spatial_multiple` | required input-grid divisibility before preprocessing | ConvexAdam input padding |
 | `preprocess(image, role, mapping_filter, output_coordinate_system=None)` | apply the required solver filter at the metric-specific semantic insertion point, convert values to the metric representation, and optionally use the solver grid | both solvers |
 | `initialize_pair(fixed, moving)` | reset or build pair-specific metric state | both solvers |
 | `maybe_fit_for_fixed_deformation(fixed, moving)` | optionally fit metric state before deformation search while the deformation stays fixed | ConvexAdam discrete initialization |
@@ -166,8 +167,15 @@ upstream order without giving metrics image-pyramid policy.
 | SSD | min-max-normalized image channels | symmetric | none | upstream-style pooled SSD correlation | after normalization |
 | MIND-SSC | MIND-SSC descriptors, including masked-image filling | symmetric | none | upstream-style pooled descriptor SSD correlation | before descriptor extraction |
 | Anatomix | scaled Anatomix U-Net features concatenated with MIND-SSC | symmetric | none | upstream-style pooled descriptor SSD correlation | before feature extraction |
-| DeepMI | min-max-normalized channels scored by the frozen evaluation model | architecture-dependent | none | patch-pair scores over the candidate grid | after normalization |
+| DeepMI | min-max-normalized single-channel images; dense descriptors are metric-internal | symmetric | none | valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
 | LoCoR | normalized intensity and derivative-magnitude channels | asymmetric | two directional feature extractors | local least-squares scores over candidates | after normalization and before derivative construction |
+
+DeepMI never changes the solver's deformation grid. For coupled-convex
+initialization it encodes the fixed and moving images once, scores the compact
+valid descriptor lattice, and pads those costs back onto the complete control
+grid. During continuous optimization it caches the fixed descriptors but
+re-encodes the newly warped moving image for every loss call; descriptors are
+therefore never deformed directly.
 
 The LoCoR solver supplies mask-normalized Gaussian filtering at every image
 stage, with the upstream truncation configured by
@@ -176,10 +184,9 @@ filter, including when its metric is Anatomix or LoCoR, and therefore performs
 no pure-image smoothing. Its `adam_smoothing_*` and `final_smoothing*` settings
 smooth only the displacement field.
 
-When a stage visualization directory is supplied, DeepMI writes its active
-patch count and LoCoR writes its active window count to `sampling.json`. These
-are representation-specific diagnostics and are not part of the common loss or
-solver-result contracts.
+When a stage visualization directory is supplied, LoCoR writes its active
+window count to `sampling.json`. This representation-specific diagnostic is not
+part of the common loss or solver-result contracts.
 
 ## Configuration ownership
 
@@ -202,10 +209,9 @@ normal metric configuration.
 
 1. **Optimization ownership is split.** Solvers own the optimization loops,
    zero gradients, and step optimizers, but `metric.loss_and_backward` owns the
-   backward call and `metric.optimizers()` constructs Adam optimizers. DeepMI's
-   streamed patch backward makes a purely solver-owned backward call
-   non-trivial without materializing the full graph. A future cleanup should
-   model gradient accumulation as an explicit optional metric capability.
+   backward call and `metric.optimizers()` constructs Adam optimizers. A future
+   cleanup could move the ordinary backward call into the solvers and retain an
+   explicit optional capability only for metrics with custom gradient handling.
 
 2. **Checkpoint ownership differs by learned metric.** DeepMI receives an
    externally prepared evaluation model and declares `requires_checkpoint=true`.
@@ -227,10 +233,9 @@ normal metric configuration.
 
 4. **Metric evaluation can perform artifact I/O.** Solvers create
     stage-specific visualization directories and pass them into `loss`, while
-    DeepMI may write metric visualizations during that loss call. This is useful
-    for representation-specific diagnostics, but makes objective evaluation
-    side-effectful. A callback or diagnostics object would separate scoring
-    from artifact orchestration more clearly.
+    LoCoR may write metric diagnostics during that loss call. A callback or
+    diagnostics object would separate scoring from artifact orchestration more
+    clearly.
 
 ## Adding an implementation
 

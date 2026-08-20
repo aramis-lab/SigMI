@@ -18,11 +18,10 @@ search_space:
     low: 1.0e-2
     high: 1.0
     log: true
-  # DeepMI exception to the shared Anatomix [2,6] range: even with unique patch
-  # centers encoded once, cost-volume size scales with the dense control grid.
-  # Grid spacings 2 and 3 dominated runtime in the original implementation.
-  # The vectorized cost volume makes 3 feasible, and both completed DeepMI
-  # searches selected the previous lower bound 4. Keep excluding grid 2.
+  # DeepMI exception to the shared Anatomix [2,6] range: cost-volume size scales
+  # with the dense control grid. Grid spacings 2 and 3 dominated runtime in the
+  # original implementation. Dense features make 3 feasible, and both completed
+  # DeepMI searches selected the previous lower bound 4. Keep excluding grid 2.
   grid_spacing:
     path: eval.registration.solver.grid_spacing
     distribution: int
@@ -46,9 +45,3 @@ search_space:
     low: 1.0e-1
     high: 2.0
     log: true
-  # DeepMI-only metric parameter. A zero threshold retains patches with no valid
-  # overlap, whose all-zero contents can create meaningless embedding matches.
-  minimum_mask_fraction:
-    path: eval.registration.metric.minimum_mask_fraction
-    distribution: categorical
-    choices: [0.0, 0.1, 0.25]

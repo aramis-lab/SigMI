@@ -16,12 +16,6 @@ dataset:
 lazy_backend:
   resolve_io: ${..data.backend.resolve_io}
 
-# One deterministic full patch keeps metric sampling noise out of the curves.
-metric:
-  loss_mode: sliding_window
-  sliding_window:
-    sampling_mode: full
-
 deformations:
   translation:
     enabled: true

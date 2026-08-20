@@ -4,7 +4,6 @@ import sys
 from time import perf_counter
 
 from hydra import compose, initialize_config_dir
-import numpy as np
 from omegaconf import OmegaConf
 import pytest
 import torch
@@ -17,7 +16,6 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
     inverse_consistency,
 )
 from eval.registration.metrics.anatomix import AnatomixMetric, _minmax
-from eval.registration.metrics.cost_volume import enumerate_cost_volume
 from eval.registration.metrics.deepmi import DeepMIMetric
 from eval.registration.metrics.factory import build_metric
 from eval.registration.metrics.interface import (
@@ -157,78 +155,6 @@ def test_convex_adam_passes_solver_owned_stage_visualization_dirs(tmp_path):
     assert (tmp_path / "metric_stages" / "adam").is_dir()
 
 
-def test_convex_adam_deepmi_dumps_convex_and_adam_stage_artifacts(tmp_path):
-    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(33))
-    moving = torch.roll(fixed, shifts=1, dims=4)
-
-    ConvexAdamSolver(
-        registration_cfg=_solver_registration_cfg(n_iterations=1),
-        device="cpu",
-        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
-    ).register(
-        metric=DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
-        sample=_sample(fixed, moving),
-        sample_dir=tmp_path,
-    )
-
-    for stage in ("convex", "adam"):
-        stage_dir = tmp_path / "metric_stages" / stage
-        assert (stage_dir / "overlap_crop.png").is_file()
-        assert (stage_dir / "overlap_crop.npz").is_file()
-        assert (stage_dir / "patch_pairs.png").is_file()
-        assert (stage_dir / "patch_pairs.npz").is_file()
-    convex = np.load(tmp_path / "metric_stages" / "convex" / "overlap_crop.npz")
-    adam = np.load(tmp_path / "metric_stages" / "adam" / "overlap_crop.npz")
-    np.testing.assert_allclose(convex["spacing_xyz"], [1.0, 1.0, 1.0])
-    np.testing.assert_allclose(adam["spacing_xyz"], [2.0, 2.0, 2.0])
-
-
-def test_deepmi_vectorized_cost_volume_preserves_full_convex_adam_solution():
-    fixed = torch.rand(
-        (1, 1, 8, 8, 8),
-        generator=torch.Generator().manual_seed(74),
-    )
-    moving = torch.roll(fixed, shifts=(1, -1), dims=(2, 4))
-    registration_cfg = _solver_registration_cfg(n_iterations=3)
-    registration_cfg.solver.use_masks = False
-    registration_cfg.visualization.step_indices = []
-    vectorized = ConvexAdamSolver(
-        registration_cfg=registration_cfg,
-        device="cpu",
-        convex_stage_metric=None,
-    ).register(
-        metric=DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
-        sample=_sample(fixed, moving),
-        sample_dir=None,
-    )
-    enumerated = ConvexAdamSolver(
-        registration_cfg=registration_cfg,
-        device="cpu",
-        convex_stage_metric=None,
-    ).register(
-        metric=EnumeratingDeepMIMetric(
-            _deepmi_cfg(),
-            MeanEnergyEmbeddingModel(),
-        ),
-        sample=_sample(fixed, moving),
-        sample_dir=None,
-    )
-
-    torch.testing.assert_close(
-        vectorized["displacement"],
-        enumerated["displacement"],
-        rtol=0.0,
-        atol=0.0,
-    )
-    torch.testing.assert_close(
-        vectorized["warped_moving"],
-        enumerated["warped_moving"],
-        rtol=0.0,
-        atol=0.0,
-    )
-    assert vectorized["history"] == enumerated["history"]
-
-
 def _sample(fixed, moving):
     return {
         "sample_id": "reproduction",
@@ -241,6 +167,36 @@ def _sample(fixed, moving):
         "moving_nifti_affine": torch.eye(4, dtype=torch.float64),
         "initial_affine": identity_affine(),
     }
+
+
+def test_convex_adam_keeps_full_grid_and_reencodes_warped_adam_images():
+    fixed = torch.rand(
+        (1, 1, 7, 8, 9),
+        generator=torch.Generator().manual_seed(75),
+    )
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    model = ValidMeanEnergyEmbeddingModel()
+
+    solution = ConvexAdamSolver(
+        registration_cfg=_solver_registration_cfg(n_iterations=2),
+        device="cpu",
+        convex_stage_metric=None,
+    ).register(
+        metric=DeepMIMetric(model),
+        sample=_sample(fixed, moving),
+        sample_dir=None,
+    )
+
+    assert model.encoded_shapes.count((1, 1, 8, 8, 10)) == 6
+    assert model.encoded_shapes.count((1, 1, 4, 4, 5)) == 3
+    assert solution["displacement"].shape == (3, 7, 8, 9)
+    assert solution["warped_moving"].shape == fixed.shape
+    assert torch.isfinite(solution["displacement"]).all()
+    assert all(
+        snapshot["warped_moving"].shape == fixed.shape
+        and snapshot["displacement"].shape == (3, 7, 8, 9)
+        for snapshot in solution["debug_warped"]
+    )
 
 
 @pytest.mark.parametrize("use_masks", [True, False])
@@ -389,63 +345,31 @@ class CountingMetric(RegistrationMetric):
 
 
 class MeanEnergyEmbeddingModel(torch.nn.Module):
-    architecture = "siglip"
+    receptive_field = 1
 
     def encode(self, images):
-        flattened = images.flatten(1)
-        return torch.stack(
-            [flattened.mean(dim=1), flattened.square().mean(dim=1)],
-            dim=1,
-        )
+        return torch.cat([images, images.square()], dim=1)
 
-    def encode_multiple(self, images):
-        embeddings = self.encode(torch.cat(images, dim=0))
-        return embeddings.split(images[0].shape[0], dim=0)
+    def logit(self, fixed_features, moving_features):
+        fixed_features = F.normalize(fixed_features, dim=1)
+        moving_features = F.normalize(moving_features, dim=1)
+        return (fixed_features * moving_features).sum(dim=1, keepdim=True)
 
-
-class EnumeratingDeepMIMetric(DeepMIMetric):
-    """retain the pre-vectorization cost volume as a solver-level oracle."""
-
-    def cost_volume(
-        self,
-        direction_index,
-        fixed,
-        moving,
-        displacement_mesh,
-        sampling_spacing,
-    ):
-        return enumerate_cost_volume(
-            local_costs=self.local_costs,
-            direction_index=direction_index,
-            fixed=fixed,
-            moving=moving,
-            displacement_mesh=displacement_mesh,
-            sampling_spacing=sampling_spacing,
-        )
+    def pmi(self, logits):
+        return logits
 
 
-def _deepmi_cfg():
-    return OmegaConf.create(
-        {
-            "name": "deepmi",
-            "requires_checkpoint": True,
-            "channel_mode": "first",
-            "patch_size": [2, 2, 2],
-            "patch_batch_size": 4,
-            "minimum_mask_fraction": 0.0,
-            "zero_outside_mask": True,
-            "loss_mode": "sliding_window",
-            "embedding_score": "cosine",
-            "visualization": {"n_patch_pairs": 3, "random_seed": 0},
-            "sliding_window": {
-                "stride": [1, 1, 1],
-                "sampling_mode": "full",
-                "cyclic_offset": {"effective_stride": [1, 1, 1]},
-                "include_edge_patches": True,
-            },
-            "random_patches": {"patch_count_coefficient": 8.0},
-        }
-    )
+class ValidMeanEnergyEmbeddingModel(MeanEnergyEmbeddingModel):
+    receptive_field = 3
+
+    def __init__(self):
+        super().__init__()
+        self.encoded_shapes = []
+
+    def encode(self, images):
+        self.encoded_shapes.append(tuple(images.shape))
+        centers = images[..., 1:-1, 1:-1, 1:-1]
+        return torch.cat([centers, centers.square()], dim=1)
 
 
 def _locor_cfg(static_iterations=1):
@@ -493,7 +417,7 @@ def _cross_solver_metrics():
             )
         ),
         "locor": LocorMetric(_locor_cfg()),
-        "deepmi": DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
+        "deepmi": DeepMIMetric(MeanEnergyEmbeddingModel()),
     }
 
 
