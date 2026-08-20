@@ -1,5 +1,5 @@
 defaults:
-  - /data@data: synthetic
+  - /data@data: synthetic-85-5-10
   - /data@extensive_validation.registration.data: synthetic
   - /train/data@data_pipeline: default
   - /eval/metric@extensive_validation.registration.metric: deepmi
