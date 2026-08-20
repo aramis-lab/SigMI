@@ -53,17 +53,5 @@ class RegistrationMetric(ABC):
         """score one fixed and transformed-moving mapping pair."""
 
     @abstractmethod
-    def loss_and_backward(
-        self,
-        fixed,
-        warped_moving,
-        weight=1.0,
-        cache_key=0,
-        retain_graph=False,
-        visualization_dir=None,
-    ):
-        """compute a weighted loss and backpropagate it."""
-
-    @abstractmethod
     def optimizers(self):
         """return optimizers for metric-owned trainable state."""

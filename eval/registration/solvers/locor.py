@@ -478,19 +478,20 @@ def _register_affine(
                 warped_moving = (
                     moving_initialized @ updated_deformation.affine
                 ).resample_to(fixed_initialized)
-                similarity_loss = metric.loss_and_backward(
+                similarity_loss = metric.loss(
                     fixed=fixed_initialized,
                     warped_moving=warped_moving,
                     cache_key=direction_index,
-                    weight=1.0 / n_directions,
-                    retain_graph=direction_position < n_directions - 1,
                     visualization_dir=(
                         visualization_dirs[direction_index]
                         if stage_step == 0
                         else None
                     ),
                 )
-                similarity_losses.append(similarity_loss)
+                (similarity_loss / n_directions).backward(
+                    retain_graph=direction_position < n_directions - 1
+                )
+                similarity_losses.append(similarity_loss.detach())
             loss = stack(similarity_losses).mean()
             optimizer.step()
             for metric_optimizer in metric_optimizers:
@@ -665,18 +666,17 @@ def _register_dense(
                 warped_moving = (
                     moving_initialized @ deformation_to_moving
                 ).resample_to(fixed_initialized)
-                similarity = metric.loss_and_backward(
+                similarity = metric.loss(
                     fixed=fixed_initialized,
                     warped_moving=warped_moving,
                     cache_key=direction_index,
-                    weight=1.0 / n_directions,
-                    retain_graph=True,
                     visualization_dir=(
                         visualization_dirs[direction_index]
                         if stage_step == 0
                         else None
                     ),
                 )
+                (similarity / n_directions).backward(retain_graph=True)
 
                 if not initial_deformation.inverse:
                     regularity = (
@@ -688,7 +688,7 @@ def _register_dense(
                 else:
                     regularity = tensor(0.0, device=device, dtype=similarity.dtype)
 
-                similarity_losses.append(similarity)
+                similarity_losses.append(similarity.detach())
                 regularization_losses.append(regularity)
             mean_similarity_loss = stack(similarity_losses).mean()
             mean_regularization_loss = stack(regularization_losses).mean()

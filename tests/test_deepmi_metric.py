@@ -232,7 +232,7 @@ def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
     torch.testing.assert_close(loss, torch.tensor(-1.25))
 
 
-def test_loss_and_backward_reencodes_warped_image_and_differentiates_it():
+def test_loss_reencodes_warped_image_and_differentiates_it():
     model = DenseSiglipModel(receptive_field=1)
     metric = DeepMIMetric(_deepmi_cfg(), model)
     fixed = torch.full((1, 1, 2, 2, 2), 0.25)
@@ -245,10 +245,11 @@ def test_loss_and_backward_reencodes_warped_image_and_differentiates_it():
     metric.initialize_fixed_cache(fixed_mapping)
     assert len(model.encoded_inputs) == 1
 
-    loss = metric.loss_and_backward(
+    loss = metric.loss(
         fixed_mapping,
         _mapping(moving, mask),
     )
+    loss.backward()
 
     assert torch.isfinite(loss)
     assert len(model.encoded_inputs) == 2

@@ -551,14 +551,15 @@ class ConvexAdamSolver(RegistrationSolver):
                     moving_adam,
                     warped_moving_mask,
                 )
-                loss = metric.loss_and_backward(
+                loss = metric.loss(
                     fixed=fixed_adam,
                     warped_moving=warped_moving,
-                    retain_graph=True,
                     visualization_dir=(
                         adam_visualization_dir if iteration == 0 else None
                     ),
                 )
+                loss.backward(retain_graph=True)
+                loss = loss.detach()
                 regularization.backward()
                 optimizer.step()
                 for metric_optimizer in metric_optimizers:

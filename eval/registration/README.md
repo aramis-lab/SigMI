@@ -143,7 +143,6 @@ complete contract.
 | `initialize_fixed_cache(fixed, cache_key)` | cache fixed-side state for repeated continuous loss calls | both solvers |
 | `cost_volume(...)` | score all discrete displacement candidates | ConvexAdam initialization |
 | `loss(fixed, warped_moving, ...)` | return the scalar similarity loss | both solvers and final evaluation |
-| `loss_and_backward(...)` | weight the similarity, call backward, and return the detached scalar loss | both continuous optimizers |
 | `optimizers()` | construct optimizers for metric-owned trainable state | both continuous optimizers |
 
 Regular-grid discrete search is part of the metric contract because every
@@ -207,11 +206,10 @@ normal metric configuration.
 
 ## Remaining inconsistencies and boundary debt
 
-1. **Optimization ownership is split.** Solvers own the optimization loops,
-   zero gradients, and step optimizers, but `metric.loss_and_backward` owns the
-   backward call and `metric.optimizers()` constructs Adam optimizers. A future
-   cleanup could move the ordinary backward call into the solvers and retain an
-   explicit optional capability only for metrics with custom gradient handling.
+1. **Metric optimizer construction remains metric-owned.** Solvers own the
+   optimization loops, including zeroing gradients, backward calls, and optimizer
+   steps, while `metric.optimizers()` constructs optimizers for learned metric
+   state.
 
 2. **Checkpoint ownership differs by learned metric.** DeepMI receives an
    externally prepared evaluation model and declares `requires_checkpoint=true`.

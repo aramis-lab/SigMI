@@ -97,22 +97,18 @@ class VisualizationRecordingSSDMetric(SSDMetric):
         super().__init__(_ssd_cfg())
         self.visualization_dirs = []
 
-    def loss_and_backward(
+    def loss(
         self,
         fixed,
         warped_moving,
-        weight=1.0,
         cache_key=0,
-        retain_graph=False,
         visualization_dir=None,
     ):
         self.visualization_dirs.append(visualization_dir)
-        return super().loss_and_backward(
+        return super().loss(
             fixed=fixed,
             warped_moving=warped_moving,
-            weight=weight,
             cache_key=cache_key,
-            retain_graph=retain_graph,
             visualization_dir=visualization_dir,
         )
 

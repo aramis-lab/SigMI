@@ -107,23 +107,5 @@ class MINDSSCMetric(RegistrationMetric):
         loss = square_error.sum() / valid_mask.expand_as(square_error).sum()
         return self.loss_scale * loss
 
-    def loss_and_backward(
-        self,
-        fixed,
-        warped_moving,
-        weight=1.0,
-        cache_key=0,
-        retain_graph=False,
-        visualization_dir=None,
-    ):
-        loss = self.loss(
-            fixed=fixed,
-            warped_moving=warped_moving,
-            cache_key=cache_key,
-            visualization_dir=visualization_dir,
-        )
-        (weight * loss).backward(retain_graph=retain_graph)
-        return loss.detach()
-
     def optimizers(self):
         return []
