@@ -100,25 +100,84 @@ def test_encode_reduces_each_arbitrary_spatial_dimension_by_32():
     assert embeddings.shape == (2, 8, 2, 3, 4)
 
 
-def test_encode_padded_returns_exactly_one_embedding_per_input_voxel(monkeypatch):
+@pytest.mark.parametrize("stride", [2, 3, 4, 5, 8])
+def test_arbitrary_stride_is_byte_identical_to_dense_subsampling(stride):
+    torch.set_num_threads(1)
+    torch.manual_seed(0)
+    model = _model().eval()
+    volumes = torch.randn(2, 1, 49, 50, 51)
+
+    with torch.no_grad():
+        dense_embeddings = model.encode(volumes)
+        strided_embeddings = model.encode(volumes, stride=stride)
+
+    assert torch.equal(
+        strided_embeddings,
+        dense_embeddings[..., ::stride, ::stride, ::stride],
+    )
+
+
+def test_stride_four_has_exact_contiguous_33_cube_gradient_support():
+    torch.set_num_threads(1)
+    model = _model().double().eval()
+    _make_all_convolution_paths_positive(model)
+    volume = torch.ones(
+        1,
+        1,
+        41,
+        41,
+        41,
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+
+    model.encode(volume, stride=4)[0, 0, 1, 1, 1].backward()
+
+    gradient_support = volume.grad[0, 0] != 0
+    expected_support = torch.zeros_like(gradient_support)
+    expected_support[4:37, 4:37, 4:37] = True
+    assert torch.equal(gradient_support, expected_support)
+    assert gradient_support.sum() == 33**3
+
+
+def test_stride_four_patch_is_byte_identical_in_different_surroundings():
+    torch.set_num_threads(1)
+    torch.manual_seed(0)
+    model = _model().eval()
+    patch = torch.randn(1, 1, 33, 33, 33)
+    first_padded_patch = F.pad(
+        patch,
+        (4, 3, 8, 1, 12, 2),
+        value=-2.0,
+    )
+    second_padded_patch = F.pad(
+        patch,
+        (12, 1, 4, 7, 8, 6),
+        value=10_000.0,
+    )
+
+    with torch.no_grad():
+        first_embeddings = model.encode(first_padded_patch, stride=4)
+        second_embeddings = model.encode(second_padded_patch, stride=4)
+
+    assert torch.equal(
+        first_embeddings[0, :, 3, 2, 1],
+        second_embeddings[0, :, 2, 1, 3],
+    )
+
+
+def test_encode_with_padding_returns_exactly_one_embedding_per_input_voxel():
     torch.set_num_threads(1)
     model = _model().eval()
     volumes = torch.randn(2, 1, 5, 6, 7)
-    encode_inputs = []
-    original_encode = model.encode
-
-    def recorded_encode(padded_volumes):
-        encode_inputs.append(padded_volumes)
-        return original_encode(padded_volumes)
-
-    monkeypatch.setattr(model, "encode", recorded_encode)
     with torch.no_grad():
-        embeddings = model.encode_padded(volumes)
+        embeddings = model.encode(volumes, pad=True)
+        expected_embeddings = model.encode(
+            F.pad(volumes, (16,) * 6, value=0.0)
+        )
 
-    expected_padded_volumes = F.pad(volumes, (16,) * 6, value=0.0)
     assert embeddings.shape == (2, 8, 5, 6, 7)
-    assert len(encode_inputs) == 1
-    assert torch.equal(encode_inputs[0], expected_padded_volumes)
+    assert torch.equal(embeddings, expected_embeddings)
 
 
 def test_encode_multiple_calls_encode_once_and_restores_batch_groups(monkeypatch):
@@ -131,10 +190,10 @@ def test_encode_multiple_calls_encode_once_and_restores_batch_groups(monkeypatch
     encode_calls = 0
     original_encode = model.encode
 
-    def counted_encode(volumes):
+    def counted_encode(volumes, stride=1, pad=False):
         nonlocal encode_calls
         encode_calls += 1
-        return original_encode(volumes)
+        return original_encode(volumes, stride=stride, pad=pad)
 
     monkeypatch.setattr(model, "encode", counted_encode)
     with torch.no_grad():
@@ -281,3 +340,11 @@ def test_main_reports_equal_center_embeddings(capsys):
 
     stdout = capsys.readouterr().out
     assert "center embeddings are equal: True" in stdout
+    assert (
+        "stride-4 embeddings are equal to every fourth dense embedding: True"
+        in stdout
+    )
+    assert (
+        "stride-4 patch embeddings are equal in different surroundings: True"
+        in stdout
+    )

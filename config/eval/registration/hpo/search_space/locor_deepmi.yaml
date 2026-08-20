@@ -3,6 +3,12 @@
 study_name: locor_deepmi
 
 search_space:
+  stride:
+    path: eval.registration.metric.stride
+    distribution: int
+    low: 1
+    high: 8
+    log: false
   # Exact upstream LoCoR log range from its MIND-SSC solver ablation.
   regularization_weight:
     path: eval.registration.solver.regularization_base_weight

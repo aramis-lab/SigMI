@@ -3,6 +3,12 @@
 study_name: convex_adam_deepmi
 
 search_space:
+  stride:
+    path: eval.registration.metric.stride
+    distribution: int
+    low: 1
+    high: 8
+    log: false
   # Anatomix Appendix A.2 endpoint range; integral displacement-grid spacing.
   adam_grid_spacing:
     path: eval.registration.solver.adam_grid_spacing

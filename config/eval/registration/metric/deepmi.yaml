@@ -1,2 +1,3 @@
 name: deepmi
 requires_checkpoint: true
+stride: 1

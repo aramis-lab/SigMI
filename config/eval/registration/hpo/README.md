@@ -79,18 +79,18 @@ global solver values above.
 
 ## Metric-specific space
 
-Only LoCoR exposes metric hyperparameters in the upstream experiments.
+LoCoR exposes its upstream metric parameters, while DeepMI searches the spacing
+of its exact local descriptor lattice.
 
 | Solver-metric | Additional parameter | Distribution | Source and decision |
 | --- | --- | --- | --- |
 | LoCoR + LoCoR | `feature_learning_rate` | log-uniform `[0.001,0.1]` | Exact upstream LoCoR feature-Adam range. This optimizer is separate from deformation Adam. |
 | LoCoR + LoCoR | `window_std` | uniform `[0.35,4]` | Exact upstream LoCoR Gaussian-window search and distribution. |
 | LoCoR + LoCoR | `n_features` | integer uniform `[1,5]` | Exact upstream LoCoR learned-basis count. |
+| ConvexAdam/LoCoR + DeepMI | `stride` | integer uniform `[1,8]` | Every positive integer is valid. It spaces 33-cubed local descriptors without changing their receptive field; ConvexAdam initialization remains dense. |
 
 The remaining metrics deliberately add no metric dimensions:
 
-- **DeepMI:** no registration-specific hyperparameters. It computes one dense
-  feature per valid 33-cubed input window and registers the voxelwise mean PMI.
 - **Anatomix:** fixed published feature scale `0.1`, MIND radius/dilation `1/2`,
   loss scale `12`, network architecture, and `128^3` sliding-window extraction
   with overlap `0.8`. Upstream Anatomix searches solver parameters, not these
@@ -100,9 +100,10 @@ The remaining metrics deliberately add no metric dimensions:
   aggregation. Neither upstream LoCoR's MIND ablation nor Anatomix searches the
   descriptor settings.
 
-This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC or DeepMI,
-6 for LoCoR with LoCoR, and 3 for LoCoR with DeepMI. Abdomen adds the mask
-dimension to every study, producing 6, 7, and 4 dimensions respectively.
+This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC, 6 for
+ConvexAdam with DeepMI or LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
+Abdomen adds the mask dimension to every study, producing 6, 7, and 5
+dimensions respectively.
 
 ## Mask policy
 

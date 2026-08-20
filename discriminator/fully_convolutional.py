@@ -75,12 +75,23 @@ class _ValidResNetBlock3D(nn.Module):
             )
         self.activation = nn.ReLU(inplace=True)
 
-    def forward(self, volumes):
+    def forward(self, volumes, output_stride=1):
         residual = volumes[..., 2:-2, 2:-2, 2:-2]
+        residual = residual[
+            ...,
+            ::output_stride,
+            ::output_stride,
+            ::output_stride,
+        ]
         residual = self.residual_projection(residual)
 
         features = self.activation(self.conv1(volumes))
-        features = self.conv2(features)
+        features = F.conv3d(
+            features,
+            self.conv2.weight,
+            bias=None,
+            stride=output_stride,
+        )
         return self.activation(features + residual)
 
 
@@ -155,21 +166,39 @@ class FullyConvolutional3DSigLIP(nn.Module):
     def siglip_temp(self):
         return self.siglip_log_temp.exp()
 
-    def encode(self, volumes):
-        """return one dense embedding for every valid 33-cubed input window."""
-        features = self.residual_stages(volumes)
+    def encode(self, volumes, stride=1, pad=False):
+        """encode every stride-th valid window without changing its receptive field.
+
+        striding only the final spatial convolution makes this exactly equivalent
+        to subsampling the dense embedding field, while avoiding its final dense
+        layer.
+        """
+        assert isinstance(stride, int) and stride >= 1
+        if pad:
+            radius = self.receptive_field // 2
+            volumes = F.pad(volumes, (radius,) * 6, value=0.0)
+        features = volumes
+        last_stage_index = len(self.residual_stages) - 1
+        for stage_index, stage in enumerate(self.residual_stages):
+            last_block_index = len(stage) - 1
+            for block_index, block in enumerate(stage):
+                block_stride = (
+                    stride
+                    if stage_index == last_stage_index
+                    and block_index == last_block_index
+                    else 1
+                )
+                features = block(features, output_stride=block_stride)
         return self.embedding_projection(features)
 
-    def encode_padded(self, volumes):
-        """zero-pad volumes so every input voxel receives one embedding."""
-        radius = self.receptive_field // 2
-        padded_volumes = F.pad(volumes, (radius,) * 6, value=0.0)
-        return self.encode(padded_volumes)
-
-    def encode_multiple(self, multiple_volumes):
+    def encode_multiple(self, multiple_volumes, stride=1, pad=False):
         """encode several batches together and restore their batch grouping."""
         batch_sizes = [volumes.shape[0] for volumes in multiple_volumes]
-        embeddings = self.encode(torch.cat(multiple_volumes, dim=0))
+        embeddings = self.encode(
+            torch.cat(multiple_volumes, dim=0),
+            stride=stride,
+            pad=pad,
+        )
         return torch.split(embeddings, batch_sizes, dim=0)
 
     def logit(self, first_embeddings, second_embeddings):
@@ -191,6 +220,8 @@ class FullyConvolutional3DSigLIP(nn.Module):
 
 
 def main():
+    """some basic tests to demo the fully conv net when running this file as a script"""
+
     torch.manual_seed(0)
     net = FullyConvolutional3DSigLIP(
         embedding_dim=8,
@@ -202,7 +233,7 @@ def main():
     ).eval()
     patch = torch.randn(1, 1, 33, 33, 33)
 
-    # the same patch in different surroundings
+    # the same patch in different surroundings yields the same embedding
     first_padded_patch = F.pad(
         patch,
         (4, 2, 3, 5, 2, 6),
@@ -211,10 +242,21 @@ def main():
     second_padded_patch = F.pad(
         patch,
         (1, 5, 6, 2, 4, 4),
-        value=3.0,
+        value=10_000.0,
     )
+    with torch.no_grad():
+        first_embeddings = net.encode(first_padded_patch)
+        second_embeddings = net.encode(second_padded_patch)
+    first_center_embedding = first_embeddings[0, :, 2, 3, 4]
+    second_center_embedding = second_embeddings[0, :, 4, 6, 1]
+    eq = torch.equal(
+        first_center_embedding,
+        second_center_embedding,
+    )
+    print(f"center embeddings are equal: {eq}")
+    print("===")
 
-    # the same patch with some values at the border changed
+    # the same patch with some values at the border changed yields a different embedding
     modified_patch = patch.clone()
     modified_patch[0, 0, 0, 0, :] += 10_000.0
     modified_padded_patch = F.pad(
@@ -222,32 +264,70 @@ def main():
         (4, 2, 3, 5, 2, 6),
         value=-2.0,
     )
-
     with torch.no_grad():
-        first_embeddings = net.encode(first_padded_patch)
-        second_embeddings = net.encode(second_padded_patch)
         modified_embeddings = net.encode(modified_padded_patch)
-
-    print("embedding batch shape:", first_embeddings.shape)
-
-    first_center_embedding = first_embeddings[0, :, 2, 3, 4]
-    second_center_embedding = second_embeddings[0, :, 4, 6, 1]
-    eq = torch.equal(
-        first_center_embedding,
-        second_center_embedding,
-    )
-
     modified_center_embedding = modified_embeddings[0, :, 2, 3, 4]
     eq_modified = torch.equal(
         first_center_embedding,
         modified_center_embedding,
     )
+    print(
+        "embedding with modified border voxel is equal (should be False): "
+        f"{eq_modified}"
+    )
+    print("===")
 
-    print(f"center embeddings are equal: {eq}")
-    print(f"first embedding: {first_center_embedding}")
-    print(f"second embedding: {second_center_embedding}")
-    print(f"embedding with modified border voxel is equal (should be False): {eq_modified}")
-    print(f"modified embedding: {modified_center_embedding}")
+    # strided encoding yields the same embeddings as dense encoding at every stride-th voxel
+    with torch.no_grad():
+        strided_volume = torch.randn(1, 1, 41, 42, 43)
+        dense_embeddings = net.encode(strided_volume)
+        stride_four_embeddings = net.encode(
+            strided_volume,
+            stride=4,
+        )
+
+    stride_four_matches_dense = torch.equal(
+        stride_four_embeddings,
+        dense_embeddings[..., ::4, ::4, ::4],
+    )
+    print(
+        "stride-4 embeddings are equal to every fourth dense embedding: "
+        f"{stride_four_matches_dense}"
+    )
+    print("===")
+
+    # strided encoding yields the same embeddings for a patch in different surroundings
+    first_strided_patch = F.pad(
+        patch,
+        (4, 3, 8, 1, 12, 2),
+        value=-2.0,
+    )
+    second_strided_patch = F.pad(
+        patch,
+        (12, 1, 4, 7, 8, 6),
+        value=10_000.0,
+    )
+
+    with torch.no_grad():
+        first_strided_embedding = net.encode(
+            first_strided_patch,
+            stride=4,
+        )[0, :, 3, 2, 1]
+        second_strided_embedding = net.encode(
+            second_strided_patch,
+            stride=4,
+        )[0, :, 2, 1, 3]
+    strided_patch_is_local = torch.equal(
+        first_strided_embedding,
+        second_strided_embedding,
+    )
+    print(
+        "stride-4 patch embeddings are equal in different surroundings: "
+        f"{strided_patch_is_local}"
+    )
+
+
+
 
 
 if __name__ == "__main__":

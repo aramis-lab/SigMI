@@ -79,6 +79,12 @@ def _mindssc_cfg():
     )
 
 
+def _deepmi_cfg(stride=1):
+    return OmegaConf.create(
+        {"name": "deepmi", "requires_checkpoint": True, "stride": stride}
+    )
+
+
 def _solver_registration_cfg(n_iterations=2):
     return OmegaConf.create(
         {
@@ -182,7 +188,7 @@ def test_convex_adam_keeps_full_grid_and_reencodes_warped_adam_images():
         device="cpu",
         convex_stage_metric=None,
     ).register(
-        metric=DeepMIMetric(model),
+        metric=DeepMIMetric(_deepmi_cfg(), model),
         sample=_sample(fixed, moving),
         sample_dir=None,
     )
@@ -347,8 +353,10 @@ class CountingMetric(RegistrationMetric):
 class MeanEnergyEmbeddingModel(torch.nn.Module):
     receptive_field = 1
 
-    def encode(self, images):
-        return torch.cat([images, images.square()], dim=1)
+    def encode(self, images, stride=1, pad=False):
+        assert pad is False
+        features = torch.cat([images, images.square()], dim=1)
+        return features[..., ::stride, ::stride, ::stride]
 
     def logit(self, fixed_features, moving_features):
         fixed_features = F.normalize(fixed_features, dim=1)
@@ -366,10 +374,12 @@ class ValidMeanEnergyEmbeddingModel(MeanEnergyEmbeddingModel):
         super().__init__()
         self.encoded_shapes = []
 
-    def encode(self, images):
+    def encode(self, images, stride=1, pad=False):
+        assert pad is False
         self.encoded_shapes.append(tuple(images.shape))
         centers = images[..., 1:-1, 1:-1, 1:-1]
-        return torch.cat([centers, centers.square()], dim=1)
+        features = torch.cat([centers, centers.square()], dim=1)
+        return features[..., ::stride, ::stride, ::stride]
 
 
 def _locor_cfg(static_iterations=1):
@@ -417,7 +427,7 @@ def _cross_solver_metrics():
             )
         ),
         "locor": LocorMetric(_locor_cfg()),
-        "deepmi": DeepMIMetric(MeanEnergyEmbeddingModel()),
+        "deepmi": DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
     }
 
 

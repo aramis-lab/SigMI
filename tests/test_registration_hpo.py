@@ -90,6 +90,8 @@ def _expected_search_space(dataset, solver, metric):
     if solver == "convex_adam" and metric == "deepmi":
         expected["grid_spacing"] = ("int", 3, 5, False)
         expected["displacement_half_width"] = ("int", 1, 4, False)
+    if metric == "deepmi":
+        expected["stride"] = ("int", 1, 8, False)
     if metric == "locor":
         expected.update(LOCOR_METRIC_SPACE)
         if solver == "convex_adam":
@@ -154,16 +156,22 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "locor"))
-def test_deepmi_has_no_registration_metric_hyperparameters(solver):
+def test_deepmi_searches_arbitrary_integer_stride(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
     metric_cfg = cfg.eval.registration.metric
 
-    assert set(metric_cfg) == {"name", "requires_checkpoint"}
+    assert set(metric_cfg) == {"name", "requires_checkpoint", "stride"}
+    assert metric_cfg.stride == 1
     assert {
         str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
         if str(parameter.path).startswith("eval.registration.metric")
-    } == set()
+    } == {"eval.registration.metric.stride"}
+    stride = cfg.eval.registration.hpo.search_space.stride
+    assert stride.distribution == "int"
+    assert stride.low == 1
+    assert stride.high == 8
+    assert stride.log is False
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "locor"))
@@ -176,7 +184,11 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     use_masks = cfg.eval.registration.hpo.search_space.use_masks
     assert str(use_masks.path) == "eval.registration.solver.use_masks"
     assert list(use_masks.choices) == [False, True]
-    assert set(cfg.eval.registration.metric) == {"name", "requires_checkpoint"}
+    assert set(cfg.eval.registration.metric) == {
+        "name",
+        "requires_checkpoint",
+        "stride",
+    }
 
 
 def test_locor_solver_preserves_full_five_stage_schedule():

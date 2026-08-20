@@ -13,9 +13,10 @@ from eval.registration.metrics.interface import RegistrationMetric
 from eval.registration.metrics.utils import minmax_normalize_values
 
 
-def _valid_encoding_geometry(spatial_shape, receptive_field):
+def _valid_encoding_geometry(spatial_shape, receptive_field, stride):
     """pad only undersized axes and align valid feature centers to the input."""
     assert receptive_field % 2 == 1
+    assert stride >= 1
     radius = receptive_field // 2
     axis_padding = []
     output_shape = []
@@ -25,7 +26,8 @@ def _valid_encoding_geometry(spatial_shape, receptive_field):
         left = missing // 2
         right = missing - left
         axis_padding.append((left, right))
-        output_shape.append(max(1, size - 2 * radius))
+        dense_size = max(1, size - 2 * radius)
+        output_shape.append((dense_size - 1) // stride + 1)
         input_start.append(radius - left)
     torch_padding = tuple(
         padding
@@ -36,15 +38,17 @@ def _valid_encoding_geometry(spatial_shape, receptive_field):
 
 
 class DeepMIMetric(RegistrationMetric):
-    """re-encode warped images and register them using dense mean PMI."""
+    """re-encode warped images and register them using strided mean PMI."""
 
     name = "deepmi"
     is_symmetric = True
     channel_mode = "all"
 
-    def __init__(self, model):
+    def __init__(self, metric_cfg, model):
         assert model is not None, "deepmi registration requires a checkpoint model"
+        assert int(metric_cfg.stride) >= 1, "deepmi stride must be positive"
         self.model = model.eval()
+        self.stride = int(metric_cfg.stride)
         self.fixed_cache = {}
         self.cost_feature_pairs = {}
         for parameter in self.model.parameters():
@@ -92,17 +96,19 @@ class DeepMIMetric(RegistrationMetric):
             prepared_mask_values,
         )
 
-    def _encode(self, image):
+    def _encode(self, image, stride):
         """encode unmasked values, then apply the mask at feature centers."""
         values, image_mask = mapping_values_and_mask(image)
         values = values.float()
         padding, feature_shape, input_start = _valid_encoding_geometry(
             values.shape[2:],
             self.model.receptive_field,
+            stride,
         )
         if any(padding):
             values = F.pad(values, padding, value=0.0)
         feature_coordinate_system = image.coordinate_system.reformat(
+            downsampling_factor=[stride] * 3,
             spatial_shape=feature_shape,
             reference=input_start,
             target_reference=0,
@@ -118,16 +124,20 @@ class DeepMIMetric(RegistrationMetric):
         )
         mask_values, mask_support = mapping_values_and_mask(feature_mask_mapping)
         mask = (mask_values > 0.5) & mask_support
-        cost_padding = tuple(
-            (start, size - start - feature_size)
-            for start, size, feature_size in zip(
-                input_start,
-                image.coordinate_system.spatial_shape,
-                feature_shape,
+        cost_padding = (
+            tuple(
+                (start, size - start - feature_size)
+                for start, size, feature_size in zip(
+                    input_start,
+                    image.coordinate_system.spatial_shape,
+                    feature_shape,
+                )
             )
+            if stride == 1
+            else None
         )
         self.model.to(values.device)
-        features = self.model.encode(values)
+        features = self.model.encode(values, stride=stride)
         assert tuple(features.shape[2:]) == feature_shape
         features = features * mask.to(features.dtype)
         return (
@@ -145,7 +155,10 @@ class DeepMIMetric(RegistrationMetric):
 
     def initialize_fixed_cache(self, fixed, cache_key=0):
         with torch.no_grad():
-            self.fixed_cache[cache_key] = self._encode(fixed)[0]
+            self.fixed_cache[cache_key] = self._encode(
+                fixed,
+                stride=self.stride,
+            )[0]
 
     def optimizers(self):
         return []
@@ -169,7 +182,10 @@ class DeepMIMetric(RegistrationMetric):
     ):
         _ = fixed, visualization_dir
         fixed_features = self.fixed_cache[cache_key]
-        moving_features, _ = self._encode(warped_moving)
+        moving_features, _ = self._encode(
+            warped_moving,
+            stride=self.stride,
+        )
         fixed_features, moving_features, valid_mask = (
             sample_image_pair_and_valid_mask(
                 fixed_features,
@@ -278,8 +294,14 @@ class DeepMIMetric(RegistrationMetric):
                 )
             else:
                 with torch.no_grad():
-                    fixed_features, fixed_padding = self._encode(fixed)
-                    moving_features, moving_padding = self._encode(moving)
+                    fixed_features, fixed_padding = self._encode(
+                        fixed,
+                        stride=1,
+                    )
+                    moving_features, moving_padding = self._encode(
+                        moving,
+                        stride=1,
+                    )
                 assert fixed_padding == moving_padding
                 self.cost_feature_pairs[direction_index] = (
                     fixed_features,

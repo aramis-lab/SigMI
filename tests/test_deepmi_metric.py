@@ -24,9 +24,12 @@ class DenseSiglipModel(nn.Module):
         self.receptive_field = receptive_field
         self.scale = nn.Parameter(torch.tensor(1.0))
         self.encoded_inputs = []
+        self.encoded_strides = []
 
-    def encode(self, volumes):
+    def encode(self, volumes, stride=1, pad=False):
+        assert pad is False
         self.encoded_inputs.append(volumes.detach().clone())
+        self.encoded_strides.append(stride)
         radius = self.receptive_field // 2
         centers = (
             volumes
@@ -38,7 +41,8 @@ class DenseSiglipModel(nn.Module):
                 radius:-radius,
             ]
         )
-        return self.scale * torch.cat([centers, 1.0 - centers], dim=1)
+        features = self.scale * torch.cat([centers, 1.0 - centers], dim=1)
+        return features[..., ::stride, ::stride, ::stride]
 
     def logit(self, fixed_features, moving_features):
         fixed_features = F.normalize(fixed_features, dim=1)
@@ -58,22 +62,28 @@ def _mapping(values, mask=None):
     )
 
 
+def _deepmi_cfg(stride=1):
+    return OmegaConf.create(
+        {"name": "deepmi", "requires_checkpoint": True, "stride": stride}
+    )
+
+
 def test_factory_builds_dense_deepmi_directly_from_the_checkpoint_model():
     model = DenseSiglipModel()
 
-    metric = build_metric(
-        OmegaConf.create({"name": "deepmi", "requires_checkpoint": True}),
-        model,
-    )
+    metric_cfg = _deepmi_cfg(stride=4)
+    metric = build_metric(metric_cfg, model)
 
     assert isinstance(metric, DeepMIMetric)
     assert metric.model is model
+    assert metric.stride == 4
 
 
 def test_valid_encoding_geometry_handles_mixed_axis_sizes():
     padding, feature_shape, input_start = _valid_encoding_geometry(
         (31, 33, 35),
         receptive_field=33,
+        stride=1,
     )
 
     assert padding == (0, 0, 0, 0, 1, 1)
@@ -81,9 +91,21 @@ def test_valid_encoding_geometry_handles_mixed_axis_sizes():
     assert input_start == (15, 16, 16)
 
 
+def test_valid_encoding_geometry_supports_non_power_of_two_stride():
+    padding, feature_shape, input_start = _valid_encoding_geometry(
+        (41, 42, 43),
+        receptive_field=33,
+        stride=3,
+    )
+
+    assert padding == (0, 0, 0, 0, 0, 0)
+    assert feature_shape == (3, 4, 4)
+    assert input_start == (16, 16, 16)
+
+
 def test_fixed_cache_encodes_one_unmasked_volume_then_masks_dense_features():
     model = DenseSiglipModel()
-    metric = DeepMIMetric(model)
+    metric = DeepMIMetric(_deepmi_cfg(), model)
     values = torch.arange(35**3, dtype=torch.float32).reshape(1, 1, 35, 35, 35)
     mask = torch.ones_like(values, dtype=torch.bool)
     mask[:, :, 17, 17, 17] = False
@@ -127,7 +149,7 @@ def test_fixed_cache_encodes_one_unmasked_volume_then_masks_dense_features():
 
 def test_encoding_pads_an_undersized_volume_to_one_receptive_field():
     model = DenseSiglipModel()
-    metric = DeepMIMetric(model)
+    metric = DeepMIMetric(_deepmi_cfg(), model)
     values = torch.arange(32**3, dtype=torch.float32).reshape(1, 1, 32, 32, 32)
     mask = torch.ones_like(values, dtype=torch.bool)
     mask[:, :, 16, 16, 16] = False
@@ -158,8 +180,41 @@ def test_encoding_pads_an_undersized_volume_to_one_receptive_field():
     torch.testing.assert_close(feature_coordinate, torch.full((3,), 16.0))
 
 
+def test_stride_three_masks_features_on_the_stride_three_coordinate_grid():
+    model = DenseSiglipModel()
+    metric = DeepMIMetric(_deepmi_cfg(stride=3), model)
+    values = torch.arange(
+        41 * 42 * 43,
+        dtype=torch.float32,
+    ).reshape(1, 1, 41, 42, 43)
+    mask = torch.ones_like(values, dtype=torch.bool)
+    mask[:, :, 19, 16, 16] = False
+    mapping = _mapping(values, mask)
+
+    metric.initialize_fixed_cache(mapping)
+    features = metric.fixed_cache[0]
+    feature_values, feature_mask = mapping_values_and_mask(features)
+    coordinates = features.coordinate_system.grid.generate_values()
+
+    assert model.encoded_strides == [3]
+    assert feature_values.shape == (1, 2, 3, 4, 4)
+    assert feature_mask.shape == (1, 1, 3, 4, 4)
+    assert feature_mask[0, 0, 1, 0, 0].item() is False
+    torch.testing.assert_close(
+        coordinates[0, :, 0, 0, 0],
+        torch.tensor([16.0, 16.0, 16.0]),
+    )
+    torch.testing.assert_close(
+        coordinates[0, :, 1, 0, 0],
+        torch.tensor([19.0, 16.0, 16.0]),
+    )
+
+
 def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
-    metric = DeepMIMetric(DenseSiglipModel(receptive_field=1))
+    metric = DeepMIMetric(
+        _deepmi_cfg(),
+        DenseSiglipModel(receptive_field=1),
+    )
     fixed = torch.zeros((1, 1, 2, 2, 2))
     moving = fixed.clone()
     moving[:, :, 1, 1, 1] = 1.0
@@ -179,7 +234,7 @@ def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
 
 def test_loss_and_backward_reencodes_warped_image_and_differentiates_it():
     model = DenseSiglipModel(receptive_field=1)
-    metric = DeepMIMetric(model)
+    metric = DeepMIMetric(_deepmi_cfg(), model)
     fixed = torch.full((1, 1, 2, 2, 2), 0.25)
     moving_values = torch.full((1, 1, 2, 2, 2), 0.75)
     moving = moving_values.requires_grad_()
@@ -205,7 +260,10 @@ def test_loss_and_backward_reencodes_warped_image_and_differentiates_it():
 
 
 def test_dense_cost_volume_prefers_the_known_feature_displacement():
-    metric = DeepMIMetric(DenseSiglipModel(receptive_field=1))
+    metric = DeepMIMetric(
+        _deepmi_cfg(stride=4),
+        DenseSiglipModel(receptive_field=1),
+    )
     fixed = torch.rand(
         (1, 1, 4, 4, 4),
         generator=torch.Generator().manual_seed(17),
@@ -233,7 +291,8 @@ def test_dense_cost_volume_prefers_the_known_feature_displacement():
 
 
 def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
-    metric = DeepMIMetric(DenseSiglipModel(receptive_field=3))
+    model = DenseSiglipModel(receptive_field=3)
+    metric = DeepMIMetric(_deepmi_cfg(stride=4), model)
     fixed = torch.rand(
         (1, 1, 6, 6, 6),
         generator=torch.Generator().manual_seed(18),
@@ -250,3 +309,4 @@ def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
 
     assert costs.shape == (1, 3, 3, 3)
     assert costs[0, 1, 1, 1] < 0
+    assert model.encoded_strides == [1, 1]

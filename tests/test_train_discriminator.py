@@ -120,7 +120,12 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         "/ds/registration/synthetic"
     )
     assert registration_cfg.metric.name == "deepmi"
-    assert set(registration_cfg.metric) == {"name", "requires_checkpoint"}
+    assert set(registration_cfg.metric) == {
+        "name",
+        "requires_checkpoint",
+        "stride",
+    }
+    assert registration_cfg.metric.stride == 1
     assert registration_cfg.solver.name == "locor"
     assert registration_cfg.visualization.max_samples == 10
     assert registration_cfg.visualization.step_indices == [79, 159, 239, 279, 319, 359]
@@ -145,7 +150,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.eval.registration.data.registration.output_dir.endswith(
         "/ds/registration/upenn-gbm"
     )
-    assert cfg.discriminator.embedding_dim == 256
+    assert cfg.discriminator.embedding_dim == 128
     assert cfg.discriminator.siglip_temp.init == pytest.approx(10.0)
     assert cfg.discriminator.siglip_temp.learnable is True
     assert cfg.discriminator.siglip_bias.init == pytest.approx(-10.0)
@@ -571,12 +576,12 @@ def test_dataset_configs_map_named_modalities_to_c1_and_c2(
         "scheduler_type",
     ),
     [
-        ("baseline", 256, "adam", 1e-5, "cosine_annealing"),
+        ("baseline", 128, "adam", 1e-5, "cosine_annealing"),
         ("embedding_dim128", 128, "adam", 1e-5, "cosine_annealing"),
-        ("cosine_decay", 256, "adam", 1e-5, "cosine_annealing"),
+        ("cosine_decay", 128, "adam", 1e-5, "cosine_annealing"),
         (
             "adamw_weight_decay_0p1",
-            256,
+            128,
             "adamw",
             0.1,
             "cosine_annealing",

@@ -167,15 +167,15 @@ upstream order without giving metrics image-pyramid policy.
 | SSD | min-max-normalized image channels | symmetric | none | upstream-style pooled SSD correlation | after normalization |
 | MIND-SSC | MIND-SSC descriptors, including masked-image filling | symmetric | none | upstream-style pooled descriptor SSD correlation | before descriptor extraction |
 | Anatomix | scaled Anatomix U-Net features concatenated with MIND-SSC | symmetric | none | upstream-style pooled descriptor SSD correlation | before feature extraction |
-| DeepMI | min-max-normalized single-channel images; dense descriptors are metric-internal | symmetric | none | valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
+| DeepMI | min-max-normalized single-channel images; regularly strided local descriptors are metric-internal | symmetric | none | dense valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
 | LoCoR | normalized intensity and derivative-magnitude channels | asymmetric | two directional feature extractors | local least-squares scores over candidates | after normalization and before derivative construction |
 
 DeepMI never changes the solver's deformation grid. For coupled-convex
-initialization it encodes the fixed and moving images once, scores the compact
-valid descriptor lattice, and pads those costs back onto the complete control
-grid. During continuous optimization it caches the fixed descriptors but
-re-encodes the newly warped moving image for every loss call; descriptors are
-therefore never deformed directly.
+initialization it encodes the fixed and moving images densely once, scores the
+compact valid descriptor lattice, and pads those costs back onto the complete
+control grid. During continuous optimization it uses the configured descriptor
+stride, caches the fixed descriptors, and re-encodes the newly warped moving
+image for every loss call; descriptors are therefore never deformed directly.
 
 The LoCoR solver supplies mask-normalized Gaussian filtering at every image
 stage, with the upstream truncation configured by
