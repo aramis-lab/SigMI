@@ -3,10 +3,10 @@ import pytest
 import torch
 
 from data.registration_transforms import identity_affine
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.mapping_utils import registration_sample_mapping
 from eval.metrics.locor import LocorMetric
 from eval.metrics.ssd import SSDMetric
-from eval.registration.exceptions import EmptyRegistrationOverlapError
 from eval.registration.solvers.locor import (
     LocorSolver,
     _require_nonempty_stage_mask,
@@ -83,7 +83,7 @@ def test_empty_stage_masks_raise_project_specific_overlap_error():
     _require_nonempty_stage_mask(torch.ones(2, 2, 2, dtype=torch.bool), "fixed image")
 
     with pytest.raises(
-        EmptyRegistrationOverlapError,
+        EmptyMetricOverlapError,
         match="warped moving image has no valid voxels",
     ):
         _require_nonempty_stage_mask(

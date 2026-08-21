@@ -86,6 +86,7 @@ def _deepmi_cfg(stride=1):
             "requires_checkpoint": True,
             "stride": stride,
             "cost_volume": "negative_pmi",
+            "inference_dtype": "float32",
         }
     )
 

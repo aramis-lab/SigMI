@@ -24,7 +24,7 @@ from tqdm import tqdm
 from eval.registration.artifact_utils import (
     maybe_create_metric_stage_visualization_dir,
 )
-from eval.registration.exceptions import EmptyRegistrationOverlapError
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.mapping_utils import (
     inner_grid_coordinate_system,
     moving_voxel_displacement,
@@ -88,7 +88,7 @@ def _active_direction_items(
 def _require_nonempty_stage_mask(mask, description):
     """reject a registration stage with no valid spatial support."""
     if not bool(mask.any()):
-        raise EmptyRegistrationOverlapError(
+        raise EmptyMetricOverlapError(
             f"{description} has no valid voxels in the current stage coordinates"
         )
 

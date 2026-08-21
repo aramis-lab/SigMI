@@ -1,8 +1,10 @@
+import pytest
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from omegaconf import OmegaConf
 
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
     mapping_values_and_mask,
@@ -63,15 +65,35 @@ def _mapping(values, mask=None):
     )
 
 
-def _deepmi_cfg(stride=1, cost_volume="negative_pmi"):
+def _deepmi_cfg(
+    stride=1,
+    cost_volume="negative_pmi",
+    inference_dtype="float32",
+):
     return OmegaConf.create(
         {
             "name": "deepmi",
             "requires_checkpoint": True,
             "stride": stride,
             "cost_volume": cost_volume,
+            "inference_dtype": inference_dtype,
         }
     )
+
+
+class ConvolutionalSiglipModel(DenseSiglipModel):
+    receptive_field = 1
+
+    def __init__(self):
+        super().__init__(receptive_field=1)
+        self.encoder = nn.Conv3d(1, 2, kernel_size=1)
+
+    def encode(self, volumes, stride=1, pad=False):
+        assert pad is False
+        self.encoded_inputs.append(volumes.detach().clone())
+        self.encoded_strides.append(stride)
+        features = self.encoder(volumes)
+        return features[..., ::stride, ::stride, ::stride]
 
 
 def test_factory_builds_dense_deepmi_directly_from_the_checkpoint_model():
@@ -83,6 +105,8 @@ def test_factory_builds_dense_deepmi_directly_from_the_checkpoint_model():
     assert isinstance(metric, DeepMIMetric)
     assert metric.model is model
     assert metric.stride == 4
+    assert metric.cost_volume_kind == "negative_pmi"
+    assert metric.inference_dtype == "float32"
 
 
 def test_factory_builds_deepmi_as_an_encoded_metric():
@@ -109,6 +133,35 @@ def test_public_encode_pads_small_volumes_and_compare_returns_mean_pmi():
     assert model.encoded_inputs[0].shape == (2, 1, 33, 33, 33)
     assert first_encodings.shape == (2, 2, 1, 1, 1)
     torch.testing.assert_close(scores, torch.tensor([1.25, -0.75]))
+
+
+def test_bfloat16_inference_keeps_pmi_and_input_gradients_in_float32():
+    model = ConvolutionalSiglipModel()
+    metric = DeepMIMetric(
+        _deepmi_cfg(inference_dtype="bfloat16"),
+        model,
+    )
+    first = torch.rand((1, 1, 3, 3, 3), requires_grad=True)
+    second = torch.rand((1, 1, 3, 3, 3), requires_grad=True)
+
+    first_features = metric.encode(first)
+    second_features = metric.encode(second)
+    score = metric.compare(first_features, second_features).sum()
+    score.backward()
+
+    assert first_features.dtype == torch.bfloat16
+    assert second_features.dtype == torch.bfloat16
+    assert score.dtype == torch.float32
+    assert first.grad is not None
+    assert second.grad is not None
+    assert first.grad.dtype == torch.float32
+    assert second.grad.dtype == torch.float32
+    assert all(not parameter.requires_grad for parameter in model.parameters())
+
+
+def test_deepmi_rejects_unknown_inference_dtype():
+    with pytest.raises(AssertionError, match="float32 or bfloat16"):
+        DeepMIMetric(_deepmi_cfg(inference_dtype="float16"), DenseSiglipModel())
 
 
 def test_valid_encoding_geometry_handles_mixed_axis_sizes():
@@ -262,6 +315,26 @@ def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
     )
 
     torch.testing.assert_close(loss, torch.tensor(-1.25))
+
+
+def test_loss_reports_empty_feature_overlap_as_invalid_registration():
+    metric = DeepMIMetric(
+        _deepmi_cfg(),
+        DenseSiglipModel(receptive_field=1),
+    )
+    values = torch.zeros((1, 1, 2, 2, 2))
+    fixed_mask = torch.ones((1, 1, 2, 2, 2), dtype=torch.bool)
+    empty_mask = torch.zeros_like(fixed_mask)
+
+    metric.initialize_fixed_cache(_mapping(values, fixed_mask))
+    with pytest.raises(
+        EmptyMetricOverlapError,
+        match="deepmi requires nonempty feature overlap",
+    ):
+        metric.loss(
+            _mapping(values, fixed_mask),
+            _mapping(values, empty_mask),
+        )
 
 
 def test_loss_reencodes_warped_image_and_differentiates_it():

@@ -105,38 +105,74 @@ class HEBOSampler(BaseSampler):
                 ) / distribution.step
         return transformed
 
-    def _observe(self, study, trial_number, parameters, value):
-        direction_sign = (
-            1.0 if study.direction == StudyDirection.MINIMIZE else -1.0
-        )
+    def _append_observation(self, trial_number, parameters, objective):
         observation = pd.DataFrame([self._hebo_parameters(parameters)])
-        objective = np.asarray(
-            [[direction_sign * float(value)]],
-            dtype=float,
-        )
         self._hebo.X = pd.concat(
             [self._hebo.X, observation],
             ignore_index=True,
         )
-        self._hebo.y = np.vstack([self._hebo.y, objective])
+        self._hebo.y = np.vstack(
+            [self._hebo.y, np.asarray([[objective]], dtype=float)]
+        )
         self._observed_trial_numbers.add(int(trial_number))
 
-    def synchronize(self, study):
-        """restore backend observations from persistent completed trials."""
+    def _observe(self, study, trial_number, parameters, value):
+        direction_sign = (
+            1.0 if study.direction == StudyDirection.MINIMIZE else -1.0
+        )
+        self._append_observation(
+            trial_number=trial_number,
+            parameters=parameters,
+            objective=direction_sign * float(value),
+        )
+
+    def _observe_failed(self, study, trial):
         completed_trials = study.get_trials(
             deepcopy=False,
             states=(TrialState.COMPLETE,),
         )
-        for trial in completed_trials:
+        if completed_trials:
+            direction_sign = (
+                1.0 if study.direction == StudyDirection.MINIMIZE else -1.0
+            )
+            objectives = np.asarray(
+                [
+                    direction_sign * float(completed.value)
+                    for completed in completed_trials
+                ]
+            )
+            worst = float(objectives.max())
+            spread = float(np.ptp(objectives))
+            penalty = worst + (
+                spread if spread > 0.0 else max(abs(worst), 1.0)
+            )
+        else:
+            penalty = 1.0
+        self._append_observation(
+            trial_number=trial.number,
+            parameters=trial.params,
+            objective=penalty,
+        )
+
+    def synchronize(self, study):
+        """restore backend observations from persistent finished trials."""
+        finished_trials = study.get_trials(
+            deepcopy=False,
+            states=(TrialState.COMPLETE, TrialState.FAIL),
+        )
+        for trial in finished_trials:
             if trial.number in self._observed_trial_numbers:
                 continue
-            assert trial.value is not None
-            self._observe(
-                study=study,
-                trial_number=trial.number,
-                parameters=trial.params,
-                value=trial.value,
-            )
+            if trial.state == TrialState.COMPLETE:
+                assert trial.value is not None
+                self._observe(
+                    study=study,
+                    trial_number=trial.number,
+                    parameters=trial.params,
+                    value=trial.value,
+                )
+            else:
+                self._observe_failed(study=study, trial=trial)
 
     def infer_relative_search_space(self, study, trial):
         return self.search_space
@@ -178,12 +214,13 @@ class HEBOSampler(BaseSampler):
         state: TrialState,
         values: Sequence[float] | None,
     ) -> None:
-        if state != TrialState.COMPLETE:
-            return
-        assert values is not None and len(values) == 1
-        self._observe(
-            study=study,
-            trial_number=trial.number,
-            parameters=trial.params,
-            value=values[0],
-        )
+        if state == TrialState.COMPLETE:
+            assert values is not None and len(values) == 1
+            self._observe(
+                study=study,
+                trial_number=trial.number,
+                parameters=trial.params,
+                value=values[0],
+            )
+        elif state == TrialState.FAIL:
+            self._observe_failed(study=study, trial=trial)

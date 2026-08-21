@@ -8,6 +8,7 @@ from eval.registration.mapping_utils import (
     sample_image_pair_and_valid_mask,
     shift_with_zeros,
 )
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.metrics.cost_volume import enumerate_cost_volume
 from eval.metrics.interface import EncodedMetric
 from eval.metrics.utils import minmax_normalize_values
@@ -51,9 +52,13 @@ class DeepMIMetric(EncodedMetric):
             "negative_pmi",
             "negative_softmax_pmi",
         ), "deepmi cost_volume must be negative_pmi or negative_softmax_pmi"
+        assert str(metric_cfg.inference_dtype) in ("float32", "bfloat16"), (
+            "deepmi inference_dtype must be float32 or bfloat16"
+        )
         self.model = model.eval()
         self.stride = int(metric_cfg.stride)
         self.cost_volume_kind = str(metric_cfg.cost_volume)
+        self.inference_dtype = str(metric_cfg.inference_dtype)
         self.fixed_cache = {}
         self.cost_feature_pairs = {}
         for parameter in self.model.parameters():
@@ -112,7 +117,14 @@ class DeepMIMetric(EncodedMetric):
         if any(padding):
             volumes = F.pad(volumes, padding, value=0.0)
         self.model.to(volumes.device)
-        encodings = self.model.encode(volumes, stride=stride)
+        if self.inference_dtype == "bfloat16":
+            with torch.autocast(
+                device_type=volumes.device.type,
+                dtype=torch.bfloat16,
+            ):
+                encodings = self.model.encode(volumes, stride=stride)
+        else:
+            encodings = self.model.encode(volumes, stride=stride)
         assert tuple(encodings.shape[2:]) == feature_shape
         return encodings
 
@@ -192,12 +204,15 @@ class DeepMIMetric(EncodedMetric):
 
     def _pmi(self, fixed_features, moving_features):
         logits = self.model.logit(fixed_features, moving_features)
-        return self.model.pmi(logits)
+        return self.model.pmi(logits.float())
 
     def _mean_pmi(self, fixed_features, moving_features, valid_mask):
         pmi = self._pmi(fixed_features, moving_features)
         valid_mask = valid_mask.to(pmi.dtype)
-        assert bool(valid_mask.any()), "deepmi requires nonempty feature overlap"
+        if not bool(valid_mask.any()):
+            raise EmptyMetricOverlapError(
+                "deepmi requires nonempty feature overlap"
+            )
         return (pmi * valid_mask).sum() / valid_mask.sum()
 
     def loss(

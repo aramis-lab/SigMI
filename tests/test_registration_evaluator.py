@@ -27,12 +27,14 @@ def test_standalone_and_training_validation_use_the_dense_deepmi_metric():
         "requires_checkpoint": True,
         "stride": 1,
         "cost_volume": "negative_pmi",
+        "inference_dtype": "bfloat16",
     }
     assert OmegaConf.to_container(training_registration_cfg.metric) == {
         "name": "deepmi",
         "requires_checkpoint": True,
         "stride": 1,
         "cost_volume": "negative_pmi",
+        "inference_dtype": "bfloat16",
     }
 
 

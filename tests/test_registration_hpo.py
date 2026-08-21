@@ -9,6 +9,7 @@ from optuna.distributions import (
 )
 import pytest
 
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.hpo import study as study_module
 from eval.registration.hpo.hebo_sampler import HEBOSampler
 from eval.registration.hpo.candidate_selection import (
@@ -17,7 +18,6 @@ from eval.registration.hpo.candidate_selection import (
 from eval.registration.hpo.study import (
     build_search_distributions,
 )
-from eval.registration.exceptions import EmptyRegistrationOverlapError
 
 
 CONFIG_DIR = Path(__file__).parents[1] / "config"
@@ -162,9 +162,11 @@ def test_deepmi_searches_arbitrary_integer_stride(solver):
         "requires_checkpoint",
         "stride",
         "cost_volume",
+        "inference_dtype",
     }
     assert metric_cfg.stride == 1
     assert metric_cfg.cost_volume == "negative_pmi"
+    assert metric_cfg.inference_dtype == "float32"
     assert {
         str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
@@ -192,8 +194,10 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
         "requires_checkpoint",
         "stride",
         "cost_volume",
+        "inference_dtype",
     }
     assert cfg.eval.registration.metric.cost_volume == "negative_pmi"
+    assert cfg.eval.registration.metric.inference_dtype == "float32"
 
 
 def test_locor_solver_preserves_full_five_stage_schedule():
@@ -247,6 +251,34 @@ def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
     assert restored_sampler._hebo.y.shape == (3, 1)
     assert len(candidates) == 2
     assert set(candidates).issubset({0, 1, 2})
+
+
+def test_hebo_sampler_observes_failed_trials_as_worst_objectives(tmp_path):
+    search_space = {
+        "continuous": FloatDistribution(1.0e-3, 1.0e-1, log=True),
+    }
+    sampler = HEBOSampler(search_space=search_space, seed=42)
+    study = optuna.create_study(
+        direction="maximize",
+        sampler=sampler,
+        storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
+    )
+
+    def objective(trial):
+        trial.suggest_float("continuous", 1.0e-3, 1.0e-1, log=True)
+        if trial.number == 1:
+            raise ValueError("invalid transformed geometry")
+        return 0.5
+
+    study.optimize(objective, n_trials=2, catch=(ValueError,))
+
+    assert sampler._hebo.y.shape == (2, 1)
+    assert sampler._hebo.y[1, 0] > sampler._hebo.y[0, 0]
+
+    restored_sampler = HEBOSampler(search_space=search_space, seed=42)
+    restored_sampler.synchronize(study)
+    assert restored_sampler._hebo.y.shape == (2, 1)
+    assert restored_sampler._hebo.y[1, 0] > restored_sampler._hebo.y[0, 0]
 
 
 @pytest.mark.parametrize(
@@ -353,15 +385,31 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     assert (tmp_path / "selected_overrides.yaml").exists()
 
 
-def test_registration_hpo_continues_until_target_after_empty_mask_trial(
+@pytest.mark.parametrize(
+    "invalid_trial_error",
+    [
+        EmptyMetricOverlapError("no overlap"),
+        ValueError("invalid transformed geometry"),
+    ],
+)
+def test_registration_hpo_continues_until_target_after_invalid_trial(
     tmp_path,
     monkeypatch,
+    invalid_trial_error,
 ):
     cfg = _compose_profile("lumir", "locor", "locor")
     cfg.eval.registration.hpo.search.n_trials = 2
     cfg.eval.registration.hpo.selection.n_candidates = 1
     cfg.eval.registration.hpo.selection.posterior_repeats = 1
     cfg.eval.registration.hpo.selection.repeat_seeds = [11]
+    optimize = optuna.study.Study.optimize
+    gc_after_trial_values = []
+
+    def observe_optimize(self, *args, **kwargs):
+        gc_after_trial_values.append(kwargs["gc_after_trial"])
+        return optimize(self, *args, **kwargs)
+
+    monkeypatch.setattr(optuna.study.Study, "optimize", observe_optimize)
     monkeypatch.setattr(
         study_module,
         "_validation_sample_ids",
@@ -370,7 +418,7 @@ def test_registration_hpo_continues_until_target_after_empty_mask_trial(
 
     def evaluate(**kwargs):
         if kwargs["output_dir"].name == "trial_0":
-            raise EmptyRegistrationOverlapError("no overlap")
+            raise invalid_trial_error
         return {
             "lumir_public_dice_mean": sum(
                 float(value) for value in kwargs["parameters"].values()
@@ -402,3 +450,4 @@ def test_registration_hpo_continues_until_target_after_empty_mask_trial(
     assert [trial.state for trial in restored_study.trials].count(
         optuna.trial.TrialState.COMPLETE
     ) == 2
+    assert all(gc_after_trial_values)

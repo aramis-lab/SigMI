@@ -83,9 +83,12 @@ def _non_diffeomorphic_volume_percent(sample, displacement_xyz):
         displacement_xyz
         + digital_diffeomorphism.get_identity_grid(displacement_xyz)
     )
-    jacobian_determinants = digital_diffeomorphism.calc_jac_dets(
-        transformation
-    )
+    try:
+        jacobian_determinants = digital_diffeomorphism.calc_jac_dets(
+            transformation
+        )
+    except AssertionError:
+        return float("nan")
     _, _, non_diffeomorphic_volume, _ = (
         digital_diffeomorphism.calc_measurements(
             jacobian_determinants,
@@ -139,14 +142,23 @@ def aggregate(rows):
     results = {}
     for metric_name in scalar_metrics:
         values = [row[metric_name] for row in rows if metric_name in row]
+        finite_values = np.asarray(
+            [value for value in values if np.isfinite(value)]
+        )
         results[f"{metric_name}_num_samples"] = len(values)
+        results[f"{metric_name}_num_finite_samples"] = len(finite_values)
         if len(values) > 0:
-            values = np.asarray(values)
-            results[f"{metric_name}_mean"] = float(values.mean())
-            results[f"{metric_name}_std"] = float(values.std())
-            results[f"{metric_name}_quantile_30"] = float(
-                np.quantile(values, 0.3)
-            )
+            if len(finite_values) > 0:
+                mean = finite_values.mean()
+                std = finite_values.std()
+                quantile_30 = np.quantile(finite_values, 0.3)
+            else:
+                mean = float("nan")
+                std = float("nan")
+                quantile_30 = float("nan")
+            results[f"{metric_name}_mean"] = float(mean)
+            results[f"{metric_name}_std"] = float(std)
+            results[f"{metric_name}_quantile_30"] = float(quantile_30)
     segmentation_tasks = (
         ("in_domain_segmentation", "id"),
         ("out_of_domain_segmentation", "ood"),

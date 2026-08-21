@@ -13,8 +13,12 @@ from data.registration_transforms import affine_to_voxel_displacement
 from eval.registration.datasets import RegistrationDataset
 from eval.registration.exports import export_registration_solution
 from eval.registration.evaluations.lumir_learn2reg_2025 import (
+    _non_diffeomorphic_volume_percent,
     aggregate,
     evaluate,
+)
+from eval.registration.lumir_learn2reg_2025_upstream import (
+    digital_diffeomorphism,
 )
 from utils.scripts.convert_lumir_metadata import convert_lumir_metadata
 
@@ -233,6 +237,29 @@ def test_lumir_identity_field_has_perfect_public_metrics_and_zero_ndv(tmp_path):
     assert metrics["lumir_non_diffeomorphic_volume_percent"] == 0.0
 
 
+def test_lumir_jacobian_assertion_returns_nan(tmp_path, monkeypatch):
+    shape = (4, 4, 4)
+    fixed_path = tmp_path / "fixed.nii.gz"
+    _save_nifti(fixed_path, np.ones(shape, dtype=np.float32))
+
+    def reject_determinants(transformation):
+        _ = transformation
+        raise AssertionError("official determinant families disagree")
+
+    monkeypatch.setattr(
+        digital_diffeomorphism,
+        "calc_jac_dets",
+        reject_determinants,
+    )
+
+    value = _non_diffeomorphic_volume_percent(
+        {"fixed_path": fixed_path},
+        np.zeros((3, *shape), dtype=np.float32),
+    )
+
+    assert np.isnan(value)
+
+
 def test_lumir_evaluation_requires_label_maps():
     with pytest.raises(
         AssertionError,
@@ -320,6 +347,7 @@ def test_lumir_aggregation_reports_official_task_strata():
             "lumir_non_diffeomorphic_volume_percent": float(index),
         }
         if task != "in_domain_landmark":
+            row["lumir_non_diffeomorphic_volume_percent"] = float("nan")
             row["lumir_public_dice"] = 0.7 + 0.1 * index
             row["lumir_public_hd95_voxels"] = 3.0 - index
         rows.append(row)
@@ -328,6 +356,11 @@ def test_lumir_aggregation_reports_official_task_strata():
 
     assert results["lumir_public_dice_num_samples"] == 3
     assert results["lumir_non_diffeomorphic_volume_percent_num_samples"] == 4
+    assert (
+        results["lumir_non_diffeomorphic_volume_percent_num_finite_samples"]
+        == 1
+    )
+    assert results["lumir_non_diffeomorphic_volume_percent_mean"] == 3.0
     assert results["lumir_public_id_dice_mean"] == (
         pytest.approx(0.7)
     )
