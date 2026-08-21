@@ -97,12 +97,19 @@ def _pad_registration_sample(sample, multiple):
 
 def _upstream_displacement_candidates(half_width, device, dtype):
     """reproduce the candidate-vector ordering used by upstream ConvexAdam."""
-    return F.affine_grid(
-        half_width
-        * torch.eye(3, 4, device=device, dtype=dtype).unsqueeze(0),
-        (1, 1, 2 * half_width + 1, 2 * half_width + 1, 2 * half_width + 1),
-        align_corners=True,
-    ).permute(0, 4, 1, 2, 3).reshape(3, -1, 1)
+    coordinates = torch.arange(
+        -half_width,
+        half_width + 1,
+        device=device,
+        dtype=dtype,
+    )
+    z, y, x = torch.meshgrid(
+        coordinates,
+        coordinates,
+        coordinates,
+        indexing="ij",
+    )
+    return torch.stack((x, y, z)).reshape(3, -1, 1)
 
 
 def _anatomix_coupled_convex(
@@ -551,14 +558,15 @@ class ConvexAdamSolver(RegistrationSolver):
                     moving_adam,
                     warped_moving_mask,
                 )
-                loss = metric.loss_and_backward(
+                loss = metric.loss(
                     fixed=fixed_adam,
                     warped_moving=warped_moving,
-                    retain_graph=True,
                     visualization_dir=(
                         adam_visualization_dir if iteration == 0 else None
                     ),
                 )
+                loss.backward(retain_graph=True)
+                loss = loss.detach()
                 regularization.backward()
                 optimizer.step()
                 for metric_optimizer in metric_optimizers:

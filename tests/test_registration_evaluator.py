@@ -15,14 +15,27 @@ from eval.registration.evaluator import _aggregate_runtime
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
-def test_standalone_deepmi_defaults_to_jitter_but_training_validation_uses_full():
+def test_standalone_and_training_validation_use_the_dense_deepmi_metric():
     config_dir = Path(__file__).parents[1] / "config"
-    eval_metric_cfg = OmegaConf.load(config_dir / "eval/registration/metric/deepmi.yaml")
-    train_cfg = OmegaConf.load(config_dir / "train/base.yaml")
-    training_registration_cfg = train_cfg.extensive_validation.registration
+    eval_metric_cfg = OmegaConf.load(config_dir / "eval/metric/deepmi.yaml")
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        train_cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+    training_registration_cfg = train_cfg.train.extensive_validation.registration
 
-    assert eval_metric_cfg.sliding_window.sampling_mode == "jitter"
-    assert training_registration_cfg.metric.sliding_window.sampling_mode == "full"
+    assert OmegaConf.to_container(eval_metric_cfg) == {
+        "name": "deepmi",
+        "requires_checkpoint": True,
+        "stride": 1,
+        "cost_volume": "negative_pmi",
+        "inference_dtype": "bfloat16",
+    }
+    assert OmegaConf.to_container(training_registration_cfg.metric) == {
+        "name": "deepmi",
+        "requires_checkpoint": True,
+        "stride": 1,
+        "cost_volume": "negative_pmi",
+        "inference_dtype": "bfloat16",
+    }
 
 
 def test_registration_eval_defaults_to_upenn():
@@ -36,7 +49,7 @@ def test_registration_eval_defaults_to_upenn():
         "/ds/registration/upenn-gbm"
     )
     assert cfg.eval.registration.evaluation.skip_missing_annotations is False
-    assert cfg.eval.registration.solver.name == "locor"
+    assert cfg.eval.registration.solver.name == "multires_svf"
     assert cfg.eval.registration.visualization.step_indices == [
         79,
         159,

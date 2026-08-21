@@ -1,0 +1,345 @@
+import torch
+import torch.nn.functional as F
+
+from eval.registration.mapping_utils import (
+    mapping_from_values,
+    mapping_values_and_mask,
+    resample_mapping,
+    sample_image_pair_and_valid_mask,
+    shift_with_zeros,
+)
+from eval.metrics.exceptions import EmptyMetricOverlapError
+from eval.metrics.cost_volume import enumerate_cost_volume
+from eval.metrics.interface import EncodedMetric
+from eval.metrics.utils import minmax_normalize_values
+
+
+def _valid_encoding_geometry(spatial_shape, receptive_field, stride):
+    """pad only undersized axes and align valid feature centers to the input."""
+    assert receptive_field % 2 == 1
+    assert stride >= 1
+    radius = receptive_field // 2
+    axis_padding = []
+    output_shape = []
+    input_start = []
+    for size in spatial_shape:
+        missing = max(0, receptive_field - size)
+        left = missing // 2
+        right = missing - left
+        axis_padding.append((left, right))
+        dense_size = max(1, size - 2 * radius)
+        output_shape.append((dense_size - 1) // stride + 1)
+        input_start.append(radius - left)
+    torch_padding = tuple(
+        padding
+        for axis in reversed(axis_padding)
+        for padding in axis
+    )
+    return torch_padding, tuple(output_shape), tuple(input_start)
+
+
+class DeepMIMetric(EncodedMetric):
+    """compare independently encoded local volumes using mean PMI."""
+
+    name = "deepmi"
+    is_symmetric = True
+    channel_mode = "all"
+
+    def __init__(self, metric_cfg, model):
+        assert model is not None, "deepmi requires a checkpoint model"
+        assert int(metric_cfg.stride) >= 1, "deepmi stride must be positive"
+        assert str(metric_cfg.cost_volume) in (
+            "negative_pmi",
+            "negative_softmax_pmi",
+        ), "deepmi cost_volume must be negative_pmi or negative_softmax_pmi"
+        assert str(metric_cfg.inference_dtype) in ("float32", "bfloat16"), (
+            "deepmi inference_dtype must be float32 or bfloat16"
+        )
+        self.model = model.eval()
+        self.stride = int(metric_cfg.stride)
+        self.cost_volume_kind = str(metric_cfg.cost_volume)
+        self.inference_dtype = str(metric_cfg.inference_dtype)
+        self.fixed_cache = {}
+        self.cost_feature_pairs = {}
+        for parameter in self.model.parameters():
+            parameter.requires_grad_(False)
+
+    def preprocess(
+        self,
+        image,
+        role,
+        mapping_filter,
+        output_coordinate_system=None,
+    ):
+        """normalize an unmasked image while retaining its separate validity mask."""
+        assert role in ("fixed", "moving")
+        values, mask = mapping_values_and_mask(image)
+        values = values[:, :1]
+        full_support = torch.ones_like(mask)
+        normalized = mapping_from_values(
+            minmax_normalize_values(values),
+            image,
+            full_support,
+        )
+        prepared = mapping_filter(normalized)
+        prepared_mask = mapping_from_values(
+            mask.float(),
+            image,
+            full_support,
+        )
+        prepared_mask = resample_mapping(
+            prepared_mask,
+            prepared.coordinate_system,
+        )
+        if output_coordinate_system is not None:
+            prepared = resample_mapping(prepared, output_coordinate_system)
+            prepared_mask = resample_mapping(
+                prepared_mask,
+                output_coordinate_system,
+            )
+        prepared_values, _ = mapping_values_and_mask(prepared)
+        mask_values, mask_support = mapping_values_and_mask(prepared_mask)
+        prepared_mask_values = (mask_values > 0.5) & mask_support
+        return mapping_from_values(
+            prepared_values,
+            prepared,
+            prepared_mask_values,
+        )
+
+    def _encode_values(self, volumes, stride):
+        """encode raw tensors and pad only axes smaller than one receptive field."""
+        volumes = volumes.float()
+        padding, feature_shape, _ = _valid_encoding_geometry(
+            volumes.shape[2:],
+            self.model.receptive_field,
+            stride,
+        )
+        if any(padding):
+            volumes = F.pad(volumes, padding, value=0.0)
+        self.model.to(volumes.device)
+        if self.inference_dtype == "bfloat16":
+            with torch.autocast(
+                device_type=volumes.device.type,
+                dtype=torch.bfloat16,
+            ):
+                encodings = self.model.encode(volumes, stride=stride)
+        else:
+            encodings = self.model.encode(volumes, stride=stride)
+        assert tuple(encodings.shape[2:]) == feature_shape
+        return encodings
+
+    def encode(self, volumes):
+        """encode one volume batch on the configured local descriptor lattice."""
+        return self._encode_values(volumes, stride=self.stride)
+
+    def compare(self, first_encodings, second_encodings):
+        """return mean PMI for every aligned pair in two encoding batches."""
+        assert first_encodings.shape == second_encodings.shape
+        pmi = self._pmi(first_encodings, second_encodings)
+        return pmi.flatten(start_dim=1).mean(dim=1)
+
+    def _encode_mapping(self, image, stride):
+        """encode unmasked values, then apply the mask at feature centers."""
+        values, image_mask = mapping_values_and_mask(image)
+        padding, feature_shape, input_start = _valid_encoding_geometry(
+            values.shape[2:],
+            self.model.receptive_field,
+            stride,
+        )
+        if any(padding):
+            values = F.pad(values, padding, value=0.0)
+        feature_coordinate_system = image.coordinate_system.reformat(
+            downsampling_factor=[stride] * 3,
+            spatial_shape=feature_shape,
+            reference=input_start,
+            target_reference=0,
+        )
+        mask_mapping = mapping_from_values(
+            image_mask.float(),
+            image,
+            torch.ones_like(image_mask),
+        )
+        feature_mask_mapping = resample_mapping(
+            mask_mapping,
+            feature_coordinate_system,
+        )
+        mask_values, mask_support = mapping_values_and_mask(feature_mask_mapping)
+        mask = (mask_values > 0.5) & mask_support
+        cost_padding = (
+            tuple(
+                (start, size - start - feature_size)
+                for start, size, feature_size in zip(
+                    input_start,
+                    image.coordinate_system.spatial_shape,
+                    feature_shape,
+                )
+            )
+            if stride == 1
+            else None
+        )
+        features = self._encode_values(values, stride=stride)
+        features = features * mask.to(features.dtype)
+        return (
+            mapping_from_values(features, feature_mask_mapping, mask),
+            cost_padding,
+        )
+
+    def initialize_pair(self, fixed, moving):
+        _ = fixed, moving
+        self.fixed_cache = {}
+        self.cost_feature_pairs = {}
+
+    def maybe_fit_for_fixed_deformation(self, fixed, moving):
+        _ = fixed, moving
+
+    def initialize_fixed_cache(self, fixed, cache_key=0):
+        with torch.no_grad():
+            self.fixed_cache[cache_key] = self._encode_mapping(
+                fixed,
+                stride=self.stride,
+            )[0]
+
+    def optimizers(self):
+        return []
+
+    def _pmi(self, fixed_features, moving_features):
+        logits = self.model.logit(fixed_features, moving_features)
+        return self.model.pmi(logits.float())
+
+    def _mean_pmi(self, fixed_features, moving_features, valid_mask):
+        pmi = self._pmi(fixed_features, moving_features)
+        valid_mask = valid_mask.to(pmi.dtype)
+        if not bool(valid_mask.any()):
+            raise EmptyMetricOverlapError(
+                "deepmi requires nonempty feature overlap"
+            )
+        return (pmi * valid_mask).sum() / valid_mask.sum()
+
+    def loss(
+        self,
+        fixed,
+        warped_moving,
+        cache_key=0,
+        visualization_dir=None,
+    ):
+        _ = fixed, visualization_dir
+        fixed_features = self.fixed_cache[cache_key]
+        moving_features, _ = self._encode_mapping(
+            warped_moving,
+            stride=self.stride,
+        )
+        fixed_features, moving_features, valid_mask = (
+            sample_image_pair_and_valid_mask(
+                fixed_features,
+                moving_features,
+                self.channel_mode,
+            )
+        )
+        return -self._mean_pmi(
+            fixed_features,
+            moving_features,
+            valid_mask,
+        )
+
+    def local_costs(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement,
+        sampling_spacing,
+    ):
+        """average dense PMI inside each convex-stage control-grid cell."""
+        _ = fixed, moving
+        fixed_features_mapping, moving_features_mapping, cost_padding = (
+            self.cost_feature_pairs[direction_index]
+        )
+        fixed_features, fixed_mask = mapping_values_and_mask(
+            fixed_features_mapping
+        )
+        moving_features, moving_mask = mapping_values_and_mask(
+            moving_features_mapping
+        )
+        assert fixed_features.shape == moving_features.shape
+        shifted_moving = shift_with_zeros(moving_features, displacement)
+        shifted_mask = shift_with_zeros(moving_mask, displacement)
+        valid_mask = fixed_mask & shifted_mask
+        pmi = self._pmi(fixed_features, shifted_moving)
+        valid_pmi = pmi * valid_mask.to(pmi.dtype)
+        cost_padding = tuple(
+            value
+            for padding in reversed(cost_padding)
+            for value in padding
+        )
+        valid_pmi = F.pad(valid_pmi, cost_padding, value=0.0)
+        valid_mask = F.pad(valid_mask, cost_padding, value=False)
+        assert all(
+            size % sampling_spacing == 0 for size in valid_pmi.shape[2:]
+        )
+        pmi_sum = F.avg_pool3d(
+            valid_pmi,
+            kernel_size=sampling_spacing,
+            stride=sampling_spacing,
+        )
+        valid_fraction = F.avg_pool3d(
+            valid_mask.float(),
+            kernel_size=sampling_spacing,
+            stride=sampling_spacing,
+        )
+        safe_fraction = torch.where(
+            valid_fraction > 0,
+            valid_fraction,
+            torch.ones_like(valid_fraction),
+        )
+        mean_pmi = torch.where(
+            valid_fraction > 0,
+            pmi_sum / safe_fraction,
+            torch.zeros_like(pmi_sum),
+        )
+        return -mean_pmi[0, 0]
+
+    def cost_volume(
+        self,
+        direction_index,
+        fixed,
+        moving,
+        displacement_mesh,
+        sampling_spacing,
+    ):
+        if direction_index not in self.cost_feature_pairs:
+            if direction_index == 1 and 0 in self.cost_feature_pairs:
+                fixed_features, moving_features, cost_padding = (
+                    self.cost_feature_pairs[0]
+                )
+                self.cost_feature_pairs[1] = (
+                    moving_features,
+                    fixed_features,
+                    cost_padding,
+                )
+            else:
+                with torch.no_grad():
+                    fixed_features, fixed_padding = self._encode_mapping(
+                        fixed,
+                        stride=1,
+                    )
+                    moving_features, moving_padding = self._encode_mapping(
+                        moving,
+                        stride=1,
+                    )
+                assert fixed_padding == moving_padding
+                self.cost_feature_pairs[direction_index] = (
+                    fixed_features,
+                    moving_features,
+                    fixed_padding,
+                )
+        negative_pmi = enumerate_cost_volume(
+            local_costs=self.local_costs,
+            direction_index=direction_index,
+            fixed=fixed,
+            moving=moving,
+            displacement_mesh=displacement_mesh,
+            sampling_spacing=sampling_spacing,
+        )
+        if self.cost_volume_kind == "negative_pmi":
+            return negative_pmi
+        return -F.softmax(-negative_pmi, dim=0)

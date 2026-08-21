@@ -83,10 +83,8 @@ def test_local_curve_callback_writes_extensive_validation_comparisons(tmp_path):
         {
             "sanity_checking": False,
             "callback_metrics": {
-                "train/bce_loss": torch.tensor(0.4),
-                "train/loss": torch.tensor(0.4),
-                "val/bce_loss": torch.tensor(0.3),
-                "val/loss": torch.tensor(0.3),
+                "train/siglip_loss": torch.tensor(0.4),
+                "val/siglip_loss": torch.tensor(0.3),
                 "val/precision": torch.tensor(0.8),
                 "val/recall": torch.tensor(0.85),
                 "val/auroc": torch.tensor(0.9),

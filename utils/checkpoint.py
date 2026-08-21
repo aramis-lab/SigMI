@@ -25,10 +25,19 @@ def load_discriminator_from_snapshot(snapshot_path, checkpoint_path, config_path
     cfg = OmegaConf.load(config_path)
 
     with _pyfile_as_module(
-        pyfile_path=snapshot_path / "discriminator" / "model.py",
+        pyfile_path=snapshot_path / "discriminator" / "fully_convolutional.py",
         module_name="snapshot_discriminator",
     ) as discriminator_module:
-        discriminator = discriminator_module.Discriminator(cfg)
+        discriminator = discriminator_module.FullyConvolutional3DSigLIP(
+            embedding_dim=cfg.discriminator.embedding_dim,
+            n_negatives_per_positive=(
+                discriminator_module.infer_negatives_per_positive(cfg)
+            ),
+            siglip_temp_init=cfg.discriminator.siglip_temp.init,
+            siglip_temp_learnable=cfg.discriminator.siglip_temp.learnable,
+            siglip_bias_init=cfg.discriminator.siglip_bias.init,
+            siglip_bias_learnable=cfg.discriminator.siglip_bias.learnable,
+        )
 
     checkpoint = torch.load(
         checkpoint_path,

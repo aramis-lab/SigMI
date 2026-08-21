@@ -2,8 +2,8 @@
 
 # Full LUMIR evaluation using the selected DeepMI HPO trial 75.
 defaults:
-  - override /eval/registration/metric: deepmi
-  - override /eval/registration/solver: locor
+  - override /eval/metric@eval.registration.metric: deepmi
+  - override /eval/registration/solver: multires_svf
 
 eval:
   registration:
@@ -14,6 +14,3 @@ eval:
       affine:
         transformation_learning_rate: 0.06422334773825514
       base_dense_learning_rate: 0.0493641202219993
-    metric:
-      sliding_window:
-        stride: [16, 16, 16]

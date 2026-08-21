@@ -13,7 +13,7 @@ from eval.registration.evaluations import (
     registration_curve_metric,
 )
 from eval.registration.exports import export_registration_solution
-from eval.registration.metrics.factory import build_metric
+from eval.metrics.factory import build_metric
 from eval.registration.solvers.factory import build_solver
 from eval.registration.visualization import (
     save_loss_curve,

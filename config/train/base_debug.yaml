@@ -42,14 +42,6 @@ lr_scheduler:
     T_max: ${train.trainer_kwargs.max_steps}
     eta_min: 1e-6
 
-loss:
-  discriminator_ce:
-    weight: 1.0
-    normalization: pair_count # pair_count | batch_size
-  infonce:
-    weight: 0.0
-    temperature: 0.1
-
 gradient_clipping:
   enabled: false
   total_l2: 1.0
@@ -63,17 +55,11 @@ checkpoint:
       save_top_k: 3
       filename: "last-{step}"
       auto_insert_metric_name: false
-    - monitor: val/bce_loss
+    - monitor: val/siglip_loss
       every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
-      filename: "best-val_bce_loss-{step}-{val/bce_loss:.4f}"
-      auto_insert_metric_name: false
-    - monitor: val/infonce_loss
-      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
-      mode: min
-      save_top_k: 1
-      filename: "best-val_infonce_loss-{step}-{val/infonce_loss:.4f}"
+      filename: "best-val_siglip_loss-{step}-{val/siglip_loss:.4f}"
       auto_insert_metric_name: false
     - monitor: val/accuracy
       every_n_train_steps: ${train.checkpoint.every_n_train_steps}
@@ -104,7 +90,7 @@ early_stopping:
   # this just runs on end of val, no need for every n steps
   enabled: false
   kwargs:
-    monitor: val/bce_loss
+    monitor: val/siglip_loss
     mode: min
     patience: 50
 

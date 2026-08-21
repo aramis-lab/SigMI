@@ -1,8 +1,0 @@
-# @package _global_
-
-defaults:
-  - /discriminator/base@discriminator
-  - _self_
-
-discriminator:
-  architecture: paired_channel

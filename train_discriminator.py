@@ -14,7 +14,10 @@ from omegaconf import OmegaConf
 
 from data.dataset import get_sampling_geometries, reset_cache
 from data.registration import ensure_registration_dataset
-from discriminator.model import Discriminator, log_model_info
+from discriminator.fully_convolutional import (
+    FullyConvolutional3DSigLIP,
+    infer_negatives_per_positive,
+)
 from train.csv_logging import ResumableCSVLogger
 from train.trainer import DiscriminatorTrainer
 from train.local_logging import LocalCurvePlotCallback
@@ -144,12 +147,18 @@ def _get_dataloaders(cfg):
     return train_loader, val_loader
 
 
-def _get_model(cfg, output_dir):
-    pytorch_module = Discriminator(cfg)
-    log_model_info(
-        pytorch_module,
-        cfg.train.data_pipeline.patch_size,
-        output_dir=output_dir,
+def _get_model(cfg):
+    pytorch_module = FullyConvolutional3DSigLIP(
+        embedding_dim=cfg.discriminator.embedding_dim,
+        n_negatives_per_positive=infer_negatives_per_positive(cfg),
+        siglip_temp_init=cfg.discriminator.siglip_temp.init,
+        siglip_temp_learnable=cfg.discriminator.siglip_temp.learnable,
+        siglip_bias_init=cfg.discriminator.siglip_bias.init,
+        siglip_bias_learnable=cfg.discriminator.siglip_bias.learnable,
+    )
+    logger.info(
+        f"model params | total="
+        f"{sum(parameter.numel() for parameter in pytorch_module.parameters()):,}"
     )
     lightning_module = DiscriminatorTrainer(cfg=cfg, discriminator=pytorch_module)
     return lightning_module
@@ -164,8 +173,6 @@ def _get_callbacks(cfg, out_dir):
 
     # checkpointing
     monitor_enabled = {
-        "val/bce_loss": cfg.train.loss.discriminator_ce.weight > 0.0,
-        "val/infonce_loss": cfg.train.loss.infonce.weight > 0.0,
         "val/registration_tre_mean_mm": (
             cfg.train.extensive_validation.registration.enabled
         ),
@@ -330,7 +337,7 @@ def main(cfg):
 
         loggers = _get_loggers(cfg, output_dir)
         train_loader, val_loader = _get_dataloaders(cfg)
-        model = _get_model(cfg, output_dir)
+        model = _get_model(cfg)
         callbacks = _get_callbacks(cfg, output_dir)
         resume_ckpt_path = _get_checkpoint(cfg, output_dir)
         profiler = _get_profiler(cfg, output_dir)

@@ -35,18 +35,19 @@ subset.
 ## ConvexAdam solver space
 
 This five-parameter block is shared by the three ConvexAdam metric profiles,
-except that DeepMI uses narrower convex-grid ranges because its neural patch
-lattice and final cost volume still scale with every candidate-control-point
-pair. DeepMI encodes every unique patch center once and constructs candidate
-costs from embedding-lattice slices, but the coupled-convex stage still consumes
-the complete discrete cost volume.
+except that DeepMI uses narrower convex-grid ranges because its final cost
+volume still scales with every candidate-control-point pair. During discrete
+initialization DeepMI encodes each complete image into a dense valid descriptor
+volume once, pads its local costs to the full control grid, and supplies that
+complete cost volume to the coupled-convex stage. Adam subsequently deforms
+images and re-encodes the warped moving image for each loss evaluation.
 
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |
 | `adam_grid_spacing` | integer uniform `[1,2]` | Anatomix Appendix A.2 endpoints. It controls tensor-grid resolution and therefore cannot be meaningfully continuous. |
 | `lambda_weight` | log-uniform `[0.01,1]` | Shared across all ConvexAdam metrics. The completed searches favored weak diffusion regularization, including a DeepMI abdomen optimum at the former `0.1` lower bound, so the range moves one decade lower while retaining the upstream `1.0` reference. |
-| `grid_spacing` | integer uniform `[2,6]`; DeepMI `[3,5]` | Anatomix Appendix A.2 supplies the shared range. DeepMI remains the runtime exception: the vectorized cost volume makes 3 feasible, both completed searches selected the former lower bound 4, and grid 2 remains prohibitively dense. |
-| `displacement_half_width` | integer uniform `[1,5]`; DeepMI `[1,4]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets. DeepMI excludes 5 because its enumerated candidate count would rise to 1,331 per grid point. |
+| `grid_spacing` | integer uniform `[2,6]` | Anatomix Appendix A.2 exact integer range. The fully convolutional DeepMI implementation makes the complete dense control-grid range feasible for every metric. |
+| `displacement_half_width` | integer uniform `[1,5]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets; the fully convolutional DeepMI implementation now searches the complete range too. |
 | `deformation_learning_rate` | log-uniform `[0.1,2]` | Upstream Anatomix fixes Adam to `1.0` and marks it as a future hyperparameter. The range contains that reference and accommodates metric differences without the implausibly large control-grid steps produced by `10.0`. |
 
 Both coupled-convex initialization and Adam refinement use the selected primary
@@ -59,9 +60,9 @@ smoothness, while adding another smoothing dimension would change the delivered
 transform after optimization and has no support in the four-parameter Anatomix
 HPO protocol.
 
-## LoCoR solver space
+## MultiResSVF solver space
 
-This three-parameter block is identical for both LoCoR metric profiles.
+This three-parameter block is identical for both MultiResSVF solver profiles.
 Ranges are copied from
 `third_party/locor-experiments/src/application/method.py`.
 
@@ -78,20 +79,18 @@ global solver values above.
 
 ## Metric-specific space
 
-Only LoCoR exposes metric hyperparameters in the upstream experiments.
+LoCoR exposes its upstream metric parameters, while DeepMI searches the spacing
+of its exact local descriptor lattice.
 
 | Solver-metric | Additional parameter | Distribution | Source and decision |
 | --- | --- | --- | --- |
 | LoCoR + LoCoR | `feature_learning_rate` | log-uniform `[0.001,0.1]` | Exact upstream LoCoR feature-Adam range. This optimizer is separate from deformation Adam. |
 | LoCoR + LoCoR | `window_std` | uniform `[0.35,4]` | Exact upstream LoCoR Gaussian-window search and distribution. |
 | LoCoR + LoCoR | `n_features` | integer uniform `[1,5]` | Exact upstream LoCoR learned-basis count. |
+| ConvexAdam/LoCoR + DeepMI | `stride` | integer uniform `[1,8]` | Every positive integer is valid. It spaces 33-cubed local descriptors without changing their receptive field; ConvexAdam initialization remains dense. |
 
 The remaining metrics deliberately add no metric dimensions:
 
-- **DeepMI:** fixed `32^3` patches, cosine score, jittered sliding window, and
-  stride `[24,24,24]`, as agreed. In addition to the selected solver,
-  `minimum_mask_fraction` is categorical in `{0, 0.1, 0.25}` so HPO can reject
-  low-validity patches without changing stride handling.
 - **Anatomix:** fixed published feature scale `0.1`, MIND radius/dilation `1/2`,
   loss scale `12`, network architecture, and `128^3` sliding-window extraction
   with overlap `0.8`. Upstream Anatomix searches solver parameters, not these
@@ -102,19 +101,14 @@ The remaining metrics deliberately add no metric dimensions:
   descriptor settings.
 
 This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC, 6 for
-ConvexAdam with DeepMI, 6 for LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
-Abdomen adds the mask dimension to every study, producing 6, 7, 7, and 5
+ConvexAdam with DeepMI or LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
+Abdomen adds the mask dimension to every study, producing 6, 7, and 5
 dimensions respectively.
 
 ## Mask policy
 
 LuMIR is always unmasked (`solver.use_masks: false`). Abdomen appends one
-categorical parameter, `solver.use_masks in {false,true}`, to every reusable
-solver-metric space, corresponding exactly to no ROI masks versus both provided
-ROI masks.
-
-For DeepMI, `metric.zero_outside_mask` interpolates the sampled
-`solver.use_masks` value. This permits only the coherent states
-`(use_masks=false, zero_outside_mask=false)` and
-`(use_masks=true, zero_outside_mask=true)`. It prevents both mixed policies
-without conditional-parameter code or changes to HEBO.
+categorical parameter, `solver.use_masks in {false,true}`, to every study,
+corresponding exactly to no ROI masks versus both provided ROI masks. When a
+mask is active, DeepMI's network still sees the unmasked image and only the
+resulting dense descriptors are masked voxelwise afterward.

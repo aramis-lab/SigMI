@@ -1,2 +1,4 @@
-class EmptyRegistrationOverlapError(RuntimeError):
-    """signal that a registration stage has no valid spatial overlap."""
+from eval.metrics.exceptions import EmptyMetricOverlapError
+
+
+__all__ = ("EmptyMetricOverlapError",)

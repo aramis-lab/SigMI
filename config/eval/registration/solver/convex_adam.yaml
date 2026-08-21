@@ -1,7 +1,5 @@
 name: convex_adam
 # Preserve the previous ConvexAdam behavior: use dataset masks when available.
-# For DeepMI, combine use_masks=true with metric.zero_outside_mask=true. Retaining
-# outside-mask values while enabling solver masks mixes incompatible mask policies.
 use_masks: true
 # step 0 is the coupled-convex result; step 81 is the final Adam/smoothing result.
 visualization_step_indices: [0, 81]

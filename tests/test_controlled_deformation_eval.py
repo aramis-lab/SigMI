@@ -195,7 +195,11 @@ def test_controlled_deformation_hydra_defaults_are_native_and_lazy():
     assert "source_margin_voxels" not in controlled_cfg.dataset
     assert controlled_cfg.dataset.foreground_sampling == "center_voxel"
     assert controlled_cfg.lazy_backend.resolve_io == "full"
-    assert controlled_cfg.metric.loss_mode == "sliding_window"
+    assert set(controlled_cfg.metric) == {
+        "name",
+        "requires_checkpoint",
+        "stride",
+    }
     assert controlled_cfg.deformations.translation.offsets_voxels == [
         0,
         0.25,

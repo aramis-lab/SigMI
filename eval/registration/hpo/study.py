@@ -15,10 +15,10 @@ from optuna.trial import TrialState
 
 from eval.registration.datasets import RegistrationDataset
 from eval.registration.evaluator import run_registration_eval
-from eval.registration.exceptions import EmptyRegistrationOverlapError
 from eval.registration.hpo.candidate_selection import (
     best_posterior_trial_numbers,
 )
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.hpo.hebo_sampler import HEBOSampler
 from utils.determinism import seed_everything
 from utils.offline_logging import write_json
@@ -424,7 +424,8 @@ def run_registration_hpo(cfg, model, output_dir):
         study.optimize(
             objective,
             n_trials=remaining_trials,
-            catch=(EmptyRegistrationOverlapError,),
+            catch=(EmptyMetricOverlapError, ValueError),
+            gc_after_trial=True,
         )
 
     selected, candidates = _select_candidate(

@@ -1,0 +1,9 @@
+embedding_dim: 128
+
+siglip_temp:
+  init: 10.0
+  learnable: true
+
+siglip_bias:
+  init: -3.4339872044851463 # -log(31), the log odds of pi_train = 1 / 32
+  learnable: true

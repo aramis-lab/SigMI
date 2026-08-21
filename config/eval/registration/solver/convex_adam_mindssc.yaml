@@ -1,4 +1,4 @@
 defaults:
   - convex_adam
-  - /eval/registration/metric@convex_stage_metric: mindssc
+  - /eval/metric@convex_stage_metric: mindssc
   - _self_

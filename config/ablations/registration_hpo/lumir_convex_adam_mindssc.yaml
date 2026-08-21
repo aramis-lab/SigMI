@@ -4,7 +4,7 @@ defaults:
   - /eval/registration/hpo: default
   - override /data@eval.registration.data: lumir
   - override /eval/registration/hpo/search_space: convex_adam_mindssc
-  - override /eval/registration/metric: mindssc
+  - override /eval/metric@eval.registration.metric: mindssc
   - override /eval/registration/solver: convex_adam
   - _self_
 

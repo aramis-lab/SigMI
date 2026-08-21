@@ -25,7 +25,7 @@ from eval.registration.controlled_deformations import (
     sample_control_point_directions,
     sample_single_control_point_directions,
 )
-from eval.registration.metrics.factory import build_metric
+from eval.metrics.factory import build_metric
 from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
     identity_mapping_filter,

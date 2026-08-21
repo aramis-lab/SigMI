@@ -2,8 +2,8 @@
 
 # Full LUMIR evaluation using the selected LoCoR HPO trial 94.
 defaults:
-  - override /eval/registration/metric: locor
-  - override /eval/registration/solver: locor
+  - override /eval/metric@eval.registration.metric: locor
+  - override /eval/registration/solver: multires_svf
 
 eval:
   registration:

@@ -1,6 +1,6 @@
 defaults:
-  - discriminator: siglip
-  - train: siglip
+  - discriminator: fully_convolutional
+  - train: base
   - eval: default_eval
   - override hydra/launcher: h100
   - _self_

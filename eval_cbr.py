@@ -9,6 +9,7 @@ from omegaconf import OmegaConf
 from eval.cbr import (
     run_cbr_eval,
 )
+from eval.metrics.factory import build_encoded_metric
 from eval.model import load_evaluation_model
 from utils.determinism import seed_everything
 from utils.runtime import log_traceback_and_finish_wandb
@@ -51,11 +52,15 @@ def main(cfg):
         output_dir.mkdir(parents=True, exist_ok=True)
 
         wandb_run = _get_wandb_run(cfg) if cfg.wandb.enabled else None
-        model = load_evaluation_model(cfg, requires_checkpoint=True)
+        model = load_evaluation_model(
+            cfg,
+            requires_checkpoint=cfg.eval.cbr.metric.requires_checkpoint,
+        )
+        metric = build_encoded_metric(cfg.eval.cbr.metric, model=model)
 
         run_cbr_eval(
             cfg=cfg,
-            model=model,
+            metric=metric,
             wandb_run=wandb_run,
             output_dir=output_dir,
         )

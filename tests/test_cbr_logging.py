@@ -56,15 +56,15 @@ def test_cbr_spacing_logging_writes_local_scalars_tables_and_images(tmp_path, mo
     )
     eval_outputs = {
         "samples": [_sample(0), _sample(1)],
-        "pred_p_paired_12": torch.tensor([[0.9, 0.1], [0.2, 0.8]]),
-        "pred_p_paired_21": torch.tensor([[0.9, 0.2], [0.1, 0.8]]),
+        "scores_12": torch.tensor([[0.9, 0.1], [0.2, 0.8]]),
+        "scores_21": torch.tensor([[0.9, 0.2], [0.1, 0.8]]),
         "per_query_12": [
-            {"query_index": 0, "positive_rank": 1, "pred_p_paired": 0.9},
-            {"query_index": 1, "positive_rank": 1, "pred_p_paired": 0.8},
+            {"query_index": 0, "positive_rank": 1, "positive_score": 0.9},
+            {"query_index": 1, "positive_rank": 1, "positive_score": 0.8},
         ],
         "per_query_21": [
-            {"query_index": 0, "positive_rank": 1, "pred_p_paired": 0.9},
-            {"query_index": 1, "positive_rank": 1, "pred_p_paired": 0.8},
+            {"query_index": 0, "positive_rank": 1, "positive_score": 0.9},
+            {"query_index": 1, "positive_rank": 1, "positive_score": 0.8},
         ],
         "ranked_12": torch.tensor([[0, 1], [1, 0]]),
         "ranked_21": torch.tensor([[0, 1], [1, 0]]),

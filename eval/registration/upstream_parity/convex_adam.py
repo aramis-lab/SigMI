@@ -6,8 +6,8 @@ from omegaconf import OmegaConf
 import torch
 
 from data.registration_transforms import identity_affine
-from eval.registration.metrics.mindssc import MINDSSCMetric
-import eval.registration.metrics.mindssc as mindssc_module
+from eval.metrics.mindssc import MINDSSCMetric
+import eval.metrics.mindssc as mindssc_module
 from eval.registration.solvers.convex_adam import ConvexAdamSolver
 import eval.registration.solvers.convex_adam as modular_solver
 from eval.registration.upstream_parity.common import (

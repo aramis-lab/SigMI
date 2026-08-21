@@ -112,7 +112,7 @@ def log_query_table(
         "patch_id",
         "positive_rank_c1_to_c2",
         "positive_rank_c2_to_c1",
-        "pred_p_paired_gt",
+        "positive_score_gt",
         "visualization",
     ]
     per_query_12_by_index = {int(row["query_index"]): row for row in per_query_12}
@@ -132,6 +132,9 @@ def log_query_table(
             meta["c1"],
             meta["c2"],
             example_idx=query_idx,
+            pair_type="positive",
+            volume_1_deformed=False,
+            volume_2_deformed=False,
         )
         image = wandb.Image(fig) if wandb_run is not None else None
         local_image_path = None
@@ -150,7 +153,7 @@ def log_query_table(
             int(meta["patch_id"]),
             int(row_12["positive_rank"]),
             int(row_21["positive_rank"]),
-            float(row_12["pred_p_paired"]),
+            float(row_12["positive_score"]),
             image,
         ]
         if table is not None:
@@ -287,8 +290,8 @@ def log_pair_table(
 
 def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
     samples = eval_outputs["samples"]
-    pred_p_paired_12 = eval_outputs["pred_p_paired_12"]
-    pred_p_paired_21 = eval_outputs["pred_p_paired_21"]
+    scores_12 = eval_outputs["scores_12"]
+    scores_21 = eval_outputs["scores_21"]
     per_query_12 = eval_outputs["per_query_12"]
     per_query_21 = eval_outputs["per_query_21"]
     ranked_12 = eval_outputs["ranked_12"]
@@ -346,7 +349,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
         wandb_run=wandb_run,
         table_key=f"eval_cbr/{spacing_name}/retrieved_pairs_c1_to_c2",
         ranked_indices=ranked_12,
-        score_matrix=pred_p_paired_12,
+        score_matrix=scores_12,
         samples=samples,
         query_key="c1",
         cand_key="c2",
@@ -359,7 +362,7 @@ def log_single_spacing(cfg, spacing_name, eval_outputs, wandb_run, local_dir):
         wandb_run=wandb_run,
         table_key=f"eval_cbr/{spacing_name}/retrieved_pairs_c2_to_c1",
         ranked_indices=ranked_21,
-        score_matrix=pred_p_paired_21,
+        score_matrix=scores_21,
         samples=samples,
         query_key="c2",
         cand_key="c1",

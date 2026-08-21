@@ -1,0 +1,37 @@
+name: locor
+requires_checkpoint: false
+channel_mode: all # first | all
+
+# source: third_party/locor/src/locor/default_config.py at d1b6705.
+feature_extractor:
+  n_features: 5
+  n_hidden_features: [16, 16]
+  learning_rate: 0.01
+
+local_least_squares:
+  # source: honkamj/locor@d1b6705 src/locor/default_config.py
+  # sliding_window_std=0.8; upstream scales it by the stage sampling spacing.
+  window_std: 0.8
+  # source: honkamj/locor@d1b6705 src/locor/default_config.py
+  # similarity_sliding_window_stride=[3] * n_dims.
+  window_stride: 3
+  # source: honkamj/locor@d1b6705 src/locor/config_parameters.py
+  # ImageParameters.truncate_sliding_window_at_n_stds default.
+  window_truncate: 3.0
+  # source: honkamj/locor@d1b6705 src/locor/config_parameters.py
+  # ImageParameters.matrix_solve_epsilon default.
+  matrix_solve_epsilon: 1.0e-4
+  # source: honkamj/locor@d1b6705 src/locor/config_parameters.py
+  # ImageParameters.similarity_logarithm_epsilon default.
+  logarithm_epsilon: 1.0e-4
+
+static_feature_extractor_fit:
+  enabled: true
+  # source: published LoCoR affine-stage n_iterations default.
+  n_iterations: 80
+  # source: published LoCoR feature_learning_rate default.
+  learning_rate: 0.01
+  # source: existing LoCoR affine.image_sampling_spacing_multiplier default.
+  downsample_factor: 2
+  # source: existing LoCoR similarity_sliding_window_stride default.
+  window_stride: 3

@@ -1,17 +1,10 @@
 # @package _global_
 
 defaults:
-  - override /eval/registration/metric: deepmi
-  - override /eval/registration/solver: locor
+  - override /eval/metric@eval.registration.metric: deepmi
+  - override /eval/registration/solver: multires_svf
 
 eval:
-  registration:
-    metric:
-      loss_mode: sliding_window
-      embedding_score: cosine
-      sliding_window:
-        stride: [24, 24, 24]
-        sampling_mode: jitter
   target:
     run_id: 20260807_211023_siglip_train_aug
     checkpoint_glob: "last-100000.ckpt"

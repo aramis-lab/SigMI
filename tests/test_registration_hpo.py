@@ -9,16 +9,15 @@ from optuna.distributions import (
 )
 import pytest
 
+from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.hpo import study as study_module
 from eval.registration.hpo.hebo_sampler import HEBOSampler
 from eval.registration.hpo.candidate_selection import (
     best_posterior_trial_numbers,
 )
 from eval.registration.hpo.study import (
-    apply_hpo_parameters,
     build_search_distributions,
 )
-from eval.registration.exceptions import EmptyRegistrationOverlapError
 
 
 CONFIG_DIR = Path(__file__).parents[1] / "config"
@@ -29,8 +28,8 @@ PROFILES = (
     ("convex_adam", "deepmi"),
     ("convex_adam", "anatomix"),
     ("convex_adam", "mindssc"),
-    ("locor", "locor"),
-    ("locor", "deepmi"),
+    ("multires_svf", "locor"),
+    ("multires_svf", "deepmi"),
 )
 
 
@@ -69,7 +68,7 @@ CONVEX_ADAM_SOLVER_SPACE = {
     "deformation_learning_rate": ("float", 1.0e-1, 2.0, True),
 }
 
-LOCOR_SOLVER_SPACE = {
+MULTIRES_SVF_SOLVER_SPACE = {
     "regularization_weight": ("float", 1.0e-1, 1.0e4, True),
     "affine_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
     "base_dense_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
@@ -86,16 +85,10 @@ def _expected_search_space(dataset, solver, metric):
     expected = dict(
         CONVEX_ADAM_SOLVER_SPACE
         if solver == "convex_adam"
-        else LOCOR_SOLVER_SPACE
+        else MULTIRES_SVF_SOLVER_SPACE
     )
-    if solver == "convex_adam" and metric == "deepmi":
-        expected["grid_spacing"] = ("int", 3, 5, False)
-        expected["displacement_half_width"] = ("int", 1, 4, False)
     if metric == "deepmi":
-        expected["minimum_mask_fraction"] = (
-            "categorical",
-            (0.0, 0.1, 0.25),
-        )
+        expected["stride"] = ("int", 1, 8, False)
     if metric == "locor":
         expected.update(LOCOR_METRIC_SPACE)
         if solver == "convex_adam":
@@ -143,8 +136,6 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         assert cfg.eval.registration.data.name == "lumir"
         assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
         assert cfg.eval.registration.solver.use_masks is False
-        if metric == "deepmi":
-            assert cfg.eval.registration.metric.zero_outside_mask is False
         if metric == "anatomix":
             assert cfg.eval.registration.metric.fixed_clip is None
     else:
@@ -161,56 +152,56 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
             ]
 
 
-def _low_parameters(hpo_cfg):
-    parameters = {}
-    for name, parameter_cfg in hpo_cfg.search_space.items():
-        if parameter_cfg.distribution == "categorical":
-            parameters[name] = parameter_cfg.choices[0]
-        else:
-            parameters[name] = parameter_cfg.low
-    return parameters
-
-
-@pytest.mark.parametrize("solver", ("convex_adam", "locor"))
-def test_deepmi_keeps_stride_24_and_only_searches_patch_validity(solver):
+@pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
+def test_deepmi_searches_arbitrary_integer_stride(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
     metric_cfg = cfg.eval.registration.metric
 
-    assert metric_cfg.loss_mode == "sliding_window"
-    assert metric_cfg.sliding_window.sampling_mode == "jitter"
-    assert metric_cfg.sliding_window.include_edge_patches is True
-    assert metric_cfg.embedding_score == "cosine"
-    assert list(metric_cfg.patch_size) == [32, 32, 32]
-    assert list(metric_cfg.sliding_window.stride) == [24, 24, 24]
+    assert set(metric_cfg) == {
+        "name",
+        "requires_checkpoint",
+        "stride",
+        "cost_volume",
+        "inference_dtype",
+    }
+    assert metric_cfg.stride == 1
+    assert metric_cfg.cost_volume == "negative_pmi"
+    assert metric_cfg.inference_dtype == "float32"
     assert {
         str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
         if str(parameter.path).startswith("eval.registration.metric")
-    } == {"eval.registration.metric.minimum_mask_fraction"}
+    } == {"eval.registration.metric.stride"}
+    stride = cfg.eval.registration.hpo.search_space.stride
+    assert stride.distribution == "int"
+    assert stride.low == 1
+    assert stride.high == 8
+    assert stride.log is False
 
 
-@pytest.mark.parametrize("solver", ("convex_adam", "locor"))
-def test_abdomen_deepmi_mask_states_are_coupled(solver):
+@pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
+def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     cfg = _compose_profile(
         "learn2reg_abdomen_mrct",
         solver,
         "deepmi",
     )
-    hpo_cfg = cfg.eval.registration.hpo
-    for use_masks in (False, True):
-        parameters = _low_parameters(hpo_cfg)
-        parameters["use_masks"] = use_masks
-        configured = apply_hpo_parameters(cfg, hpo_cfg, parameters)
+    use_masks = cfg.eval.registration.hpo.search_space.use_masks
+    assert str(use_masks.path) == "eval.registration.solver.use_masks"
+    assert list(use_masks.choices) == [False, True]
+    assert set(cfg.eval.registration.metric) == {
+        "name",
+        "requires_checkpoint",
+        "stride",
+        "cost_volume",
+        "inference_dtype",
+    }
+    assert cfg.eval.registration.metric.cost_volume == "negative_pmi"
+    assert cfg.eval.registration.metric.inference_dtype == "float32"
 
-        assert configured.eval.registration.solver.use_masks is use_masks
-        assert (
-            configured.eval.registration.metric.zero_outside_mask
-            is use_masks
-        )
 
-
-def test_locor_solver_preserves_full_five_stage_schedule():
-    cfg = _compose_profile("lumir", "locor", "locor")
+def test_multires_svf_solver_preserves_full_five_stage_schedule():
+    cfg = _compose_profile("lumir", "multires_svf", "locor")
 
     assert [
         stage.n_iterations
@@ -262,11 +253,39 @@ def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):
     assert set(candidates).issubset({0, 1, 2})
 
 
+def test_hebo_sampler_observes_failed_trials_as_worst_objectives(tmp_path):
+    search_space = {
+        "continuous": FloatDistribution(1.0e-3, 1.0e-1, log=True),
+    }
+    sampler = HEBOSampler(search_space=search_space, seed=42)
+    study = optuna.create_study(
+        direction="maximize",
+        sampler=sampler,
+        storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
+    )
+
+    def objective(trial):
+        trial.suggest_float("continuous", 1.0e-3, 1.0e-1, log=True)
+        if trial.number == 1:
+            raise ValueError("invalid transformed geometry")
+        return 0.5
+
+    study.optimize(objective, n_trials=2, catch=(ValueError,))
+
+    assert sampler._hebo.y.shape == (2, 1)
+    assert sampler._hebo.y[1, 0] > sampler._hebo.y[0, 0]
+
+    restored_sampler = HEBOSampler(search_space=search_space, seed=42)
+    restored_sampler.synchronize(study)
+    assert restored_sampler._hebo.y.shape == (2, 1)
+    assert restored_sampler._hebo.y[1, 0] > restored_sampler._hebo.y[0, 0]
+
+
 @pytest.mark.parametrize(
     "dataset,solver,metric",
     [
         ("learn2reg_abdomen_mrct", "convex_adam", "anatomix"),
-        ("lumir", "locor", "deepmi"),
+        ("lumir", "multires_svf", "deepmi"),
     ],
 )
 def test_hebo_sampler_runs_first_model_based_suggestion(
@@ -311,7 +330,7 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     tmp_path,
     monkeypatch,
 ):
-    cfg = _compose_profile("lumir", "locor", "locor")
+    cfg = _compose_profile("lumir", "multires_svf", "locor")
     hpo_cfg = cfg.eval.registration.hpo
     hpo_cfg.search.n_trials = 2
     hpo_cfg.selection.n_candidates = 1
@@ -350,11 +369,11 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
         output_dir=tmp_path,
     )
     restored_study = optuna.load_study(
-        study_name="locor_locor",
+        study_name="multires_svf_locor",
         storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
     )
 
-    assert summary["method"] == "locor_locor"
+    assert summary["method"] == "multires_svf_locor"
     assert summary["n_trials"] == 2
     assert resumed_summary["n_trials"] == 2
     assert len(restored_study.trials) == 2
@@ -366,15 +385,31 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     assert (tmp_path / "selected_overrides.yaml").exists()
 
 
-def test_registration_hpo_continues_until_target_after_empty_mask_trial(
+@pytest.mark.parametrize(
+    "invalid_trial_error",
+    [
+        EmptyMetricOverlapError("no overlap"),
+        ValueError("invalid transformed geometry"),
+    ],
+)
+def test_registration_hpo_continues_until_target_after_invalid_trial(
     tmp_path,
     monkeypatch,
+    invalid_trial_error,
 ):
-    cfg = _compose_profile("lumir", "locor", "locor")
+    cfg = _compose_profile("lumir", "multires_svf", "locor")
     cfg.eval.registration.hpo.search.n_trials = 2
     cfg.eval.registration.hpo.selection.n_candidates = 1
     cfg.eval.registration.hpo.selection.posterior_repeats = 1
     cfg.eval.registration.hpo.selection.repeat_seeds = [11]
+    optimize = optuna.study.Study.optimize
+    gc_after_trial_values = []
+
+    def observe_optimize(self, *args, **kwargs):
+        gc_after_trial_values.append(kwargs["gc_after_trial"])
+        return optimize(self, *args, **kwargs)
+
+    monkeypatch.setattr(optuna.study.Study, "optimize", observe_optimize)
     monkeypatch.setattr(
         study_module,
         "_validation_sample_ids",
@@ -383,7 +418,7 @@ def test_registration_hpo_continues_until_target_after_empty_mask_trial(
 
     def evaluate(**kwargs):
         if kwargs["output_dir"].name == "trial_0":
-            raise EmptyRegistrationOverlapError("no overlap")
+            raise invalid_trial_error
         return {
             "lumir_public_dice_mean": sum(
                 float(value) for value in kwargs["parameters"].values()
@@ -405,7 +440,7 @@ def test_registration_hpo_continues_until_target_after_empty_mask_trial(
         output_dir=tmp_path,
     )
     restored_study = optuna.load_study(
-        study_name="locor_locor",
+        study_name="multires_svf_locor",
         storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
     )
 
@@ -415,3 +450,4 @@ def test_registration_hpo_continues_until_target_after_empty_mask_trial(
     assert [trial.state for trial in restored_study.trials].count(
         optuna.trial.TrialState.COMPLETE
     ) == 2
+    assert all(gc_after_trial_values)

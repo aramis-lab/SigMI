@@ -11,7 +11,6 @@ OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
 RESULTS_DIR_NAME = "akm_results"
 RUN_ID_DISPLAY_CHARS = 10
 SOURCE_LABEL_CONFIG_KEYS = [
-    "discriminator.architecture",
     "discriminator.embedding_dim",
     "train.data_pipeline.grouping.group_size",
     "train.data_pipeline.spacing.train.mode",

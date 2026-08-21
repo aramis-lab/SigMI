@@ -4,7 +4,7 @@ defaults:
   - /eval/registration/hpo: default
   - override /data@eval.registration.data: learn2reg-abdomen-mrct-2021
   - override /eval/registration/hpo/search_space: convex_adam_deepmi
-  - override /eval/registration/metric: deepmi
+  - override /eval/metric@eval.registration.metric: deepmi
   - override /eval/registration/solver: convex_adam
   - _self_
 
@@ -19,8 +19,6 @@ eval:
         direction: maximize
         constraint: null
       search_space:
-        # zero_outside_mask below follows this sample, leaving only the coherent
-        # states (unmasked,false) and (ROI-masked,true).
         use_masks:
           path: eval.registration.solver.use_masks
           distribution: categorical
@@ -29,9 +27,6 @@ eval:
       split: val
       n_samples: null
       sample_ids: null
-    metric:
-      # Prevent both undefined mixed mask policies without conditional-HPO code.
-      zero_outside_mask: ${eval.registration.solver.use_masks}
     solver:
       use_masks: false
     visualization:

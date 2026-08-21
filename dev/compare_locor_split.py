@@ -7,8 +7,10 @@ import numpy as np
 import torch
 from composable_mapping import DataFormat, from_file
 
-from eval.registration.metrics.locor import LocorMetric
-from eval.registration.solvers.locor import register_locor as split_register
+from eval.metrics.locor import LocorMetric
+from eval.registration.solvers.multires_svf import (
+    register_multires_svf as split_register,
+)
 from eval.registration.locor_upstream.affine_transformation import (
     AffineTransformationTypeDefinition,
 )

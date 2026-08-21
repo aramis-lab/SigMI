@@ -1,8 +1,0 @@
-# @package _global_
-
-eval:
-  registration:
-    metric:
-      loss_mode: sliding_window
-      sliding_window:
-        sampling_mode: jitter

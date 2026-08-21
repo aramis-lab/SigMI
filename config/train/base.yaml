@@ -1,9 +1,9 @@
 defaults:
-  - /data@data: synthetic
+  - /data@data: synthetic-85-5-10
   - /data@extensive_validation.registration.data: synthetic
   - /train/data@data_pipeline: default
-  - /eval/registration/metric@extensive_validation.registration.metric: deepmi
-  - /eval/registration/solver@extensive_validation.registration.solver: locor
+  - /eval/metric@extensive_validation.registration.metric: deepmi
+  - /eval/registration/solver@extensive_validation.registration.solver: multires_svf
   - /eval/controlled_deformation@extensive_validation.controlled_deformation: default
   - override /data@extensive_validation.controlled_deformation.data: synthetic
   - _self_
@@ -58,14 +58,6 @@ lr_scheduler:
     T_max: ${train.trainer_kwargs.max_steps}
     eta_min: 1e-6
 
-loss:
-  discriminator_ce:
-    weight: 1.0
-    normalization: pair_count # pair_count | batch_size
-  infonce:
-    weight: 0.0
-    temperature: 0.1
-
 gradient_clipping:
   enabled: false
   total_l2: 5.0
@@ -79,17 +71,11 @@ checkpoint:
       save_top_k: 3
       filename: "last-{step}"
       auto_insert_metric_name: false
-    - monitor: val/bce_loss
+    - monitor: val/siglip_loss
       every_n_train_steps: ${train.checkpoint.every_n_train_steps}
       mode: min
       save_top_k: 1
-      filename: "best-val_bce_loss-{step}-{val/bce_loss:.4f}"
-      auto_insert_metric_name: false
-    - monitor: val/infonce_loss
-      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
-      mode: min
-      save_top_k: 1
-      filename: "best-val_infonce_loss-{step}-{val/infonce_loss:.4f}"
+      filename: "best-val_siglip_loss-{step}-{val/siglip_loss:.4f}"
       auto_insert_metric_name: false
     - monitor: val/accuracy
       every_n_train_steps: ${train.checkpoint.every_n_train_steps}
@@ -174,12 +160,6 @@ extensive_validation:
         enabled: ${train.extensive_validation.registration.data.registration_integration.exports.lumir_learn2reg_2025}
         output_dir: exports/lumir_learn2reg_2025
 
-    metric:
-      loss_mode: sliding_window
-      sliding_window:
-        stride: [24, 24, 24]
-        sampling_mode: full
-
     # Every selected case gets the same artifacts as standalone registration eval.
     visualization:
       max_samples: ${train.extensive_validation.registration.dataset.n_samples}
@@ -198,7 +178,7 @@ early_stopping:
   # this just runs on end of val, no need for every n steps
   enabled: false
   kwargs:
-    monitor: val/bce_loss
+    monitor: val/siglip_loss
     mode: min
     patience: 50
 
