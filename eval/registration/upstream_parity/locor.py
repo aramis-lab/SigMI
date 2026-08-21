@@ -13,8 +13,8 @@ from eval.registration.mapping_utils import (
 )
 from eval.metrics.locor import LocorMetric
 import eval.metrics.locor as modular_metric
-from eval.registration.solvers.locor import register_locor
-import eval.registration.solvers.locor as modular_solver
+from eval.registration.solvers.multires_svf import register_multires_svf
+import eval.registration.solvers.multires_svf as modular_solver
 from eval.registration.upstream_parity.common import (
     ComparisonReport,
     checked_out_commit,
@@ -253,7 +253,7 @@ def _run_modular(spatial_size, include_dense, seed, n_iterations):
     modular_solver.Adam = recording_adam
     modular_metric.Adam = recording_adam
     torch.manual_seed(seed)
-    output, _, _ = register_locor(
+    output, _, _ = register_multires_svf(
         fixed=reference,
         moving=moving,
         solver_cfg=_solver_cfg(include_dense, n_iterations),
@@ -333,7 +333,7 @@ def main():
         "affine": import_module("locor.affine_transformation"),
         "regularization": import_module("locor.regularization"),
     }
-    report = ComparisonReport("LoCoR metric + solver upstream parity")
+    report = ComparisonReport("LoCoR metric + MultiResSVF solver upstream parity")
     cases = (
         (("affine", False), ("affine_dense", True))
         if args.case == "all"

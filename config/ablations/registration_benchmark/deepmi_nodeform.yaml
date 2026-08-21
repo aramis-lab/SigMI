@@ -2,7 +2,7 @@
 
 defaults:
   - override /eval/metric@eval.registration.metric: deepmi
-  - override /eval/registration/solver: locor
+  - override /eval/registration/solver: multires_svf
 
 eval:
   target:

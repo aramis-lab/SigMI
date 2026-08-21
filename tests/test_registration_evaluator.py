@@ -49,7 +49,7 @@ def test_registration_eval_defaults_to_upenn():
         "/ds/registration/upenn-gbm"
     )
     assert cfg.eval.registration.evaluation.skip_missing_annotations is False
-    assert cfg.eval.registration.solver.name == "locor"
+    assert cfg.eval.registration.solver.name == "multires_svf"
     assert cfg.eval.registration.visualization.step_indices == [
         79,
         159,

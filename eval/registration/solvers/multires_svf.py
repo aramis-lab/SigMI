@@ -59,7 +59,7 @@ def _preprocess_metric_mapping(
     output_coordinate_system,
     smoothing_truncate,
 ):
-    """apply LoCoR's stage filter inside one metric preprocessing call."""
+    """apply the solver's stage filter inside one metric preprocessing call."""
     return metric.preprocess(
         image,
         role=role,
@@ -102,7 +102,7 @@ def _initialize_metric_registration_stage(
     metric,
     device,
 ):
-    """initialize a locor stage while the metric prepares its images."""
+    """initialize one SVF stage while the metric prepares its images."""
     registration_inputs = []
     for initial_deformation in initial_deformations:
         inverse = initial_deformation.inverse
@@ -164,8 +164,10 @@ def _initialize_metric_registration_stage(
     return registration_inputs
 
 
-class LocorSolver(RegistrationSolver):
-    name = "locor"
+class MultiResSVFSolver(RegistrationSolver):
+    """run the multi-resolution SVF solver used by LoCoR."""
+
+    name = "multires_svf"
 
     def __init__(self, registration_cfg, device):
         self.registration_cfg = registration_cfg
@@ -200,7 +202,7 @@ class LocorSolver(RegistrationSolver):
             (deformation_to_moving, _),
             history,
             debug_warped,
-        ) = register_locor(
+        ) = register_multires_svf(
             fixed=fixed,
             moving=moving,
             solver_cfg=solver_cfg,
@@ -234,7 +236,7 @@ class LocorSolver(RegistrationSolver):
         return solution
 
 
-def register_locor(
+def register_multires_svf(
     fixed: GridComposableMapping,
     moving: GridComposableMapping,
     solver_cfg,
@@ -248,10 +250,12 @@ def register_locor(
     list[dict],
     list[dict],
 ]:
-    """run the locor registration pipeline with a pluggable similarity metric."""
+    """run multi-resolution SVF registration with a pluggable metric."""
     if devices is None or not devices:
         devices = [fixed.device]
-    assert len(devices) == 1, "split LoCoR registration currently supports one device"
+    assert len(devices) == 1, (
+        "split MultiResSVF registration currently supports one device"
+    )
     history: list[dict] = []
     debug_warped: list[dict] = []
     deformations = _register(
@@ -507,7 +511,7 @@ def _register_affine(
             debug_deformation = None
             if history[-1]["step"] in debug_steps:
                 assert debug_initial_deformation is not None, (
-                    "LoCoR debug snapshots require the forward deformation"
+                    "MultiResSVF debug snapshots require the forward deformation"
                 )
                 debug_deformation = debug_initial_deformation.set_affine(
                     affine_parameters=(
@@ -713,7 +717,7 @@ def _register_dense(
             debug_deformation = None
             if history[-1]["step"] in debug_steps:
                 assert debug_initial_deformation is not None, (
-                    "LoCoR debug snapshots require the forward deformation"
+                    "MultiResSVF debug snapshots require the forward deformation"
                 )
                 debug_update_svf = samplable_volume(
                     spline_parameters.transformation_parameters.data,
@@ -772,7 +776,7 @@ def _maybe_append_debug_warped(
     if step not in debug_steps:
         return
     assert deformation is not None, (
-        "LoCoR debug snapshot needs fixed-direction deformation model"
+        "MultiResSVF debug snapshot needs fixed-direction deformation model"
     )
     fixed_coordinate_system = fixed.coordinate_system.cast(device=device)
     moving = moving.cast(device=device)

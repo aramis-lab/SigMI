@@ -28,8 +28,8 @@ PROFILES = (
     ("convex_adam", "deepmi"),
     ("convex_adam", "anatomix"),
     ("convex_adam", "mindssc"),
-    ("locor", "locor"),
-    ("locor", "deepmi"),
+    ("multires_svf", "locor"),
+    ("multires_svf", "deepmi"),
 )
 
 
@@ -68,7 +68,7 @@ CONVEX_ADAM_SOLVER_SPACE = {
     "deformation_learning_rate": ("float", 1.0e-1, 2.0, True),
 }
 
-LOCOR_SOLVER_SPACE = {
+MULTIRES_SVF_SOLVER_SPACE = {
     "regularization_weight": ("float", 1.0e-1, 1.0e4, True),
     "affine_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
     "base_dense_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
@@ -85,7 +85,7 @@ def _expected_search_space(dataset, solver, metric):
     expected = dict(
         CONVEX_ADAM_SOLVER_SPACE
         if solver == "convex_adam"
-        else LOCOR_SOLVER_SPACE
+        else MULTIRES_SVF_SOLVER_SPACE
     )
     if metric == "deepmi":
         expected["stride"] = ("int", 1, 8, False)
@@ -152,7 +152,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
             ]
 
 
-@pytest.mark.parametrize("solver", ("convex_adam", "locor"))
+@pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
 def test_deepmi_searches_arbitrary_integer_stride(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
     metric_cfg = cfg.eval.registration.metric
@@ -179,7 +179,7 @@ def test_deepmi_searches_arbitrary_integer_stride(solver):
     assert stride.log is False
 
 
-@pytest.mark.parametrize("solver", ("convex_adam", "locor"))
+@pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
 def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     cfg = _compose_profile(
         "learn2reg_abdomen_mrct",
@@ -200,8 +200,8 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     assert cfg.eval.registration.metric.inference_dtype == "float32"
 
 
-def test_locor_solver_preserves_full_five_stage_schedule():
-    cfg = _compose_profile("lumir", "locor", "locor")
+def test_multires_svf_solver_preserves_full_five_stage_schedule():
+    cfg = _compose_profile("lumir", "multires_svf", "locor")
 
     assert [
         stage.n_iterations
@@ -285,7 +285,7 @@ def test_hebo_sampler_observes_failed_trials_as_worst_objectives(tmp_path):
     "dataset,solver,metric",
     [
         ("learn2reg_abdomen_mrct", "convex_adam", "anatomix"),
-        ("lumir", "locor", "deepmi"),
+        ("lumir", "multires_svf", "deepmi"),
     ],
 )
 def test_hebo_sampler_runs_first_model_based_suggestion(
@@ -330,7 +330,7 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     tmp_path,
     monkeypatch,
 ):
-    cfg = _compose_profile("lumir", "locor", "locor")
+    cfg = _compose_profile("lumir", "multires_svf", "locor")
     hpo_cfg = cfg.eval.registration.hpo
     hpo_cfg.search.n_trials = 2
     hpo_cfg.selection.n_candidates = 1
@@ -369,11 +369,11 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
         output_dir=tmp_path,
     )
     restored_study = optuna.load_study(
-        study_name="locor_locor",
+        study_name="multires_svf_locor",
         storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
     )
 
-    assert summary["method"] == "locor_locor"
+    assert summary["method"] == "multires_svf_locor"
     assert summary["n_trials"] == 2
     assert resumed_summary["n_trials"] == 2
     assert len(restored_study.trials) == 2
@@ -397,7 +397,7 @@ def test_registration_hpo_continues_until_target_after_invalid_trial(
     monkeypatch,
     invalid_trial_error,
 ):
-    cfg = _compose_profile("lumir", "locor", "locor")
+    cfg = _compose_profile("lumir", "multires_svf", "locor")
     cfg.eval.registration.hpo.search.n_trials = 2
     cfg.eval.registration.hpo.selection.n_candidates = 1
     cfg.eval.registration.hpo.selection.posterior_repeats = 1
@@ -440,7 +440,7 @@ def test_registration_hpo_continues_until_target_after_invalid_trial(
         output_dir=tmp_path,
     )
     restored_study = optuna.load_study(
-        study_name="locor_locor",
+        study_name="multires_svf_locor",
         storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
     )
 

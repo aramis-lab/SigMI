@@ -127,7 +127,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         "stride",
     }
     assert registration_cfg.metric.stride == 1
-    assert registration_cfg.solver.name == "locor"
+    assert registration_cfg.solver.name == "multires_svf"
     assert registration_cfg.visualization.max_samples == 10
     assert registration_cfg.visualization.step_indices == [79, 159, 239, 279, 319, 359]
     controlled_cfg = extensive_cfg.controlled_deformation

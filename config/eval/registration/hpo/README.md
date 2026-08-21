@@ -60,9 +60,9 @@ smoothness, while adding another smoothing dimension would change the delivered
 transform after optimization and has no support in the four-parameter Anatomix
 HPO protocol.
 
-## LoCoR solver space
+## MultiResSVF solver space
 
-This three-parameter block is identical for both LoCoR metric profiles.
+This three-parameter block is identical for both MultiResSVF solver profiles.
 Ranges are copied from
 `third_party/locor-experiments/src/application/method.py`.
 

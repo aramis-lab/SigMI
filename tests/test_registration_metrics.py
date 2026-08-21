@@ -30,7 +30,7 @@ from eval.registration.locor_upstream.registration import (
     _normalize,
     _smoothed_mapping,
 )
-from eval.registration.solvers.locor import (
+from eval.registration.solvers.multires_svf import (
     _active_direction_items,
 )
 
@@ -302,7 +302,7 @@ def test_ssd_preprocess_uses_solver_identity_filter_on_requested_grid():
     torch.testing.assert_close(actual_values, expected_values)
 
 
-def test_locor_solver_filter_preprocessing_matches_upstream():
+def test_multires_svf_solver_filter_preprocessing_matches_upstream():
     values = torch.rand(
         (1, 1, 10, 10, 10),
         generator=torch.Generator().manual_seed(25),

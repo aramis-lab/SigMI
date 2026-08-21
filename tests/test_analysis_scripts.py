@@ -71,7 +71,7 @@ def test_areg_pools_category_aware_fold_sample_metrics():
         {
             "seed": 42,
             "eval.registration.metric.name": "deepmi",
-            "eval.registration.solver.name": "locor",
+            "eval.registration.solver.name": "multires_svf",
             "eval.registration.evaluation.format": (
                 "learn2reg_abdomen_mrct_2021"
             ),

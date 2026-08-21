@@ -1,4 +1,4 @@
-name: locor
+name: multires_svf
 use_masks: false
 visualization_step_indices: [79, 159, 239, 279, 319, 359]
 learning_rate_multiplier: 1.0

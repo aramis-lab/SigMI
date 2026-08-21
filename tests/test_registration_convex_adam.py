@@ -705,13 +705,13 @@ def test_metric_configs_do_not_own_image_smoothing(metric_name):
     assert "native_spacing_smoothing" not in cfg.eval.registration.metric
 
 
-def test_locor_solver_owns_upstream_image_smoothing_truncation():
+def test_multires_svf_solver_owns_upstream_image_smoothing_truncation():
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
         cfg = compose(
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "eval/registration/solver=locor",
+                "eval/registration/solver=multires_svf",
             ],
         )
 

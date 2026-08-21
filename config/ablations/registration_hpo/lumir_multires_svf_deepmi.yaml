@@ -3,9 +3,9 @@
 defaults:
   - /eval/registration/hpo: default
   - override /data@eval.registration.data: lumir
-  - override /eval/registration/hpo/search_space: locor_locor
-  - override /eval/metric@eval.registration.metric: locor
-  - override /eval/registration/solver: locor
+  - override /eval/registration/hpo/search_space: multires_svf_deepmi
+  - override /eval/metric@eval.registration.metric: deepmi
+  - override /eval/registration/solver: multires_svf
   - _self_
 
 eval:

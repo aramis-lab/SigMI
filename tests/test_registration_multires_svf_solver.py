@@ -7,8 +7,9 @@ from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.mapping_utils import registration_sample_mapping
 from eval.metrics.locor import LocorMetric
 from eval.metrics.ssd import SSDMetric
-from eval.registration.solvers.locor import (
-    LocorSolver,
+from eval.registration.solvers.factory import build_solver
+from eval.registration.solvers.multires_svf import (
+    MultiResSVFSolver,
     _require_nonempty_stage_mask,
 )
 
@@ -46,7 +47,7 @@ def _registration_cfg():
     return OmegaConf.create(
         {
             "solver": {
-                "name": "locor",
+                "name": "multires_svf",
                 "use_masks": False,
                 "learning_rate_multiplier": 1.0,
                 "bidirectional_for_symmetric_metrics": False,
@@ -77,6 +78,16 @@ def _ssd_cfg():
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
     )
+
+
+def test_factory_builds_multires_svf_solver():
+    solver = build_solver(
+        registration_cfg=_registration_cfg(),
+        device="cpu",
+        model=None,
+    )
+
+    assert isinstance(solver, MultiResSVFSolver)
 
 
 def test_empty_stage_masks_raise_project_specific_overlap_error():
@@ -113,13 +124,13 @@ class VisualizationRecordingSSDMetric(SSDMetric):
         )
 
 
-def test_locor_solver_uses_the_mapping_metric_boundary():
+def test_multires_svf_solver_uses_the_mapping_metric_boundary():
     fixed = torch.rand(
         (1, 1, 8, 10, 12),
         generator=torch.Generator().manual_seed(21),
     )
     sample = {
-        "sample_id": "locor-mapping",
+        "sample_id": "multires-svf-mapping",
         "fixed": fixed,
         "moving": torch.roll(fixed, shifts=1, dims=4),
         "fixed_mask": None,
@@ -130,7 +141,7 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
         "initial_affine": identity_affine(),
     }
 
-    solution = LocorSolver(
+    solution = MultiResSVFSolver(
         registration_cfg=_registration_cfg(),
         device="cpu",
     ).register(
@@ -150,13 +161,13 @@ def test_locor_solver_uses_the_mapping_metric_boundary():
     )
 
 
-def test_locor_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
+def test_multires_svf_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
     fixed = torch.rand(
         (1, 1, 8, 10, 12),
         generator=torch.Generator().manual_seed(22),
     )
     sample = {
-        "sample_id": "locor-stage-visualization",
+        "sample_id": "multires-svf-stage-visualization",
         "fixed": fixed,
         "moving": torch.roll(fixed, shifts=1, dims=4),
         "fixed_mask": None,
@@ -179,7 +190,7 @@ def test_locor_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
     ]
     metric = VisualizationRecordingSSDMetric()
 
-    LocorSolver(
+    MultiResSVFSolver(
         registration_cfg=registration_cfg,
         device="cpu",
     ).register(
@@ -196,7 +207,7 @@ def test_locor_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
     assert (tmp_path / "metric_stages" / "dense_1").is_dir()
 
 
-def test_locor_mapping_ignores_registration_mask_when_disabled():
+def test_multires_svf_mapping_ignores_registration_mask_when_disabled():
     fixed = torch.zeros((1, 1, 4, 5, 6))
     fixed_mask = torch.zeros_like(fixed, dtype=torch.bool)
     fixed_mask[:, :, 1:3, 1:4, 1:5] = True
@@ -225,7 +236,7 @@ def test_locor_mapping_ignores_registration_mask_when_disabled():
     )
 
 
-def test_locor_mapping_passes_registration_mask_when_enabled():
+def test_multires_svf_mapping_passes_registration_mask_when_enabled():
     fixed = torch.zeros((1, 1, 4, 5, 6))
     fixed_mask = torch.zeros_like(fixed, dtype=torch.bool)
     fixed_mask[:, :, 1:3, 1:4, 1:5] = True

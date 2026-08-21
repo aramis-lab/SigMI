@@ -93,8 +93,8 @@ The solver currently owns:
   artifact-path helper in `artifact_utils.py`;
 - conversion to the evaluator's final tensor convention.
 
-Solver stages read the Hydra solver and stage configs directly. LoCoR does not
-repackage those values into a second parameter-object hierarchy.
+Solver stages read the Hydra solver and stage configs directly. MultiResSVF does
+not repackage those values into a second parameter-object hierarchy.
 
 The returned dictionary must contain:
 
@@ -108,7 +108,7 @@ The returned dictionary must contain:
 
 ### Current solvers
 
-| Responsibility | LoCoR solver | ConvexAdam solver |
+| Responsibility | MultiResSVF solver | ConvexAdam solver |
 | --- | --- | --- |
 | Input mapping | native fixed and moving world-coordinate mappings, then stage-specific device casts | native mappings padded with header origins preserved, then moving data materialized on the fixed grid |
 | Mask policy | uses masks only when `solver.use_masks` is true; enabled masks are required | uses available masks when `solver.use_masks` is true |
@@ -121,7 +121,7 @@ The returned dictionary must contain:
 | Optional second metric | no | `solver.convex_stage_metric` may initialize another primary metric |
 
 Both image and deformation smoothing are solver operations. They remain
-distinct: LoCoR's Gaussian image filtering prepares a pyramid level, while
+distinct: MultiResSVF's Gaussian image filtering prepares a pyramid level, while
 the deformation-smoothing settings act on transformation parameters or fields.
 
 ## Metric interface
@@ -176,7 +176,7 @@ control grid. During continuous optimization it uses the configured descriptor
 stride, caches the fixed descriptors, and re-encodes the newly warped moving
 image for every loss call; descriptors are therefore never deformed directly.
 
-The LoCoR solver supplies mask-normalized Gaussian filtering at every image
+The MultiResSVF solver supplies mask-normalized Gaussian filtering at every image
 stage, with the upstream truncation configured by
 `solver.image_smoothing_truncate`. ConvexAdam always supplies the identity
 filter, including when its metric is Anatomix or LoCoR, and therefore performs

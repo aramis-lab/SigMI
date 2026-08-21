@@ -80,7 +80,7 @@ pixi run python -m eval.registration.upstream_parity.source_snapshots
 This separates two claims cleanly: copied numerical primitives are unchanged,
 and the modular orchestration around those primitives is behaviorally equal.
 
-### LoCoR metric and solver
+### LoCoR metric and MultiResSVF solver
 
 ```bash
 pixi run python -m eval.registration.upstream_parity.locor

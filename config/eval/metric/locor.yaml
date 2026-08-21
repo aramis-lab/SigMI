@@ -27,9 +27,9 @@ local_least_squares:
 
 static_feature_extractor_fit:
   enabled: true
-  # source: existing LoCoR solver affine.n_iterations default.
+  # source: published LoCoR affine-stage n_iterations default.
   n_iterations: 80
-  # source: existing LoCoR solver feature_learning_rate default.
+  # source: published LoCoR feature_learning_rate default.
   learning_rate: 0.01
   # source: existing LoCoR affine.image_sampling_spacing_multiplier default.
   downsample_factor: 2

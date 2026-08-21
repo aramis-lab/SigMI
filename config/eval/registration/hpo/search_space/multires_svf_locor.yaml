@@ -1,6 +1,6 @@
 # @package eval.registration.hpo
 
-study_name: locor_locor
+study_name: multires_svf_locor
 
 search_space:
   # Exact upstream LoCoR log range from

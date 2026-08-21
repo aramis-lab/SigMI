@@ -1,6 +1,6 @@
 # @package eval.registration.hpo
 
-study_name: locor_deepmi
+study_name: multires_svf_deepmi
 
 search_space:
   stride:

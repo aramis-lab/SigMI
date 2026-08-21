@@ -1,6 +1,6 @@
 defaults:
   - _self_
-  - search_space: locor_locor
+  - search_space: multires_svf_locor
 
 artifact_dir: registration_hpo
 

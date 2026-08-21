@@ -1,7 +1,7 @@
 defaults:
   - /data@data: upenn-gbm
   - /eval/metric@metric: ssd
-  - solver: locor
+  - solver: multires_svf
   - _self_
 
 artifact_dir: registration_eval
