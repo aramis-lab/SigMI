@@ -1,0 +1,26 @@
+# @package _global_
+
+defaults:
+  - /ablations/registration_hpo@_global_: lumir_convex_adam_deepmi
+  - _self_
+
+eval:
+  split: test
+  target:
+    run_id: 20260818_210252_synthetic_85_5_10_training_length_h100_retry
+    checkpoint_glob: last-200000.ckpt
+    hydra_run_dir: ${eval.target.hydra_multirun_dir}/1_${eval.target.run_id}
+  registration:
+    dataset:
+      split: test
+    metric:
+      zero_outside_mask: false
+    solver:
+      use_masks: false
+      adam_grid_spacing: 1
+      lambda_weight: 0.12801516356892154
+      grid_spacing: 4
+      displacement_half_width: 3
+      learning_rate: 0.36376855910736217
+    visualization:
+      max_samples: 0

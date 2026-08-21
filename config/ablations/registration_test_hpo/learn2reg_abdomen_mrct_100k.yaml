@@ -1,0 +1,26 @@
+# @package _global_
+
+defaults:
+  - /ablations/registration_hpo@_global_: learn2reg_abdomen_mrct_convex_adam_deepmi
+  - _self_
+
+eval:
+  split: test
+  target:
+    run_id: 20260818_210252_synthetic_85_5_10_training_length_h100_retry
+    checkpoint_glob: last-100000.ckpt
+    hydra_run_dir: ${eval.target.hydra_multirun_dir}/0_${eval.target.run_id}
+  registration:
+    dataset:
+      split: test
+    metric:
+      zero_outside_mask: ${eval.registration.solver.use_masks}
+    solver:
+      use_masks: true
+      adam_grid_spacing: 1
+      lambda_weight: 0.10004548284099096
+      grid_spacing: 4
+      displacement_half_width: 4
+      learning_rate: 0.5615792702233136
+    visualization:
+      max_samples: 0
