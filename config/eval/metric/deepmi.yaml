@@ -1,3 +1,4 @@
 name: deepmi
 requires_checkpoint: true
 stride: 1
+cost_volume: negative_pmi # negative_pmi | negative_softmax_pmi

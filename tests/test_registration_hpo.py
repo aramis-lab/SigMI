@@ -157,8 +157,14 @@ def test_deepmi_searches_arbitrary_integer_stride(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
     metric_cfg = cfg.eval.registration.metric
 
-    assert set(metric_cfg) == {"name", "requires_checkpoint", "stride"}
+    assert set(metric_cfg) == {
+        "name",
+        "requires_checkpoint",
+        "stride",
+        "cost_volume",
+    }
     assert metric_cfg.stride == 1
+    assert metric_cfg.cost_volume == "negative_pmi"
     assert {
         str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
@@ -185,7 +191,9 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
         "name",
         "requires_checkpoint",
         "stride",
+        "cost_volume",
     }
+    assert cfg.eval.registration.metric.cost_volume == "negative_pmi"
 
 
 def test_locor_solver_preserves_full_five_stage_schedule():

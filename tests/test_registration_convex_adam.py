@@ -81,7 +81,12 @@ def _mindssc_cfg():
 
 def _deepmi_cfg(stride=1):
     return OmegaConf.create(
-        {"name": "deepmi", "requires_checkpoint": True, "stride": stride}
+        {
+            "name": "deepmi",
+            "requires_checkpoint": True,
+            "stride": stride,
+            "cost_volume": "negative_pmi",
+        }
     )
 
 

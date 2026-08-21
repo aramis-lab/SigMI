@@ -47,8 +47,13 @@ class DeepMIMetric(EncodedMetric):
     def __init__(self, metric_cfg, model):
         assert model is not None, "deepmi requires a checkpoint model"
         assert int(metric_cfg.stride) >= 1, "deepmi stride must be positive"
+        assert str(metric_cfg.cost_volume) in (
+            "negative_pmi",
+            "negative_softmax_pmi",
+        ), "deepmi cost_volume must be negative_pmi or negative_softmax_pmi"
         self.model = model.eval()
         self.stride = int(metric_cfg.stride)
+        self.cost_volume_kind = str(metric_cfg.cost_volume)
         self.fixed_cache = {}
         self.cost_feature_pairs = {}
         for parameter in self.model.parameters():
@@ -312,7 +317,7 @@ class DeepMIMetric(EncodedMetric):
                     moving_features,
                     fixed_padding,
                 )
-        return enumerate_cost_volume(
+        negative_pmi = enumerate_cost_volume(
             local_costs=self.local_costs,
             direction_index=direction_index,
             fixed=fixed,
@@ -320,3 +325,6 @@ class DeepMIMetric(EncodedMetric):
             displacement_mesh=displacement_mesh,
             sampling_spacing=sampling_spacing,
         )
+        if self.cost_volume_kind == "negative_pmi":
+            return negative_pmi
+        return -F.softmax(-negative_pmi, dim=0)

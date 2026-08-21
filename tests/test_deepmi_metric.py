@@ -63,9 +63,14 @@ def _mapping(values, mask=None):
     )
 
 
-def _deepmi_cfg(stride=1):
+def _deepmi_cfg(stride=1, cost_volume="negative_pmi"):
     return OmegaConf.create(
-        {"name": "deepmi", "requires_checkpoint": True, "stride": stride}
+        {
+            "name": "deepmi",
+            "requires_checkpoint": True,
+            "stride": stride,
+            "cost_volume": cost_volume,
+        }
     )
 
 
@@ -316,6 +321,47 @@ def test_dense_cost_volume_prefers_the_known_feature_displacement():
 
     assert costs.shape == (2, 2, 2, 2)
     assert costs[1, :, :, 0].mean() < costs[0, :, :, 0].mean()
+
+
+def test_dense_cost_volume_can_use_negative_softmax_pmi():
+    fixed = torch.rand(
+        (1, 1, 4, 4, 4),
+        generator=torch.Generator().manual_seed(19),
+    )
+    moving = shift_with_zeros(fixed, (0, 0, 2))
+    mask = torch.ones_like(fixed, dtype=torch.bool)
+    displacement_mesh = torch.tensor(
+        [
+            [0.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 1.0],
+        ]
+    )
+    inputs = {
+        "direction_index": 0,
+        "fixed": _mapping(fixed, mask),
+        "moving": _mapping(moving, mask),
+        "displacement_mesh": displacement_mesh,
+        "sampling_spacing": 2,
+    }
+
+    negative_pmi = DeepMIMetric(
+        _deepmi_cfg(cost_volume="negative_pmi"),
+        DenseSiglipModel(receptive_field=1),
+    ).cost_volume(**inputs)
+    negative_softmax_pmi = DeepMIMetric(
+        _deepmi_cfg(cost_volume="negative_softmax_pmi"),
+        DenseSiglipModel(receptive_field=1),
+    ).cost_volume(**inputs)
+
+    torch.testing.assert_close(
+        negative_softmax_pmi,
+        -F.softmax(-negative_pmi, dim=0),
+    )
+    torch.testing.assert_close(
+        negative_softmax_pmi.sum(dim=0),
+        -torch.ones_like(negative_softmax_pmi[0]),
+    )
 
 
 def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
