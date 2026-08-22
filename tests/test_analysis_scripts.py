@@ -12,11 +12,26 @@ from utils.scripts.analyze_registration import (
     _normalize_registration_config,
     _normalize_registration_overrides,
     _resolve_config_text,
+    _source_run_dir,
     _source_label,
     _sample_stats,
     _summary_metrics,
     _visual_sample_metric_text,
 )
+
+
+def test_areg_source_run_depends_on_metric_name():
+    eval_config = {
+        "eval.registration.metric.name": "anatomix",
+    }
+
+    source_run_dir = _source_run_dir(
+        eval_run_dir=Path("unused"),
+        eval_overrides={},
+        eval_config=eval_config,
+    )
+
+    assert source_run_dir is None
 
 
 def test_amr_summarizes_and_compares_registration_tre(tmp_path):

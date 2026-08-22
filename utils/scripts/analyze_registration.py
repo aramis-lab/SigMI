@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 from omegaconf import OmegaConf
 
+from eval.model import metric_uses_evaluation_model
 from eval.registration.evaluations import aggregate_registration_metrics
 
 
@@ -223,7 +224,8 @@ def _resolve_config_text(value, config):
 
 
 def _source_run_dir(eval_run_dir, eval_overrides, eval_config):
-    if not eval_config["eval.registration.metric.requires_checkpoint"]:
+    metric_name = eval_config["eval.registration.metric.name"]
+    if not metric_uses_evaluation_model(metric_name):
         return None
 
     source_path = eval_overrides.get(

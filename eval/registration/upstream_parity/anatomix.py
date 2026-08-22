@@ -33,7 +33,6 @@ def _metric_cfg(checkpoint_path):
     return OmegaConf.create(
         {
             "name": "anatomix",
-            "requires_checkpoint": False,
             "checkpoint_path": str(checkpoint_path),
             "fixed_clip": [-450.0, 450.0],
             "moving_clip": None,

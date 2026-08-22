@@ -197,8 +197,9 @@ def test_controlled_deformation_hydra_defaults_are_native_and_lazy():
     assert controlled_cfg.lazy_backend.resolve_io == "full"
     assert set(controlled_cfg.metric) == {
         "name",
-        "requires_checkpoint",
         "stride",
+        "cost_volume",
+        "inference_dtype",
     }
     assert controlled_cfg.deformations.translation.offsets_voxels == [
         0,
@@ -350,7 +351,6 @@ def test_controlled_deformation_eval_writes_curves_and_strength_images(tmp_path)
         {
             "metric": {
                 "name": "ssd",
-                "requires_checkpoint": False,
                 "channel_mode": "first",
                 "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
             },

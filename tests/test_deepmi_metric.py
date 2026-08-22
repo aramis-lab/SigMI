@@ -73,7 +73,6 @@ def _deepmi_cfg(
     return OmegaConf.create(
         {
             "name": "deepmi",
-            "requires_checkpoint": True,
             "stride": stride,
             "cost_volume": cost_volume,
             "inference_dtype": inference_dtype,

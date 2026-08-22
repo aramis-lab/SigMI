@@ -1,5 +1,4 @@
 name: mindssc
-requires_checkpoint: false
 # source: upstream ConvexAdam convex_adam_MIND.py defaults at commit b229e52.
 radius: 1
 dilation: 2

@@ -1,5 +1,4 @@
 name: anatomix
-requires_checkpoint: false
 # source: checkpoint path in the cloned upstream Anatomix repository.
 checkpoint_path: ${project_root}/third_party/anatomix/model-weights/anatomix.pth
 

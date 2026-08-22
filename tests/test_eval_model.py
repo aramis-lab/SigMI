@@ -19,13 +19,22 @@ class _Model:
         return self
 
 
-def test_load_evaluation_model_skips_optional_checkpoint():
+def test_only_deepmi_metric_names_use_the_external_evaluation_model():
+    assert eval_model.metric_uses_evaluation_model("deepmi") is True
+    assert eval_model.metric_uses_evaluation_model("deepmi_structural_rep") is True
+    assert eval_model.metric_uses_evaluation_model("ssd") is False
+    assert eval_model.metric_uses_evaluation_model("locor") is False
+    assert eval_model.metric_uses_evaluation_model("mindssc") is False
+    assert eval_model.metric_uses_evaluation_model("anatomix") is False
+
+
+def test_load_evaluation_model_skips_metrics_without_external_model():
     cfg = OmegaConf.create({})
 
     assert (
         eval_model.load_evaluation_model(
             cfg,
-            requires_checkpoint=False,
+            metric_name="mindssc",
         )
         is None
     )
@@ -75,7 +84,7 @@ def test_load_evaluation_model_uses_shared_eval_target(
 
     loaded = eval_model.load_evaluation_model(
         cfg,
-        requires_checkpoint=True,
+        metric_name="deepmi_structural_rep",
     )
 
     assert loaded is model
@@ -86,4 +95,3 @@ def test_load_evaluation_model_uses_shared_eval_target(
         "checkpoint_path": checkpoint_path,
         "config_path": hydra_run_dir / ".hydra" / "config.yaml",
     }
-

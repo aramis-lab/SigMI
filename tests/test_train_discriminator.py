@@ -123,8 +123,9 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert registration_cfg.metric.name == "deepmi"
     assert set(registration_cfg.metric) == {
         "name",
-        "requires_checkpoint",
         "stride",
+        "cost_volume",
+        "inference_dtype",
     }
     assert registration_cfg.metric.stride == 1
     assert registration_cfg.solver.name == "multires_svf"

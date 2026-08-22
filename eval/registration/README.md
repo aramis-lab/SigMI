@@ -211,15 +211,11 @@ normal metric configuration.
    steps, while `metric.optimizers()` constructs optimizers for learned metric
    state.
 
-2. **Checkpoint ownership differs by learned metric.** DeepMI receives an
-   externally prepared evaluation model and declares `requires_checkpoint=true`.
-   Anatomix loads its own configured checkpoint inside the metric while
-   declaring `requires_checkpoint=false`. The flag currently means “requires
-   the evaluation run's model” rather than “uses a checkpoint,” so its name and
-   model-construction ownership are misleading. Evaluation-model loading also
-   checks only the primary metric's flag, not a configured
-   `solver.convex_stage_metric`, so a checkpoint-dependent secondary metric
-   cannot request its model independently.
+2. **Checkpoint ownership differs by learned metric.** DeepMI metric names
+   request the externally prepared evaluation model in `eval/model.py`, while
+   Anatomix loads its own configured checkpoint inside the metric. Evaluation
+   model loading checks only the primary metric name, so a DeepMI secondary
+   `solver.convex_stage_metric` cannot request that model independently.
 
 3. **Generic helpers depend on solver-named upstream modules.**
     `mapping_utils.smooth_mapping` imports `GaussianSampler` from

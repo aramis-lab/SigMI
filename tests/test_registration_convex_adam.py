@@ -17,6 +17,7 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
 )
 from eval.metrics.anatomix import AnatomixMetric, _minmax
 from eval.metrics.deepmi import DeepMIMetric
+from eval.metrics.deepmi_structural_rep import DeepMIStructuralRepMetric
 from eval.metrics.factory import build_metric
 from eval.metrics.interface import (
     Metric,
@@ -65,7 +66,6 @@ def _mindssc_cfg():
     return OmegaConf.create(
         {
             "name": "mindssc",
-            "requires_checkpoint": False,
             "radius": 1,
             "dilation": 2,
             "mask": {
@@ -83,10 +83,30 @@ def _deepmi_cfg(stride=1):
     return OmegaConf.create(
         {
             "name": "deepmi",
-            "requires_checkpoint": True,
             "stride": stride,
             "cost_volume": "negative_pmi",
             "inference_dtype": "float32",
+        }
+    )
+
+
+def _deepmi_structural_rep_cfg():
+    return OmegaConf.create(
+        {
+            "name": "deepmi_structural_rep",
+            "inference_dtype": "float32",
+            "loss_scale": 1.0,
+            "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
+            "mind": {
+                "enabled": False,
+                "radius": 1,
+                "dilation": 2,
+                "mask": {
+                    "erosion_kernel_size": 3,
+                    "erosion_threshold": 0.9,
+                    "downsample_factor": 2,
+                },
+            },
         }
     )
 
@@ -375,11 +395,17 @@ class ValidMeanEnergyEmbeddingModel(MeanEnergyEmbeddingModel):
         return features[..., ::stride, ::stride, ::stride]
 
 
+class PaddedMeanEnergyEmbeddingModel(torch.nn.Module):
+    def encode(self, images, stride=1, pad=False):
+        assert stride == 1
+        assert pad is True
+        return torch.cat([images, 1.0 - images], dim=1)
+
+
 def _locor_cfg(static_iterations=1):
     return OmegaConf.create(
         {
             "name": "locor",
-            "requires_checkpoint": False,
             "channel_mode": "all",
             "feature_extractor": {
                 "n_features": 2,
@@ -406,7 +432,6 @@ def _locor_cfg(static_iterations=1):
 
 def _cross_solver_metrics():
     common = {
-        "requires_checkpoint": False,
         "channel_mode": "first",
     }
     return {
@@ -421,6 +446,10 @@ def _cross_solver_metrics():
         ),
         "locor": LocorMetric(_locor_cfg()),
         "deepmi": DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
+        "deepmi_structural_rep": DeepMIStructuralRepMetric(
+            _deepmi_structural_rep_cfg(),
+            PaddedMeanEnergyEmbeddingModel(),
+        ),
     }
 
 
@@ -590,7 +619,10 @@ def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
     assert torch.isfinite(solution["displacement"]).all()
 
 
-@pytest.mark.parametrize("metric_name", ["ssd", "locor", "deepmi"])
+@pytest.mark.parametrize(
+    "metric_name",
+    ["ssd", "locor", "deepmi", "deepmi_structural_rep"],
+)
 def test_convex_adam_runs_spatial_metrics(metric_name):
     fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(8))
     moving = torch.roll(fixed, shifts=1, dims=4)
@@ -689,7 +721,14 @@ def test_convex_adam_mindssc_override_composes_default_metric_settings():
 
 @pytest.mark.parametrize(
     "metric_name",
-    ["locor", "deepmi", "mindssc", "anatomix", "ssd"],
+    [
+        "locor",
+        "deepmi",
+        "deepmi_structural_rep",
+        "mindssc",
+        "anatomix",
+        "ssd",
+    ],
 )
 def test_metric_configs_do_not_own_image_smoothing(metric_name):
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
@@ -927,7 +966,6 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
     cfg = OmegaConf.create(
         {
             "name": "anatomix",
-            "requires_checkpoint": False,
             "checkpoint_path": str(checkpoint),
             "fixed_clip": [-0.5, 0.5],
             "moving_clip": None,

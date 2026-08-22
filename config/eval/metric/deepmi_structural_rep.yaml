@@ -1,0 +1,18 @@
+name: deepmi_structural_rep
+inference_dtype: bfloat16 # float32 | bfloat16
+loss_scale: 1.0
+
+# Match the local SSD aggregation used by ConvexAdam and Anatomix.
+local_cost:
+  kernel_size: 3
+  aggregation_passes: 2
+
+# Optionally concatenate MIND-SSC exactly as an additional structural descriptor.
+mind:
+  enabled: false
+  radius: 1
+  dilation: 2
+  mask:
+    erosion_kernel_size: 3
+    erosion_threshold: 0.9
+    downsample_factor: 2

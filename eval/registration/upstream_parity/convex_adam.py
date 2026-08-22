@@ -25,7 +25,6 @@ def _metric_cfg():
     return OmegaConf.create(
         {
             "name": "mindssc",
-            "requires_checkpoint": False,
             "radius": 1,
             "dilation": 2,
             "mask": {

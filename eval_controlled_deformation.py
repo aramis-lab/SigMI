@@ -36,7 +36,7 @@ def main(cfg):
         output_dir = hydra_output_dir / controlled_cfg.artifact_dir
         model = load_evaluation_model(
             cfg,
-            requires_checkpoint=controlled_cfg.metric.requires_checkpoint,
+            metric_name=controlled_cfg.metric.name,
         )
         run_controlled_deformation_eval(
             controlled_cfg=controlled_cfg,

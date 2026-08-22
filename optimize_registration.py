@@ -35,7 +35,7 @@ def main(cfg):
         output_dir.mkdir(parents=True, exist_ok=True)
         model = load_evaluation_model(
             cfg,
-            requires_checkpoint=cfg.eval.registration.metric.requires_checkpoint,
+            metric_name=cfg.eval.registration.metric.name,
         )
         run_registration_hpo(
             cfg=cfg,

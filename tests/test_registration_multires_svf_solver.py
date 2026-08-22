@@ -18,7 +18,6 @@ def _metric_cfg():
     return OmegaConf.create(
         {
             "name": "locor",
-            "requires_checkpoint": False,
             "channel_mode": "all",
             "feature_extractor": {
                 "n_features": 2,
@@ -73,7 +72,6 @@ def _ssd_cfg():
     return OmegaConf.create(
         {
             "name": "ssd",
-            "requires_checkpoint": False,
             "channel_mode": "first",
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }

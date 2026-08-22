@@ -56,7 +56,7 @@ def main(cfg):
         wandb_run = _get_wandb_run(cfg) if cfg.wandb.enabled else None
         model = load_evaluation_model(
             cfg,
-            requires_checkpoint=cfg.eval.km.metric.requires_checkpoint,
+            metric_name=cfg.eval.km.metric.name,
         )
         metric = build_encoded_metric(cfg.eval.km.metric, model=model)
 

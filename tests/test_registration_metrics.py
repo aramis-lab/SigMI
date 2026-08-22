@@ -39,7 +39,6 @@ def _ssd_cfg(channel_mode="first"):
     return OmegaConf.create(
         {
             "name": "ssd",
-            "requires_checkpoint": False,
             "channel_mode": channel_mode,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
         }
@@ -50,7 +49,6 @@ def _locor_cfg():
     return OmegaConf.create(
         {
             "name": "locor",
-            "requires_checkpoint": False,
             "channel_mode": "all",
             "feature_extractor": {
                 "n_features": 2,
@@ -79,7 +77,6 @@ def _mindssc_cfg():
     return OmegaConf.create(
         {
             "name": "mindssc",
-            "requires_checkpoint": False,
             "radius": 1,
             "dilation": 2,
             "mask": {

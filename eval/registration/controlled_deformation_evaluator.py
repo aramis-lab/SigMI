@@ -491,6 +491,18 @@ def evaluate_controlled_deformations(
                 role="fixed",
                 mapping_filter=identity_mapping_filter,
             )
+            initial_moving = metric.preprocess(
+                tensor_to_mapping(
+                    image=baseline_moving,
+                    mask=None,
+                    nifti_affine=axis_aligned_nifti_affine(
+                        sample["spacing_xyz"]
+                    ),
+                ),
+                role="moving",
+                mapping_filter=identity_mapping_filter,
+            )
+            metric.initialize_pair(fixed=fixed, moving=initial_moving)
             metric.initialize_fixed_cache(fixed)
             sample_rows = []
             deformation_sequences = {}

@@ -159,7 +159,6 @@ def test_deepmi_searches_arbitrary_integer_stride(solver):
 
     assert set(metric_cfg) == {
         "name",
-        "requires_checkpoint",
         "stride",
         "cost_volume",
         "inference_dtype",
@@ -191,7 +190,6 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     assert list(use_masks.choices) == [False, True]
     assert set(cfg.eval.registration.metric) == {
         "name",
-        "requires_checkpoint",
         "stride",
         "cost_volume",
         "inference_dtype",

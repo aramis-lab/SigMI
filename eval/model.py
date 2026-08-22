@@ -7,9 +7,14 @@ from utils.checkpoint import load_discriminator_from_snapshot
 logger = logging.getLogger(__name__)
 
 
-def load_evaluation_model(cfg, requires_checkpoint):
+def metric_uses_evaluation_model(metric_name):
+    """identify metrics backed by the targeted DeepMI discriminator."""
+    return str(metric_name) in ("deepmi", "deepmi_structural_rep")
+
+
+def load_evaluation_model(cfg, metric_name):
     """load the optional discriminator targeted by a standalone evaluation."""
-    if not requires_checkpoint:
+    if not metric_uses_evaluation_model(metric_name):
         return None
     checkpoint_root = Path(cfg.eval.target.checkpoint_dir)
     checkpoint_paths = sorted(checkpoint_root.glob(cfg.eval.target.checkpoint_glob))
@@ -29,4 +34,3 @@ def load_evaluation_model(cfg, requires_checkpoint):
     model = model.to(cfg.device)
     model.eval()
     return model
-

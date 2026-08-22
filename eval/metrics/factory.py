@@ -1,5 +1,6 @@
 from eval.metrics.anatomix import AnatomixMetric
 from eval.metrics.deepmi import DeepMIMetric
+from eval.metrics.deepmi_structural_rep import DeepMIStructuralRepMetric
 from eval.metrics.interface import EncodedMetric
 from eval.metrics.locor import LocorMetric
 from eval.metrics.mindssc import MINDSSCMetric
@@ -12,6 +13,8 @@ def build_metric(metric_cfg, model):
         return SSDMetric(metric_cfg=metric_cfg)
     if metric_name == "deepmi":
         return DeepMIMetric(metric_cfg=metric_cfg, model=model)
+    if metric_name == "deepmi_structural_rep":
+        return DeepMIStructuralRepMetric(metric_cfg=metric_cfg, model=model)
     if metric_name == "locor":
         return LocorMetric(metric_cfg=metric_cfg)
     if metric_name == "mindssc":

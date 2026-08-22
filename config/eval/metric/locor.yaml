@@ -1,5 +1,4 @@
 name: locor
-requires_checkpoint: false
 channel_mode: all # first | all
 
 # source: third_party/locor/src/locor/default_config.py at d1b6705.
