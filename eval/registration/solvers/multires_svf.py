@@ -287,6 +287,9 @@ def _register(
     debug_warped: list[dict],
     sample_dir,
 ):
+    # An aborted stage skips its normal cleanup. Never reuse its cached geometry.
+    clear_sampling_cache()
+
     if device.type == "cuda":
         set_cuda_device(device)
     process_rank_postfix = "" if rank is None else f" (process {rank})"

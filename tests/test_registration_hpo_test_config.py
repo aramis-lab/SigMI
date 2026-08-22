@@ -65,6 +65,7 @@ def test_materializes_selected_hpo_values_as_test_config(tmp_path):
         ),
     )
 
+    assert output_path.read_text().startswith("# @package _global_\n\n")
     config = OmegaConf.load(output_path)
     assert config.run.name == (
         "registration_test_fold0_hpo_best_lumir_convex_adam_anatomix"

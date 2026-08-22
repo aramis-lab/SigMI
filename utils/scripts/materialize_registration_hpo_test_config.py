@@ -34,6 +34,9 @@ def materialize_test_config(
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     OmegaConf.save(config, output_path)
+    output_path.write_text(
+        f"# @package _global_\n\n{output_path.read_text()}"
+    )
 
 
 def main() -> None:

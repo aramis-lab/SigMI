@@ -1,0 +1,1537 @@
+# @package _global_
+
+discriminator:
+  embedding_dim: 128
+  siglip_temp:
+    init: 10.0
+    learnable: true
+  siglip_bias:
+    init: -3.4339872044851463
+    learnable: true
+train:
+  data:
+    backend:
+      scipy_lazy: true
+      resolve_io: full
+    metadata:
+      generate: true
+      file: ds/synthetic_romain_85_5_10.json
+      force_overwrite: false
+    registration_integration:
+      synthesize_moving_image: true
+      annotated_only: true
+      evaluation_format: landmark_tre
+      skip_missing_annotations: false
+      exports:
+        lumir_learn2reg_2025: false
+    sample_variants:
+      enabled: false
+    modality_sampling:
+      c1:
+      - c1
+      c2:
+      - c2
+    preprocessing:
+      foreground_mask:
+        source_key: segmentations
+        apply_to_images: false
+      crop_foreground:
+        enabled: false
+        margin: 0
+    name: synthetic-85-5-10
+    root_dir: ds/synthetic
+    sample_glob_patterns:
+    - '*_Sim_Suj_*.nii.gz'
+    sample_regex_target: name
+    sample_regex_pattern: (?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\d+)_(?P<modality_code>C\d|seg)\.nii\.gz
+    cache:
+      dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
+      force_rebuild: false
+    materialization:
+      output_dir: ${project_root}/ds/materialized/${..name}
+      force_overwrite: false
+      extra_keys:
+      - foreground_mask
+    registration:
+      output_dir: ${project_root}/ds/registration/${..name}
+      force_overwrite: false
+      transform_types:
+      - rigid
+      - affine
+      - deformable
+      n_samples: null
+      n_landmarks: 256
+      seed: 7142
+      max_rotation_deg: 12.0
+      max_translation_norm: 0.18
+      max_scale_delta: 0.08
+      max_shear: 0.05
+      control_grid_shape:
+      - 5
+      - 5
+      - 5
+      max_displacement_norm: 0.08
+      visualization_n_cases: 3
+      visualization_landmarks: 16
+      visualization_landmark_radius_vox: 2
+    splits:
+      train: 0.85
+      val: 0.05
+      test: 0.1
+    categories:
+    - name: allen
+      code: alle
+      enabled: true
+    - name: bigbrain
+      code: bigb
+      enabled: true
+    - name: mida
+      code: mida
+      enabled: true
+    - name: skull
+      code: skul
+      enabled: true
+    - name: vascular_suj2
+      code: vasc
+      enabled: true
+    modalities:
+    - name: c1
+      code: C1
+      mask_format: none
+    - name: c2
+      code: C2
+      mask_format: none
+    - name: segmentations
+      code: seg
+      mask_format: nonzero_labelmap
+    limit_samples:
+      train: null
+      val: null
+      test: null
+  extensive_validation:
+    registration:
+      data:
+        backend:
+          scipy_lazy: true
+          resolve_io: full
+        metadata:
+          generate: true
+          file: ds/synthetic_romain.json
+          force_overwrite: false
+        registration_integration:
+          synthesize_moving_image: true
+          annotated_only: true
+          evaluation_format: landmark_tre
+          skip_missing_annotations: false
+          exports:
+            lumir_learn2reg_2025: false
+        sample_variants:
+          enabled: false
+        modality_sampling:
+          c1:
+          - c1
+          c2:
+          - c2
+        preprocessing:
+          foreground_mask:
+            source_key: segmentations
+            apply_to_images: false
+          crop_foreground:
+            enabled: false
+            margin: 0
+        name: synthetic
+        root_dir: ds/synthetic
+        sample_glob_patterns:
+        - '*_Sim_Suj_*.nii.gz'
+        sample_regex_target: name
+        sample_regex_pattern: (?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\d+)_(?P<modality_code>C\d|seg)\.nii\.gz
+        cache:
+          dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
+          force_rebuild: false
+        materialization:
+          output_dir: ${project_root}/ds/materialized/${..name}
+          force_overwrite: false
+          extra_keys:
+          - foreground_mask
+        registration:
+          output_dir: ${project_root}/ds/registration/${..name}
+          force_overwrite: false
+          transform_types:
+          - rigid
+          - affine
+          - deformable
+          n_samples: null
+          n_landmarks: 256
+          seed: 7142
+          max_rotation_deg: 12.0
+          max_translation_norm: 0.18
+          max_scale_delta: 0.08
+          max_shear: 0.05
+          control_grid_shape:
+          - 5
+          - 5
+          - 5
+          max_displacement_norm: 0.08
+          visualization_n_cases: 3
+          visualization_landmarks: 16
+          visualization_landmark_radius_vox: 2
+        splits:
+          train: 0.6
+          val: 0.2
+          test: 0.2
+        categories:
+        - name: allen
+          code: alle
+          enabled: true
+        - name: bigbrain
+          code: bigb
+          enabled: true
+        - name: mida
+          code: mida
+          enabled: true
+        - name: skull
+          code: skul
+          enabled: true
+        - name: vascular_suj2
+          code: vasc
+          enabled: true
+        modalities:
+        - name: c1
+          code: C1
+          mask_format: none
+        - name: c2
+          code: C2
+          mask_format: none
+        - name: segmentations
+          code: seg
+          mask_format: nonzero_labelmap
+        limit_samples:
+          train: null
+          val: null
+          test: null
+      metric:
+        name: deepmi
+        requires_checkpoint: true
+        stride: 1
+        cost_volume: negative_pmi
+        inference_dtype: bfloat16
+      solver:
+        name: multires_svf
+        use_masks: false
+        visualization_step_indices:
+        - 79
+        - 159
+        - 239
+        - 279
+        - 319
+        - 359
+        learning_rate_multiplier: 1.0
+        bidirectional_for_symmetric_metrics: false
+        base_dense_learning_rate: 0.04
+        regularization_base_weight: 400.0
+        n_scalings_and_squarings: 6
+        image_smoothing_truncate: 4.0
+        affine:
+          enabled: true
+          n_iterations: 80
+          transformation_learning_rate: 0.005
+          image_sampling_spacing_multiplier: 2.0
+          sampling_coordinates_padding: null
+        dense_stages:
+        - n_iterations: 80
+          deformation_learning_rate_multiplier: 4.0
+          spline_grid_spacing_multiplier: 32.0
+          deformation_sampling_spacing_multiplier: 4.0
+          image_sampling_spacing_multiplier: 4.0
+          sampling_coordinates_padding: null
+        - n_iterations: 80
+          deformation_learning_rate_multiplier: 4.0
+          spline_grid_spacing_multiplier: 16.0
+          deformation_sampling_spacing_multiplier: 4.0
+          image_sampling_spacing_multiplier: 4.0
+          sampling_coordinates_padding: 10
+        - n_iterations: 40
+          deformation_learning_rate_multiplier: 2.0
+          spline_grid_spacing_multiplier: 8.0
+          deformation_sampling_spacing_multiplier: 2.0
+          image_sampling_spacing_multiplier: 2.0
+          sampling_coordinates_padding: 10
+        - n_iterations: 40
+          deformation_learning_rate_multiplier: 2.0
+          spline_grid_spacing_multiplier: 4.0
+          deformation_sampling_spacing_multiplier: 2.0
+          image_sampling_spacing_multiplier: 2.0
+          sampling_coordinates_padding: 10
+        - n_iterations: 40
+          deformation_learning_rate_multiplier: 1.0
+          spline_grid_spacing_multiplier: 4.0
+          deformation_sampling_spacing_multiplier: 1.0
+          image_sampling_spacing_multiplier: 1.0
+          sampling_coordinates_padding: 5
+      enabled: false
+      artifact_dir: registration
+      dataset:
+        synthesize_moving_image: ${train.extensive_validation.registration.data.registration_integration.synthesize_moving_image}
+        annotated_only: ${train.extensive_validation.registration.data.registration_integration.annotated_only}
+        split: val
+        transform_types:
+        - deformable
+        sample_ids: null
+        n_samples: 10
+      evaluation:
+        format: ${train.extensive_validation.registration.data.registration_integration.evaluation_format}
+        skip_missing_annotations: ${train.extensive_validation.registration.data.registration_integration.skip_missing_annotations}
+      exports:
+        lumir_learn2reg_2025:
+          enabled: ${train.extensive_validation.registration.data.registration_integration.exports.lumir_learn2reg_2025}
+          output_dir: exports/lumir_learn2reg_2025
+      visualization:
+        max_samples: ${train.extensive_validation.registration.dataset.n_samples}
+        step_indices: ${train.extensive_validation.registration.solver.visualization_step_indices}
+    controlled_deformation:
+      data:
+        backend:
+          scipy_lazy: true
+          resolve_io: full
+        metadata:
+          generate: true
+          file: ds/synthetic_romain.json
+          force_overwrite: false
+        registration_integration:
+          synthesize_moving_image: true
+          annotated_only: true
+          evaluation_format: landmark_tre
+          skip_missing_annotations: false
+          exports:
+            lumir_learn2reg_2025: false
+        sample_variants:
+          enabled: false
+        modality_sampling:
+          c1:
+          - c1
+          c2:
+          - c2
+        preprocessing:
+          foreground_mask:
+            source_key: segmentations
+            apply_to_images: false
+          crop_foreground:
+            enabled: false
+            margin: 0
+        name: synthetic
+        root_dir: ds/synthetic
+        sample_glob_patterns:
+        - '*_Sim_Suj_*.nii.gz'
+        sample_regex_target: name
+        sample_regex_pattern: (?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\d+)_(?P<modality_code>C\d|seg)\.nii\.gz
+        cache:
+          dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
+          force_rebuild: false
+        materialization:
+          output_dir: ${project_root}/ds/materialized/${..name}
+          force_overwrite: false
+          extra_keys:
+          - foreground_mask
+        registration:
+          output_dir: ${project_root}/ds/registration/${..name}
+          force_overwrite: false
+          transform_types:
+          - rigid
+          - affine
+          - deformable
+          n_samples: null
+          n_landmarks: 256
+          seed: 7142
+          max_rotation_deg: 12.0
+          max_translation_norm: 0.18
+          max_scale_delta: 0.08
+          max_shear: 0.05
+          control_grid_shape:
+          - 5
+          - 5
+          - 5
+          max_displacement_norm: 0.08
+          visualization_n_cases: 3
+          visualization_landmarks: 16
+          visualization_landmark_radius_vox: 2
+        splits:
+          train: 0.6
+          val: 0.2
+          test: 0.2
+        categories:
+        - name: allen
+          code: alle
+          enabled: true
+        - name: bigbrain
+          code: bigb
+          enabled: true
+        - name: mida
+          code: mida
+          enabled: true
+        - name: skull
+          code: skul
+          enabled: true
+        - name: vascular_suj2
+          code: vasc
+          enabled: true
+        modalities:
+        - name: c1
+          code: C1
+          mask_format: none
+        - name: c2
+          code: C2
+          mask_format: none
+        - name: segmentations
+          code: seg
+          mask_format: nonzero_labelmap
+        limit_samples:
+          train: null
+          val: null
+          test: null
+      metric:
+        name: deepmi
+        requires_checkpoint: true
+        stride: 1
+        cost_volume: negative_pmi
+        inference_dtype: bfloat16
+      split: val
+      artifact_dir: controlled_deformation
+      dataset:
+        split: ${..split}
+        n_samples: null
+        patch_size:
+        - 32
+        - 32
+        - 32
+        patch_location: random
+        foreground_sampling: center_voxel
+      lazy_backend:
+        resolve_io: ${..data.backend.resolve_io}
+      deformations:
+        translation:
+          enabled: true
+          offsets_voxels:
+          - 0
+          - 0.25
+          - 0.5
+          - 1
+          - 2
+          - 4
+          - 8
+          - 12
+          - 16
+          axis: random
+          direction: random
+          interpolation_mode: bilinear
+          padding_mode: border
+        rotation:
+          enabled: true
+          angles_degrees:
+          - 0
+          - 0.25
+          - 0.5
+          - 1
+          - 2
+          - 5
+          - 10
+          - 15
+          - 22.5
+          axis: random
+          direction: random
+          interpolation_mode: bilinear
+          padding_mode: border
+        nonlinear:
+          enabled: true
+          control_grid_shape:
+          - 4
+          - 4
+          - 4
+          control_point_magnitudes_voxels:
+          - 0
+          - 0.01
+          - 0.05
+          - 0.1
+          - 0.25
+          - 0.5
+          - 0.75
+          - 1
+          - 1.5
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          interpolation_mode: bilinear
+          padding_mode: border
+        nonlinear_single:
+          enabled: true
+          midpoint_offset_magnitudes_voxels:
+          - 0
+          - 0.01
+          - 0.05
+          - 0.1
+          - 0.25
+          - 0.5
+          - 0.75
+          - 1
+          - 1.5
+          - 2
+          - 3
+          - 4
+          - 5
+          - 6
+          - 7
+          - 8
+          interpolation_mode: bilinear
+          padding_mode: border
+      quantification:
+        monotonic_tolerance: 0.0
+      visualization:
+        max_samples: 10
+      wandb_tags:
+      - eval
+      - controlled_deformation
+      enabled: false
+    start_step: 80000
+    every_n_train_steps: 2000
+    checkpoint_dir: checkpoints
+    checkpoint_filename: extensive-validation-{step}.ckpt
+    artifact_dir: ${local_logging.extensive_validation.dir}
+  data_pipeline:
+    grouping:
+      group_size: 32
+    padding:
+      resampling_mode: zeros
+      patch_mode: constant
+      patch_value: 0.0
+    patching:
+      count: 16
+      strategy: adjacent
+    deformation_augmentation_joint:
+      affine:
+        enabled: false
+        rotation:
+          enabled: true
+          sigma_multiplier: 0.087267
+        scaling:
+          enabled: true
+          sigma_multiplier: 0.05
+        shear:
+          enabled: true
+          sigma_multiplier: 0.05
+        translation:
+          enabled: true
+          sigma_multiplier: 2.0
+      non_linear:
+        enabled: false
+        sigma_multiplier: 3.0
+        n_control_points:
+        - 4
+        - 4
+        - 4
+      deform_schedule:
+        alpha: 0.3
+        sigma_min: 0.01
+        sigma_max: 1.0
+        shape: uniform
+      mode: bilinear
+      padding_mode: ${..padding.resampling_mode}
+      overlap_check:
+        threshold: 0.5
+        grid_stride: 4
+        max_attempts: 8
+    deformed_negative_pairs:
+      n_copies_per_positive: 0
+      affine:
+        enabled: true
+        rotation:
+          enabled: true
+          sigma_multiplier: 0.785398
+        scaling:
+          enabled: true
+          sigma_multiplier: 0.3
+        shear:
+          enabled: true
+          sigma_multiplier: 0.25
+        translation:
+          enabled: true
+          sigma_multiplier: 8.0
+      non_linear:
+        enabled: true
+        sigma_multiplier: 8.0
+        n_control_points:
+        - 4
+        - 4
+        - 4
+      deform_schedule:
+        sigma_min: 0.01
+        sigma_max: 1.0
+        shape: log_uniform
+      mode: bilinear
+      padding_mode: ${..padding.resampling_mode}
+    neg_construction:
+      mode: all
+      random:
+        n_negatives_per_positive: 1
+    spacing:
+      train:
+        mode: cont
+        const:
+          pixdim:
+          - 2.0
+          - 2.0
+          - 2.0
+        disc:
+          pixdims:
+          - - 0.75
+            - 0.75
+            - 0.75
+          - - 1.0
+            - 1.0
+            - 1.0
+          - - 1.5
+            - 1.5
+            - 1.5
+          - - 2.0
+            - 2.0
+            - 2.0
+          - - 3.0
+            - 3.0
+            - 3.0
+          - - 4.0
+            - 4.0
+            - 4.0
+          - - 5.0
+            - 5.0
+            - 5.0
+          - - 8.0
+            - 8.0
+            - 8.0
+        cont:
+          pixdim_min:
+          - 1.5
+          - 1.5
+          - 1.5
+          pixdim_max:
+          - 3.0
+          - 3.0
+          - 3.0
+          isotropic: true
+          distribution: uniform
+      val:
+        pixdim_min:
+        - 1.5
+        - 1.5
+        - 1.5
+        pixdim_max:
+        - 3.0
+        - 3.0
+        - 3.0
+        num_spacings: 3
+    patch_size:
+    - 33
+    - 33
+    - 33
+    train_aug:
+      non_spatial_sampling: independent
+      masking:
+        prob: 0.3
+        scenario_probabilities:
+          same_both: 0.0
+          one: 0.0
+          different_both: 1.0
+        fill_value: 0.0
+        minimum_intersection_fraction: 0.25
+        max_resample_attempts: 16
+        anchor:
+          scale_min: 0.2
+          scale_max: 0.95
+          scale_power: 0.6
+          radius_coupling: 0.65
+        radii:
+          normal_min: 1.25
+          normal_max: 8.0
+          tangent_min: 0.75
+          tangent_max: 8.0
+          power: 0.7
+        nonlinear_deformation:
+          amplitude_min: 0.15
+          amplitude_max: 3.0
+          amplitude_power: 1.5
+      flip:
+        prob: 0.5
+      rotate90:
+        prob: 0.5
+        max_k: 3
+      affine:
+        prob: 0.5
+        rotate_range:
+        - 0.523599
+        - 0.523599
+        - 0.523599
+        shear_range:
+        - 0.15
+        - 0.15
+        - 0.15
+        - 0.15
+        - 0.15
+        - 0.15
+        translate_range:
+        - 5.0
+        - 5.0
+        - 5.0
+        scale_range:
+        - 0.25
+        - 0.25
+        - 0.25
+        mode: bilinear
+        padding_mode: ${...padding.resampling_mode}
+      gaussian_noise:
+        prob: 0.5
+        mean: 0.0
+        std: 0.1
+        sample_std: true
+      adjust_contrast:
+        prob: 0.0
+        gamma:
+        - 0.5
+        - 2.0
+        invert_image: false
+        retain_stats: false
+      gaussian_smooth:
+        prob: 0.5
+        sigma_x:
+        - 0.25
+        - 1.5
+        sigma_y:
+        - 0.25
+        - 1.5
+        sigma_z:
+        - 0.25
+        - 1.5
+        approx: erf
+      bias_field:
+        prob: 0.5
+        degree: 3
+        coeff_range:
+        - -0.1
+        - 0.1
+  effective_train_batch_size: 128
+  micro_batch_size: ${train.data_pipeline.grouping.group_size}
+  effective_val_batch_size: 48
+  val_patches_per_volume: 8
+  num_validation_epochs: ${oc.eval:${train.trainer_kwargs.max_steps} // 2000}
+  train_loader_kwargs:
+    num_workers: 16
+    pin_memory: true
+    persistent_workers: true
+  matmul_precision: high
+  val_loader_kwargs:
+    batch_size: ${oc.eval:${train.effective_val_batch_size} // ${train.val_patches_per_volume}}
+    num_workers: 4
+    pin_memory: true
+    persistent_workers: true
+    drop_last: true
+  trainer_kwargs:
+    max_steps: 100000
+    check_val_every_n_epoch: null
+    accumulate_grad_batches: ${oc.eval:${train.effective_train_batch_size} // ${train.micro_batch_size}}
+    val_check_interval: ${oc.eval:${train.trainer_kwargs.max_steps} * ${train.trainer_kwargs.accumulate_grad_batches}
+      // ${train.num_validation_epochs}}
+    log_every_n_steps: 25
+    accelerator: gpu
+    devices: 1
+  optimizer:
+    type: adam
+    kwargs:
+      lr: 0.0001
+      weight_decay: 1.0e-05
+  lr_scheduler:
+    type: cosine_annealing
+    interval: step
+    frequency: 1
+    kwargs:
+      T_max: ${train.trainer_kwargs.max_steps}
+      eta_min: 1.0e-06
+  gradient_clipping:
+    enabled: false
+    total_l2: 5.0
+  checkpoint:
+    every_n_train_steps: ${oc.eval:${train.trainer_kwargs.max_steps} // ${train.num_validation_epochs}}
+    kwargs_list:
+    - monitor: step
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 3
+      filename: last-{step}
+      auto_insert_metric_name: false
+    - monitor: val/siglip_loss
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: min
+      save_top_k: 1
+      filename: best-val_siglip_loss-{step}-{val/siglip_loss:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/accuracy
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_accuracy-{step}-{val/accuracy:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/recall
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_recall-{step}-{val/recall:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/precision
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_precision-{step}-{val/precision:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/auroc
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_auroc-{step}-{val/auroc:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/registration_tre_mean_mm
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: min
+      save_top_k: 1
+      filename: best-val_registration_tre_mean_mm-{step}-{val/registration_tre_mean_mm:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_translation_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_controlled_deformation_translation-{step}-{val/controlled_deformation_translation_fraction_monotonically_increasing:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_rotation_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_controlled_deformation_rotation-{step}-{val/controlled_deformation_rotation_fraction_monotonically_increasing:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_nonlinear_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_controlled_deformation_nonlinear-{step}-{val/controlled_deformation_nonlinear_fraction_monotonically_increasing:.4f}
+      auto_insert_metric_name: false
+    - monitor: val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing
+      every_n_train_steps: ${train.checkpoint.every_n_train_steps}
+      mode: max
+      save_top_k: 1
+      filename: best-val_controlled_deformation_nonlinear_single-{step}-{val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing:.4f}
+      auto_insert_metric_name: false
+  early_stopping:
+    enabled: false
+    kwargs:
+      monitor: val/siglip_loss
+      mode: min
+      patience: 50
+  batch_viz:
+    train_batches: 20
+    val_batches: 5
+    max_samples: 8
+  resume:
+    enabled: false
+    ckpt_path: outputs_multirun/repr02_evalrandompatch_20260401_155641/0_repr02_evalrandompatch_20260401_155641/checkpoints/last.ckpt
+    wandb_run_id: null
+    reinit_earlystopping: false
+  profiler:
+    cprofiler: false
+eval:
+  cbr:
+    data:
+      backend:
+        scipy_lazy: true
+        resolve_io: full
+      metadata:
+        generate: true
+        file: ds/synthetic_romain.json
+        force_overwrite: false
+      registration_integration:
+        synthesize_moving_image: true
+        annotated_only: true
+        evaluation_format: landmark_tre
+        skip_missing_annotations: false
+        exports:
+          lumir_learn2reg_2025: false
+      sample_variants:
+        enabled: false
+      modality_sampling:
+        c1:
+        - c1
+        c2:
+        - c2
+      preprocessing:
+        foreground_mask:
+          source_key: segmentations
+          apply_to_images: false
+        crop_foreground:
+          enabled: false
+          margin: 0
+      name: synthetic
+      root_dir: ds/synthetic
+      sample_glob_patterns:
+      - '*_Sim_Suj_*.nii.gz'
+      sample_regex_target: name
+      sample_regex_pattern: (?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\d+)_(?P<modality_code>C\d|seg)\.nii\.gz
+      cache:
+        dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
+        force_rebuild: false
+      materialization:
+        output_dir: ${project_root}/ds/materialized/${..name}
+        force_overwrite: false
+        extra_keys:
+        - foreground_mask
+      registration:
+        output_dir: ${project_root}/ds/registration/${..name}
+        force_overwrite: false
+        transform_types:
+        - rigid
+        - affine
+        - deformable
+        n_samples: null
+        n_landmarks: 256
+        seed: 7142
+        max_rotation_deg: 12.0
+        max_translation_norm: 0.18
+        max_scale_delta: 0.08
+        max_shear: 0.05
+        control_grid_shape:
+        - 5
+        - 5
+        - 5
+        max_displacement_norm: 0.08
+        visualization_n_cases: 3
+        visualization_landmarks: 16
+        visualization_landmark_radius_vox: 2
+      splits:
+        train: 0.6
+        val: 0.2
+        test: 0.2
+      categories:
+      - name: allen
+        code: alle
+        enabled: true
+      - name: bigbrain
+        code: bigb
+        enabled: true
+      - name: mida
+        code: mida
+        enabled: true
+      - name: skull
+        code: skul
+        enabled: true
+      - name: vascular_suj2
+        code: vasc
+        enabled: true
+      modalities:
+      - name: c1
+        code: C1
+        mask_format: none
+      - name: c2
+        code: C2
+        mask_format: none
+      - name: segmentations
+        code: seg
+        mask_format: nonzero_labelmap
+      limit_samples:
+        train: null
+        val: null
+        test: null
+    metric:
+      name: deepmi
+      requires_checkpoint: true
+      stride: 1
+      cost_volume: negative_pmi
+      inference_dtype: bfloat16
+    spacings:
+    - - 0.75
+      - 0.75
+      - 0.75
+    - - 1.0
+      - 1.0
+      - 1.0
+    - - 2.0
+      - 2.0
+      - 2.0
+    - - 3.0
+      - 3.0
+      - 3.0
+    - - 4.0
+      - 4.0
+      - 4.0
+    - - 5.0
+      - 5.0
+      - 5.0
+    - - 6.0
+      - 6.0
+      - 6.0
+    n_samples: null
+    patches_per_sample: 1
+    patch_location_mode: random
+    patch_size:
+    - 32
+    - 32
+    - 32
+    top_ks:
+    - 1
+    - 3
+    - 5
+    - 10
+    batch_size_extract: 64
+    num_workers: 4
+    block_size: 128
+    retrieved_table_max_samples: 16
+    query_table_max_samples: 16
+    wandb_tags:
+    - eval
+    - cbr
+  km:
+    data:
+      backend:
+        scipy_lazy: true
+        resolve_io: full
+      metadata:
+        generate: true
+        file: ds/synthetic_romain.json
+        force_overwrite: false
+      registration_integration:
+        synthesize_moving_image: true
+        annotated_only: true
+        evaluation_format: landmark_tre
+        skip_missing_annotations: false
+        exports:
+          lumir_learn2reg_2025: false
+      sample_variants:
+        enabled: false
+      modality_sampling:
+        c1:
+        - c1
+        c2:
+        - c2
+      preprocessing:
+        foreground_mask:
+          source_key: segmentations
+          apply_to_images: false
+        crop_foreground:
+          enabled: false
+          margin: 0
+      name: synthetic
+      root_dir: ds/synthetic
+      sample_glob_patterns:
+      - '*_Sim_Suj_*.nii.gz'
+      sample_regex_target: name
+      sample_regex_pattern: (?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\d+)_(?P<modality_code>C\d|seg)\.nii\.gz
+      cache:
+        dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
+        force_rebuild: false
+      materialization:
+        output_dir: ${project_root}/ds/materialized/${..name}
+        force_overwrite: false
+        extra_keys:
+        - foreground_mask
+      registration:
+        output_dir: ${project_root}/ds/registration/${..name}
+        force_overwrite: false
+        transform_types:
+        - rigid
+        - affine
+        - deformable
+        n_samples: null
+        n_landmarks: 256
+        seed: 7142
+        max_rotation_deg: 12.0
+        max_translation_norm: 0.18
+        max_scale_delta: 0.08
+        max_shear: 0.05
+        control_grid_shape:
+        - 5
+        - 5
+        - 5
+        max_displacement_norm: 0.08
+        visualization_n_cases: 3
+        visualization_landmarks: 16
+        visualization_landmark_radius_vox: 2
+      splits:
+        train: 0.6
+        val: 0.2
+        test: 0.2
+      categories:
+      - name: allen
+        code: alle
+        enabled: true
+      - name: bigbrain
+        code: bigb
+        enabled: true
+      - name: mida
+        code: mida
+        enabled: true
+      - name: skull
+        code: skul
+        enabled: true
+      - name: vascular_suj2
+        code: vasc
+        enabled: true
+      modalities:
+      - name: c1
+        code: C1
+        mask_format: none
+      - name: c2
+        code: C2
+        mask_format: none
+      - name: segmentations
+        code: seg
+        mask_format: nonzero_labelmap
+      limit_samples:
+        train: null
+        val: null
+        test: null
+    metric:
+      name: deepmi
+      requires_checkpoint: true
+      stride: 1
+      cost_volume: negative_pmi
+      inference_dtype: bfloat16
+    n_samples: null
+    patch_size:
+    - 32
+    - 32
+    - 32
+    include_edge_patches: true
+    top_ks:
+    - 1
+    - 3
+    - 5
+    - 10
+    batch_size_extract: 64
+    num_workers: 4
+    block_size: 128
+    wandb_tags:
+    - eval
+    - km
+  registration:
+    data:
+      backend:
+        scipy_lazy: true
+        resolve_io: full
+      metadata:
+        generate: false
+        dir: ${..root_dir}
+        filename: dataset_metadata_fold_0.json
+        file: ${.dir}/${.filename}
+        force_overwrite: false
+      registration_integration:
+        synthesize_moving_image: false
+        annotated_only: true
+        evaluation_format: learn2reg_abdomen_mrct_2021
+        skip_missing_annotations: false
+        exports:
+          lumir_learn2reg_2025: false
+      sample_variants:
+        enabled: false
+      modality_sampling: {}
+      preprocessing:
+        foreground_mask:
+          source_key: segmentations
+          apply_to_images: false
+        crop_foreground:
+          enabled: false
+          margin: 0
+      name: learn2reg-abdomen-mrct-2021
+      root_dir: ${project_root}/ds/learn2reg_abdomen_mrct_2021
+      categories:
+      - name: default
+        code: null
+        enabled: true
+      modalities:
+      - name: ct
+        code: CT
+        mask_format: none
+      - name: mr
+        code: MR
+        mask_format: none
+      - name: ct_labels
+        code: CT_labels
+        mask_format: none
+      - name: mr_labels
+        code: MR_labels
+        mask_format: none
+      - name: ct_roi_mask
+        code: CT_roi_mask
+        mask_format: nonzero_labelmap
+      - name: mr_roi_mask
+        code: MR_roi_mask
+        mask_format: nonzero_labelmap
+      limit_samples:
+        train: null
+        val: null
+        test: null
+    metric:
+      name: deepmi
+      requires_checkpoint: true
+      stride: 3
+      cost_volume: negative_softmax_pmi
+      inference_dtype: bfloat16
+    solver:
+      name: convex_adam
+      use_masks: false
+      visualization_step_indices:
+      - 0
+      - 81
+      convex_stage_metric: null
+      coupled_convex_variant: convex_adam
+      lambda_weight: 0.2121381140984198
+      grid_spacing: 5
+      displacement_half_width: 5
+      n_iterations: 80
+      final_smoothing: 0
+      final_smoothing_passes: 3
+      adam_grid_spacing: 1
+      adam_smoothing_kernel: 3
+      adam_smoothing_passes: 3
+      learning_rate: 0.8181728997180713
+      adam_betas:
+      - 0.9
+      - 0.999
+      adam_epsilon: 1.0e-08
+      adam_weight_decay: 0.0
+      inverse_consistency: true
+      inverse_consistency_iterations: 15
+      dtype: float16
+    artifact_dir: registration_eval
+    visualization:
+      max_samples: 0
+      step_indices: ${eval.registration.solver.visualization_step_indices}
+    dataset:
+      synthesize_moving_image: ${eval.registration.data.registration_integration.synthesize_moving_image}
+      annotated_only: ${eval.registration.data.registration_integration.annotated_only}
+      split: test
+      transform_types:
+      - rigid
+      - affine
+      - deformable
+      n_samples: null
+      sample_ids: null
+    evaluation:
+      format: ${eval.registration.data.registration_integration.evaluation_format}
+      skip_missing_annotations: ${eval.registration.data.registration_integration.skip_missing_annotations}
+    exports:
+      lumir_learn2reg_2025:
+        enabled: ${eval.registration.data.registration_integration.exports.lumir_learn2reg_2025}
+        output_dir: exports/lumir_learn2reg_2025
+    wandb_tags:
+    - eval
+    - registration
+    hpo:
+      artifact_dir: registration_hpo
+      objective:
+        metric: learn2reg_abdomen_mrct_dice_mean
+        direction: maximize
+        constraint: null
+      sampler:
+        name: hebo
+        seed: 42
+      search:
+        n_trials: 100
+        seed: 1001
+      selection:
+        n_candidates: 5
+        posterior_repeats: 50
+        repeat_seeds:
+        - 1001
+        - 1002
+        - 1003
+        - 1004
+        - 1005
+      study_name: convex_adam_deepmi
+      search_space:
+        stride:
+          path: eval.registration.metric.stride
+          distribution: int
+          low: 1
+          high: 8
+          log: false
+        adam_grid_spacing:
+          path: eval.registration.solver.adam_grid_spacing
+          distribution: int
+          low: 1
+          high: 2
+          log: false
+        lambda_weight:
+          path: eval.registration.solver.lambda_weight
+          distribution: float
+          low: 0.01
+          high: 1.0
+          log: true
+        grid_spacing:
+          path: eval.registration.solver.grid_spacing
+          distribution: int
+          low: 2
+          high: 6
+          log: false
+        displacement_half_width:
+          path: eval.registration.solver.displacement_half_width
+          distribution: int
+          low: 1
+          high: 5
+          log: false
+        deformation_learning_rate:
+          path: eval.registration.solver.learning_rate
+          distribution: float
+          low: 0.1
+          high: 2.0
+          log: true
+        use_masks:
+          path: eval.registration.solver.use_masks
+          distribution: categorical
+          choices:
+          - false
+          - true
+  controlled_deformation:
+    data:
+      backend:
+        scipy_lazy: true
+        resolve_io: full
+      metadata:
+        generate: true
+        file: ds/upenn-gbm_modalities.json
+        force_overwrite: false
+      registration_integration:
+        synthesize_moving_image: true
+        annotated_only: true
+        evaluation_format: landmark_tre
+        skip_missing_annotations: false
+        exports:
+          lumir_learn2reg_2025: false
+      sample_variants:
+        enabled: false
+      modality_sampling:
+        c1:
+        - t1
+        c2:
+        - t2
+      preprocessing:
+        foreground_mask:
+          source_key: brain_mask
+          apply_to_images: false
+        crop_foreground:
+          enabled: false
+          margin: 0
+      name: upenn-gbm
+      root_dir: ds/upenn-gbm/UPENN-GBM/NIfTI-files
+      sample_glob_patterns:
+      - images_structural_unstripped/*_11/*_T[12]_unstripped.nii.gz
+      - images_structural/*_11/*_T1.nii.gz
+      sample_regex_target: relative_path
+      sample_regex_pattern: images_structural_unstripped/(?P<orig_index>UPENN-GBM-\d+)_11/(?P=orig_index)_11_(?P<modality_code_unstripped>T[12])_unstripped\.nii\.gz|images_structural/(?P<orig_index_brain>UPENN-GBM-\d+)_11/(?P=orig_index_brain)_11_(?P<modality_code_brain>T1)\.nii\.gz
+      cache:
+        dir: ${oc.env:SCRATCH}/cache/upenn_gbm_unstripped_ras
+        force_rebuild: false
+      materialization:
+        output_dir: ${project_root}/ds/materialized/${..name}
+        force_overwrite: false
+        extra_keys:
+        - foreground_mask
+      registration:
+        output_dir: ${project_root}/ds/registration/${..name}
+        force_overwrite: false
+        transform_types:
+        - rigid
+        - affine
+        - deformable
+        n_samples: null
+        n_landmarks: 256
+        seed: 7142
+        max_rotation_deg: 12.0
+        max_translation_norm: 0.18
+        max_scale_delta: 0.08
+        max_shear: 0.05
+        control_grid_shape:
+        - 5
+        - 5
+        - 5
+        max_displacement_norm: 0.08
+        visualization_n_cases: 3
+        visualization_landmarks: 16
+        visualization_landmark_radius_vox: 2
+      splits:
+        train: 0.6
+        val: 0.2
+        test: 0.2
+      categories:
+      - name: default
+        code: null
+        enabled: true
+      modalities:
+      - name: t1
+        code: unstripped_T1
+        mask_format: none
+      - name: t2
+        code: unstripped_T2
+        mask_format: none
+      - name: brain_mask
+        code: brain_T1
+        mask_format: nonzero_intensity
+      limit_samples:
+        train: null
+        val: null
+        test: null
+    metric:
+      name: deepmi
+      requires_checkpoint: true
+      stride: 1
+      cost_volume: negative_pmi
+      inference_dtype: bfloat16
+    split: ${eval.split}
+    artifact_dir: controlled_deformation_eval
+    dataset:
+      split: ${..split}
+      n_samples: null
+      patch_size:
+      - 32
+      - 32
+      - 32
+      patch_location: random
+      foreground_sampling: center_voxel
+    lazy_backend:
+      resolve_io: ${..data.backend.resolve_io}
+    deformations:
+      translation:
+        enabled: true
+        offsets_voxels:
+        - 0
+        - 0.25
+        - 0.5
+        - 1
+        - 2
+        - 4
+        - 8
+        - 12
+        - 16
+        axis: random
+        direction: random
+        interpolation_mode: bilinear
+        padding_mode: border
+      rotation:
+        enabled: true
+        angles_degrees:
+        - 0
+        - 0.25
+        - 0.5
+        - 1
+        - 2
+        - 5
+        - 10
+        - 15
+        - 22.5
+        axis: random
+        direction: random
+        interpolation_mode: bilinear
+        padding_mode: border
+      nonlinear:
+        enabled: true
+        control_grid_shape:
+        - 4
+        - 4
+        - 4
+        control_point_magnitudes_voxels:
+        - 0
+        - 0.01
+        - 0.05
+        - 0.1
+        - 0.25
+        - 0.5
+        - 0.75
+        - 1
+        - 1.5
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+        - 7
+        - 8
+        interpolation_mode: bilinear
+        padding_mode: border
+      nonlinear_single:
+        enabled: true
+        midpoint_offset_magnitudes_voxels:
+        - 0
+        - 0.01
+        - 0.05
+        - 0.1
+        - 0.25
+        - 0.5
+        - 0.75
+        - 1
+        - 1.5
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+        - 7
+        - 8
+        interpolation_mode: bilinear
+        padding_mode: border
+    quantification:
+      monotonic_tolerance: 0.0
+    visualization:
+      max_samples: 10
+    wandb_tags:
+    - eval
+    - controlled_deformation
+  split: test
+  target:
+    run_id: 20260820_233456_fullyconv_siglip_100k
+    checkpoint_glob: last-100000.ckpt
+    hydra_multirun_dir: ${project_root}/outputs_multirun/${eval.target.run_id}
+    hydra_run_dir: ${eval.target.hydra_multirun_dir}/0_${eval.target.run_id}
+    snapshot_dir: ${eval.target.hydra_multirun_dir}/code_snapshot
+    checkpoint_dir: ${eval.target.hydra_run_dir}/checkpoints
+device: cuda:0
+seed: 42
+determinism:
+  cudnn_benchmark: true
+  cudnn_deterministic: false
+  torch_deterministic_algorithms: false
+  torch_deterministic_warn_only: false
+  cublas_workspace_config: :4096:8
+project_root: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi
+run:
+  name: registration_test_latest100k_bfloat16_abdomen_convex_softmax
+  id: 20260822_registration_test_latest100k_bfloat16_abdomen_convex_softmax
+wandb:
+  enabled: false
+  entity: nicostellwag-academic
+  project: deepmi-discriminator
+  name: ${run.name}
+  id: ${run.id}
+  version: ${run.id}
+  resume: allow
+  mode: offline
+local_logging:
+  csv:
+    enabled: true
+    name: csv
+  batch_viz:
+    enabled: true
+    dir: batch_viz
+  curves:
+    enabled: true
+    dir: curves
+  cbr:
+    enabled: true
+    dir: cbr_eval
+  km:
+    enabled: true
+    dir: km_eval
+  extensive_validation:
+    dir: extensive_validation

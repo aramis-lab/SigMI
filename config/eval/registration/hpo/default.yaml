@@ -18,6 +18,6 @@ search:
   seed: 1001
 
 selection:
-  n_candidates: 3
+  n_candidates: 5
   posterior_repeats: 50
-  repeat_seeds: [1001, 1002, 1003]
+  repeat_seeds: [1001, 1002, 1003, 1004, 1005]
