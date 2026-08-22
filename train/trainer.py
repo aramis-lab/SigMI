@@ -56,46 +56,40 @@ def _build_lr_scheduler(lr_scheduler_cfg, optimizer):
     raise ValueError(f"Unsupported lr scheduler type: {lr_scheduler_cfg.type}")
 
 
-def _build_pairs(left, right, neg_indices, is_positive_pair):
+def _build_pairs(left, right, is_positive_pair):
     """
     direct pairs keep their explicit labels.
-    group-constructed negatives are added only for the original positive pairs.
+    every other positive sample in the microbatch becomes a negative per anchor.
     """
     batch_size = left.shape[0]
     indices = torch.arange(batch_size, device=right.device)
-    neg_indices = neg_indices.to(device=right.device, dtype=torch.long)
     is_positive_pair = is_positive_pair.to(
         device=right.device,
         dtype=torch.bool,
     )
-    assert neg_indices.ndim == 2, "neg_indices must have shape B x K"
     assert is_positive_pair.shape == (batch_size,), (
         "is_positive_pair must have shape B"
     )
     positive_indices = indices[is_positive_pair]
-    n_negatives_per_positive = neg_indices.shape[1]
 
-    indices_1 = torch.cat(
-        [
-            indices,
-            positive_indices.repeat_interleave(n_negatives_per_positive),
-        ],
-        dim=0,
+    anchor_grid, negative_grid = torch.meshgrid(
+        positive_indices,
+        positive_indices,
+        indexing="ij",
     )
-    indices_2 = torch.cat(
-        [
-            indices,
-            neg_indices[is_positive_pair].flatten(),
-        ],
-        dim=0,
-    )
+    negative_mask = anchor_grid != negative_grid
+    negative_indices_1 = anchor_grid[negative_mask]
+    negative_indices_2 = negative_grid[negative_mask]
+
+    indices_1 = torch.cat([indices, negative_indices_1], dim=0)
+    indices_2 = torch.cat([indices, negative_indices_2], dim=0)
     left = left[indices_1]
     right = right[indices_2]
     labels = torch.cat(
         [
             is_positive_pair.to(dtype=torch.float32).unsqueeze(1),
             torch.zeros(
-                (positive_indices.shape[0] * n_negatives_per_positive, 1),
+                (negative_indices_1.shape[0], 1),
                 device=left.device,
                 dtype=torch.float32,
             ),
@@ -204,7 +198,6 @@ class DiscriminatorTrainer(L.LightningModule):
         self,
         c1,
         c2,
-        neg_indices,
         is_positive_pair,
         pi_test,
     ):
@@ -212,7 +205,6 @@ class DiscriminatorTrainer(L.LightningModule):
         left, right, labels, indices_1, indices_2 = _build_pairs(
             emb_c1,
             emb_c2,
-            neg_indices,
             is_positive_pair,
         )
         training_logits = self.discriminator.logit(left, right).flatten(
@@ -340,7 +332,6 @@ class DiscriminatorTrainer(L.LightningModule):
 
         c1 = batch["c1"]
         c2 = batch["c2"]
-        neg_indices = batch["neg_indices"]
 
         (
             pred_p_paired,
@@ -351,7 +342,6 @@ class DiscriminatorTrainer(L.LightningModule):
         ) = self._predict_pair_batch(
             c1,
             c2,
-            neg_indices,
             is_positive_pair,
             pi_test=self.pi_train,
         )
@@ -370,7 +360,7 @@ class DiscriminatorTrainer(L.LightningModule):
         )
         source_volume_count = batch["source_volume_count"]
         assert torch.all(source_volume_count == source_volume_count[0]), (
-            "source_volume_count must match across the patch group"
+            "source_volume_count must match across the microbatch"
         )
         self.log(
             "train/source_volume_count",
@@ -402,7 +392,6 @@ class DiscriminatorTrainer(L.LightningModule):
             device=c1.device,
             dtype=torch.bool,
         )
-        neg_indices = batch["neg_indices"]
 
         (
             pred_p_paired,
@@ -413,7 +402,6 @@ class DiscriminatorTrainer(L.LightningModule):
         ) = self._predict_pair_batch(
             c1,
             c2,
-            neg_indices,
             is_positive_pair,
             pi_test=0.5,
         )

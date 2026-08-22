@@ -80,17 +80,14 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.effective_val_batch_size == (
-        cfg.train.val_loader_kwargs.batch_size
-        * cfg.train.val_patches_per_volume
-    )
-    assert cfg.train.val_loader_kwargs.batch_size == (
-        2 * cfg.train.data_pipeline.spacing.val.num_spacings
-    )
+    assert cfg.train.val_micro_batch_size == 16
+    assert cfg.train.val_micro_batch_size % cfg.train.val_patches_per_volume == 0
     assert cfg.train.data_pipeline.spacing.val.pixdim_min == [1.5, 1.5, 1.5]
     assert cfg.train.data_pipeline.spacing.val.pixdim_max == [3.0, 3.0, 3.0]
     assert cfg.train.data_pipeline.spacing.val.num_spacings == 3
     assert cfg.train.val_patches_per_volume == 8
+    assert "batch_size" not in cfg.train.val_loader_kwargs
+    assert "drop_last" not in cfg.train.val_loader_kwargs
     assert cfg.train.num_validation_epochs == 50
     assert cfg.train.trainer_kwargs.max_steps == 100000
     assert cfg.train.trainer_kwargs.val_check_interval == (
@@ -173,6 +170,27 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert "data" not in cfg
 
 
+def test_siglip_bias_init_tracks_train_microbatch_size():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        default_cfg = compose(config_name="pipeline", overrides=["run.name=test"])
+        smaller_microbatch_cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "train.micro_batch_size=8",
+                "train.effective_train_batch_size=32",
+            ],
+        )
+    OmegaConf.resolve(default_cfg)
+    OmegaConf.resolve(smaller_microbatch_cfg)
+
+    assert default_cfg.discriminator.siglip_bias.init == pytest.approx(-math.log(31))
+    assert smaller_microbatch_cfg.discriminator.siglip_bias.init == pytest.approx(
+        -math.log(7)
+    )
+
+
 def test_default_config_uses_uniform_1p5_3_spacing_without_contrast():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
@@ -221,10 +239,13 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
 
     class ValDataset:
         def __len__(self):
-            return 4
+            return 8
 
-        def __getitem__(self, index):
-            return index
+        def __getitem__(self, request):
+            return {
+                "index": request.index,
+                "spacing": torch.as_tensor(request.spacing),
+            }
 
         def get_collate_fn(self):
             return default_collate
@@ -232,7 +253,7 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
     monkeypatch.setattr("train_discriminator.reset_cache", lambda data_cfg: None)
     monkeypatch.setattr(
         "train_discriminator.get_train_ds",
-        lambda train_cfg, seed, split, group_size: TrainDataset(),
+        lambda train_cfg, seed, split: TrainDataset(),
     )
     monkeypatch.setattr(
         "train_discriminator.get_val_ds",
@@ -254,7 +275,7 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
             "train": {
                 "data": {},
                 "micro_batch_size": 4,
-                "effective_val_batch_size": 4,
+                "val_micro_batch_size": 4,
                 "val_patches_per_volume": 2,
                 "train_loader_kwargs": {
                     "num_workers": 0,
@@ -262,14 +283,11 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
                     "persistent_workers": False,
                 },
                 "val_loader_kwargs": {
-                    "batch_size": 2,
                     "num_workers": 0,
                     "pin_memory": False,
                     "persistent_workers": False,
-                    "drop_last": True,
                 },
                 "data_pipeline": {
-                    "grouping": {"group_size": 4},
                     "patch_size": [8, 8, 8],
                     "patching": {
                         "count": 2,
@@ -287,19 +305,27 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
                                 "isotropic": True,
                                 "distribution": "uniform",
                             },
-                        }
+                        },
+                        "val": {
+                            "pixdim_min": [1.0, 1.0, 1.0],
+                            "pixdim_max": [2.0, 2.0, 2.0],
+                            "num_spacings": 2,
+                        },
                     },
                 },
             },
         }
     )
 
-    train_loader, _ = _get_dataloaders(cfg)
+    train_loader, val_loader = _get_dataloaders(cfg)
     batch = next(iter(train_loader))
 
     assert isinstance(train_loader.batch_sampler, SpacingAwareBatchSampler)
     assert batch["index"].shape == (2,)
     assert torch.equal(batch["spacing"], torch.ones(2, 3))
+    assert isinstance(val_loader.batch_sampler, SpacingAwareBatchSampler)
+    assert val_loader.batch_sampler.spacing_schedule == "round_robin"
+    assert val_loader.batch_sampler.target_patch_count == 4
 
 
 @pytest.mark.parametrize(
@@ -502,8 +528,10 @@ def test_default_config_has_one_fixed_siglip_training_path():
     OmegaConf.resolve(cfg)
 
     assert "loss" not in cfg.train
-    assert cfg.train.data_pipeline.grouping.group_size == 32
+    assert "grouping" not in cfg.train.data_pipeline
+    assert "neg_construction" not in cfg.train.data_pipeline
     assert cfg.train.micro_batch_size == 32
+    assert cfg.train.val_micro_batch_size == 16
     assert cfg.train.effective_train_batch_size == 128
     assert cfg.train.trainer_kwargs.accumulate_grad_batches == 4
     assert "batch_size" not in cfg.train.train_loader_kwargs

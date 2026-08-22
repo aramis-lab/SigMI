@@ -9,23 +9,9 @@ def infer_negatives_per_positive(cfg):
     """infer the training class ratio from the configured pair construction.
 
     this keeps the sampling prior next to the model that uses it for PMI.
+    every other microbatch sample is a negative, plus direct deformed copies.
     """
-    neg_construction_cfg = cfg.train.data_pipeline.neg_construction
-    if neg_construction_cfg.mode == "random":
-        n_constructed_negatives = int(
-            neg_construction_cfg.random.n_negatives_per_positive
-        )
-    elif neg_construction_cfg.mode == "derange":
-        n_constructed_negatives = 1
-    elif neg_construction_cfg.mode == "all":
-        group_size = int(cfg.train.data_pipeline.grouping.group_size)
-        if group_size == -1:
-            group_size = int(cfg.train.micro_batch_size)
-        n_constructed_negatives = group_size - 1
-    else:
-        raise ValueError(
-            f"Unsupported negative construction mode: {neg_construction_cfg.mode}"
-        )
+    n_constructed_negatives = int(cfg.train.micro_batch_size) - 1
 
     n_direct_negatives = int(
         cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive

@@ -5,5 +5,5 @@ siglip_temp:
   learnable: true
 
 siglip_bias:
-  init: -3.4339872044851463 # -log(31), the log odds of pi_train = 1 / 32
+  init: ${oc.eval:'-__import__("math").log(${train.micro_batch_size} - 1)'}
   learnable: true

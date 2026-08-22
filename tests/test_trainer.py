@@ -50,17 +50,8 @@ def _trainer_cfg():
             "seed": 42,
             "train": {
                 "data_pipeline": {
-                    "grouping": {
-                        "group_size": 2,
-                    },
                     "deformed_negative_pairs": {
                         "n_copies_per_positive": 0,
-                    },
-                    "neg_construction": {
-                        "mode": "random",
-                        "random": {
-                            "n_negatives_per_positive": 1,
-                        },
                     },
                 },
                 "effective_train_batch_size": 2,
@@ -164,15 +155,13 @@ def test_build_lr_scheduler_supports_stepwise_cosine_annealing():
     assert scheduler.get_last_lr()[0] == pytest.approx(1e-6)
 
 
-def test_build_pairs_supports_multiple_negative_indices():
+def test_build_pairs_materializes_all_against_all_negatives():
     emb_1 = torch.tensor([[10.0], [20.0], [30.0]])
     emb_2 = torch.tensor([[1.0], [2.0], [3.0]])
-    neg_indices = torch.tensor([[1, 2], [0, 2], [0, 1]])
 
     pair_emb_1, pair_emb_2, labels, indices_1, indices_2 = _build_pairs(
         emb_1,
         emb_2,
-        neg_indices,
         torch.ones(3, dtype=torch.bool),
     )
 
@@ -216,13 +205,11 @@ def test_build_pairs_supports_multiple_negative_indices():
 def test_build_pairs_labels_deformed_copies_as_direct_negatives():
     emb_1 = torch.tensor([[10.0], [20.0], [11.0], [21.0]])
     emb_2 = torch.tensor([[1.0], [2.0], [1.1], [2.1]])
-    neg_indices = torch.tensor([[1], [0], [1], [0]])
     is_positive_pair = torch.tensor([True, True, False, False])
 
     _, _, labels, indices_1, indices_2 = _build_pairs(
         emb_1,
         emb_2,
-        neg_indices,
         is_positive_pair,
     )
 
@@ -241,7 +228,6 @@ def test_fully_convolutional_prediction_returns_pairwise_outputs(spacing):
     )
     c1 = torch.randn(2, 1, 16, 16, 16) * float(spacing[0])
     c2 = torch.randn(2, 1, 16, 16, 16) * float(spacing[1])
-    neg_indices = torch.tensor([[1], [0]])
 
     (
         pred_p_paired,
@@ -253,7 +239,6 @@ def test_fully_convolutional_prediction_returns_pairwise_outputs(spacing):
         trainer._predict_pair_batch(
             c1,
             c2,
-            neg_indices,
             torch.ones(2, dtype=torch.bool),
             pi_test=trainer.pi_train,
         )
@@ -301,8 +286,6 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
     batch = {
         "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
-        "neg_indices": torch.tensor([[1], [0]]),
-        "group_idx": torch.tensor([0, 0]),
         "is_positive_pair": torch.tensor([True, True]),
         "source_volume_count": torch.tensor([2, 2]),
     }
@@ -332,8 +315,6 @@ def test_validation_progress_bar_shows_auroc_instead_of_siglip_loss():
     batch = {
         "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
-        "neg_indices": torch.tensor([[1], [0]]),
-        "group_idx": torch.tensor([0, 0]),
         "is_positive_pair": torch.tensor([True, True]),
         "spacing": torch.ones(2, 3),
     }
@@ -615,7 +596,7 @@ def test_training_logs_deformation_stats():
     torch.testing.assert_close(logged["train/deform_failure_rate"], torch.tensor(0.5))
 
 
-def test_prediction_uses_logits_with_existing_negative_indices():
+def test_prediction_materializes_all_negative_pairs():
     discriminator = FakeFullyConvolutionalSigLIP()
     trainer = DiscriminatorTrainer(
         cfg=_trainer_cfg(),
@@ -623,7 +604,6 @@ def test_prediction_uses_logits_with_existing_negative_indices():
     )
     c1 = torch.tensor([1.0, 2.0, 3.0]).view(3, 1, 1, 1, 1)
     c2 = torch.tensor([10.0, 20.0, 30.0]).view(3, 1, 1, 1, 1)
-    neg_indices = torch.tensor([[1, 2], [0, 2], [0, 1]])
 
     (
         pred_p_paired,
@@ -634,7 +614,6 @@ def test_prediction_uses_logits_with_existing_negative_indices():
     ) = trainer._predict_pair_batch(
         c1,
         c2,
-        neg_indices,
         torch.ones(3, dtype=torch.bool),
         pi_test=trainer.pi_train,
     )
@@ -653,13 +632,11 @@ def test_prediction_rebases_pmi_to_the_requested_test_prior():
     )
     c1 = torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1)
     c2 = torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1)
-    neg_indices = torch.tensor([[1], [0]])
     pi_test = 0.5
 
     pred_p_paired, _, _, _, balanced_logits = trainer._predict_pair_batch(
         c1,
         c2,
-        neg_indices,
         torch.ones(2, dtype=torch.bool),
         pi_test=pi_test,
     )

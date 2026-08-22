@@ -13,18 +13,13 @@ from data.batch_transform import (
 )
 from train.data_transforms import (
     AddDeformedNegativeCopiesB,
-    AddAllNegativeIndicesB,
     AdjacentPatchesB,
-    AddDerangedNegativeIndicesB,
-    AddGroupIndexB,
-    AddRandomNegativeIndicesB,
     RandAugmentedJointd,
     RandDeformedNegativePaird,
     RandomNonOverlappingPatchesB,
-    PatchGroupB,
+    MicroBatchPatchesB,
     RequestedSpacingB,
     OriginalSpacingB,
-    FixedDiscreteSpacingGroupedB,
 )
 from train.ellipsoidal_masks import RandomEllipsoidalMaskingd
 
@@ -46,31 +41,6 @@ def _get_patch_transform(cfg, image_keys, count):
         return AdjacentPatchesB(**patch_kwargs)
     raise ValueError(
         f"Unsupported patching strategy: {cfg.data_pipeline.patching.strategy}"
-    )
-
-
-def _get_negative_indices_transform(cfg):
-    neg_construction_cfg = cfg.data_pipeline.neg_construction
-    if neg_construction_cfg.mode == "random":
-        return AddRandomNegativeIndicesB(
-            key="neg_indices",
-            n_negatives_per_positive=(
-                neg_construction_cfg.random.n_negatives_per_positive
-            ),
-            group_key="group_idx",
-        )
-    if neg_construction_cfg.mode == "derange":
-        return AddDerangedNegativeIndicesB(
-            key="neg_indices",
-            group_key="group_idx",
-        )
-    if neg_construction_cfg.mode == "all":
-        return AddAllNegativeIndicesB(
-            key="neg_indices",
-            group_key="group_idx",
-        )
-    raise ValueError(
-        f"Unsupported negative construction mode: {neg_construction_cfg.mode}"
     )
 
 
@@ -205,7 +175,7 @@ def _train_non_spatial_aug_transforms(cfg, image_keys):
     return transforms
 
 
-def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
+def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
     """
     dataset for training a discriminator
     """
@@ -217,18 +187,11 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
         resample_each_access=True,
     )
     patch_count = cfg.data_pipeline.patching.count
-    assert (
-        cfg.micro_batch_size % group_size == 0
-    ), f"train batch_size must be divisible by group_size ({group_size})"
-    assert cfg.micro_batch_size == group_size, (
-        "training requires one patch group per microbatch"
-    )
-    assert patch_count < group_size, (
-        "training requires at least two source volumes per patch group"
+    assert patch_count < cfg.micro_batch_size, (
+        "training requires at least two source volumes per microbatch"
     )
 
-    # grouping and negative pair construction
-    add_neg_indices = _get_negative_indices_transform(cfg)
+    # direct deformed negatives
     deformed_negative_cfg = cfg.data_pipeline.deformed_negative_pairs
     n_deformed_negative_copies = (
         deformed_negative_cfg.n_copies_per_positive
@@ -265,21 +228,16 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
             lazy=True,
         )
     patching = _get_patch_transform(cfg, image_keys, count=patch_count)
-    patching = PatchGroupB(
+    patching = MicroBatchPatchesB(
         patch_transform=patching,
-        target_group_size=group_size,
+        target_micro_batch_size=cfg.micro_batch_size,
     )
 
     batch = [
         spacing,
         patching,
+        add_deformed_negative_copies,
     ]
-    batch.extend(
-        [
-            add_neg_indices,
-            add_deformed_negative_copies,
-        ]
-    )
 
     post = [
         mT.ResizeWithPadOrCropd(
@@ -409,6 +367,16 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"], group_size):
     return train_ds
 
 
+def val_pixdim_choices(cfg):
+    """discrete validation spacings, evenly spaced between the configured bounds."""
+    val_spacing_cfg = cfg.data_pipeline.spacing.val
+    return np.linspace(
+        OmegaConf.to_container(val_spacing_cfg.pixdim_min, resolve=True),
+        OmegaConf.to_container(val_spacing_cfg.pixdim_max, resolve=True),
+        val_spacing_cfg.num_spacings,
+    ).tolist()
+
+
 def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
     """
     dataset for validation during training of a discriminator
@@ -420,55 +388,32 @@ def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
         resample_each_access=False,
     )
 
-    val_spacing_cfg = cfg.data_pipeline.spacing.val
-    pixdim_choices = np.linspace(
-        OmegaConf.to_container(val_spacing_cfg.pixdim_min, resolve=True),
-        OmegaConf.to_container(val_spacing_cfg.pixdim_max, resolve=True),
-        val_spacing_cfg.num_spacings,
-    ).tolist()
-    assert cfg.effective_val_batch_size % cfg.val_patches_per_volume == 0, (
-        "effective_val_batch_size must be divisible by val_patches_per_volume"
+    assert cfg.val_micro_batch_size % cfg.val_patches_per_volume == 0, (
+        "val_micro_batch_size must be divisible by val_patches_per_volume"
     )
-    volume_batch_size = (
-        cfg.effective_val_batch_size // cfg.val_patches_per_volume
-    )
-    assert volume_batch_size % val_spacing_cfg.num_spacings == 0, (
-        f"validation source-volume batch size must be divisible by the number "
-        f"of pixdim choices "
-        f"({val_spacing_cfg.num_spacings})"
-    )
-    volume_group_size = volume_batch_size // val_spacing_cfg.num_spacings
 
-    add_group_idx = AddGroupIndexB(
-        key="group_idx",
-        group_size=volume_group_size,
-    )
-    spacing = FixedDiscreteSpacingGroupedB(
+    spacing = RequestedSpacingB(
         keys=image_keys,
-        group_key="group_idx",
-        pixdim_choices=pixdim_choices,
+        request_key="requested_spacing",
         spacing_key="spacing",
         padding_mode=cfg.data_pipeline.padding.resampling_mode,
         lazy=True,
     )
-    patching = AdjacentPatchesB(
-        keys=image_keys,
-        patch_size=OmegaConf.to_container(
-            cfg.data_pipeline.patch_size,
-            resolve=True,
+    patching = MicroBatchPatchesB(
+        patch_transform=AdjacentPatchesB(
+            keys=image_keys,
+            patch_size=OmegaConf.to_container(
+                cfg.data_pipeline.patch_size,
+                resolve=True,
+            ),
+            count=cfg.val_patches_per_volume,
+            lazy=True,
         ),
-        count=cfg.val_patches_per_volume,
-        lazy=True,
-    )
-    add_neg_indices = AddDerangedNegativeIndicesB(
-        key="neg_indices",
-        group_key="group_idx",
+        target_micro_batch_size=cfg.val_micro_batch_size,
     )
     batch = [
-        add_group_idx,
         spacing,
         patching,
-        add_neg_indices,
     ]
 
     post = [
@@ -484,12 +429,13 @@ def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
         mT.EnsureTyped(image_keys, track_meta=False),
     ]
 
-    val_ds = BatchTransformDataset(
+    val_ds = SpacingBatchTransformDataset(
         base_dataset=base_ds,
         pre_transform=None,
         batch_transform=BatchTransformCompose(batch),
         post_transform=mT.Compose(post, lazy=None),
         scipy_lazy=cfg.data.backend.scipy_lazy,
         resolve_io=cfg.data.backend.resolve_io,
+        spacing_request_key="requested_spacing",
     )
     return val_ds

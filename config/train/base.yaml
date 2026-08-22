@@ -9,9 +9,9 @@ defaults:
   - _self_
 
 effective_train_batch_size: 128
-micro_batch_size: ${train.data_pipeline.grouping.group_size}
-effective_val_batch_size: 48 # 3 spacings * 2 volumes/spacing * 8 patches/volume
-val_patches_per_volume: 8 # 2 volumes/spacing: 7 within vs 8 cross-volume candidates
+micro_batch_size: 32
+val_micro_batch_size: 16 # one spacing per microbatch: 2 volumes * 8 patches
+val_patches_per_volume: 8 # negatives: 7 within vs 8 cross-volume candidates per anchor
 num_validation_epochs: ${oc.eval:${train.trainer_kwargs.max_steps} // 2000}
 
 train_loader_kwargs:
@@ -25,14 +25,9 @@ train_loader_kwargs:
 matmul_precision: high
 
 val_loader_kwargs:
-  batch_size: ${oc.eval:${train.effective_val_batch_size} // ${train.val_patches_per_volume}}
   num_workers: 4
   pin_memory: true
   persistent_workers: true
-  # num_workers: 0
-  # pin_memory: false
-  # persistent_workers: false
-  drop_last: true
 
 trainer_kwargs:
   max_steps: 100000

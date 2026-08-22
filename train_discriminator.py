@@ -21,7 +21,7 @@ from discriminator.fully_convolutional import (
 from train.csv_logging import ResumableCSVLogger
 from train.trainer import DiscriminatorTrainer
 from train.local_logging import LocalCurvePlotCallback
-from train.datasets import get_train_ds, get_val_ds
+from train.datasets import get_train_ds, get_val_ds, val_pixdim_choices
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
 from utils.determinism import (
     make_torch_generator,
@@ -82,26 +82,41 @@ def _get_spacing_batch_sampler(train_cfg, seed, dataset_size):
     )
 
 
+def _get_val_batch_sampler(train_cfg, seed, dataset_size):
+    geometries = get_sampling_geometries(
+        train_cfg.data,
+        seed=seed,
+        split="val",
+    )
+    assert len(geometries) == dataset_size, (
+        f"sampling geometry count {len(geometries)} does not match "
+        f"dataset size {dataset_size}"
+    )
+    return SpacingAwareBatchSampler(
+        geometries=geometries,
+        spacing_mode="disc",
+        discrete_spacings=val_pixdim_choices(train_cfg),
+        patch_size=OmegaConf.to_container(
+            train_cfg.data_pipeline.patch_size,
+            resolve=True,
+        ),
+        patch_count=train_cfg.val_patches_per_volume,
+        target_patch_count=train_cfg.val_micro_batch_size,
+        generator=make_torch_generator(seed, offset=201),
+        spacing_schedule="round_robin",
+    )
+
+
 def _get_dataloaders(cfg):
     train_cfg = cfg.train
 
     reset_cache(train_cfg.data)
 
     # datasets
-    configured_group_size = train_cfg.data_pipeline.grouping.group_size
-    group_size = (
-        train_cfg.micro_batch_size
-        if configured_group_size == -1
-        else configured_group_size
-    )
-    assert (
-        train_cfg.micro_batch_size % group_size == 0
-    ), f"train batch_size must be divisible by group_size ({group_size})"
     train_ds = get_train_ds(
         train_cfg,
         seed=cfg.seed,
         split="train",
-        group_size=group_size,
     )
     val_ds = get_val_ds(train_cfg, seed=cfg.seed, split="val")
     seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
@@ -112,13 +127,6 @@ def _get_dataloaders(cfg):
     )
     val_loader_kwargs = OmegaConf.to_container(
         cfg.train.val_loader_kwargs, resolve=True
-    )
-    assert (
-        val_loader_kwargs["batch_size"] * cfg.train.val_patches_per_volume
-        == cfg.train.effective_val_batch_size
-    ), (
-        "val_loader_kwargs.batch_size must match "
-        "effective_val_batch_size // val_patches_per_volume"
     )
 
     # dataloaders (stateful since we might checkpoint mid epoch)
@@ -137,7 +145,11 @@ def _get_dataloaders(cfg):
     )
     val_loader = StatefulDataLoader(
         val_ds,
-        shuffle=False,
+        batch_sampler=_get_val_batch_sampler(
+            train_cfg=train_cfg,
+            seed=cfg.seed,
+            dataset_size=len(val_ds),
+        ),
         collate_fn=val_ds.get_collate_fn(),
         generator=make_torch_generator(cfg.seed, offset=200),
         worker_init_fn=make_worker_init_fn(),

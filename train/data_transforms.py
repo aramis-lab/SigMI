@@ -106,62 +106,6 @@ def _monai_affine_matrix(spatial_shape, params):
     )
 
 
-class AddGroupIndexB(RandomizableTransform):
-    def __init__(self, key, group_size, atomic_key=None):
-        """
-        assign random fixed-size groups within a batch.
-        atomic_key keeps all samples with one metadata value in the same group.
-        """
-        RandomizableTransform.__init__(self)
-        self.key = key
-        self.group_size = group_size
-        self.atomic_key = atomic_key
-        assert self.group_size >= 1, "group size must be >= 1"
-
-    def random_group_indices(self, units):
-        n_samples = sum(len(unit) for unit in units)
-        assert (
-            n_samples % self.group_size == 0
-        ), f"grouping requires group size {self.group_size} to divide {n_samples}"
-
-        perm = torch.as_tensor(self.R.permutation(len(units)))
-        group_indices = {}
-        group_idx = 0
-        samples_in_group = 0
-        for unit_pos in perm:
-            unit = units[unit_pos.item()]
-            assert samples_in_group + len(unit) <= self.group_size, (
-                f"atomic group size {len(unit)} does not fit into group size "
-                f"{self.group_size}"
-            )
-            for sample_idx in unit:
-                group_indices[sample_idx] = group_idx
-            samples_in_group += len(unit)
-            if samples_in_group == self.group_size:
-                group_idx += 1
-                samples_in_group = 0
-
-        assert samples_in_group == 0, "grouping left an incomplete group"
-        return group_indices
-
-    def __call__(self, batch_list):
-        batch_size = len(batch_list)
-
-        if self.atomic_key is None:
-            units = [[i] for i in range(batch_size)]
-        else:
-            atomic_groups = {}
-            for i, sample in enumerate(batch_list):
-                atomic_groups.setdefault(sample[self.atomic_key], []).append(i)
-            units = list(atomic_groups.values())
-
-        group_indices = self.random_group_indices(units=units)
-        for i in range(batch_size):
-            batch_list[i][self.key] = group_indices[i]
-
-        return batch_list
-
-
 class RandOneSidedPairDeformationd(
     RandomizableTransform,
     MapTransform,
@@ -820,46 +764,43 @@ class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):
         return flattened
 
 
-class PatchGroupB:
+class MicroBatchPatchesB:
     def __init__(
         self,
         patch_transform,
-        target_group_size,
-        group_key="group_idx",
+        target_micro_batch_size,
         source_volume_count_key="source_volume_count",
     ):
-        """build one fixed-size patch group from a planned source batch."""
+        """build one microbatch of patches from a planned source batch."""
         self.patch_transform = patch_transform
-        self.target_group_size = int(target_group_size)
-        self.group_key = group_key
+        self.target_micro_batch_size = int(target_micro_batch_size)
         self.source_volume_count_key = source_volume_count_key
-        assert self.target_group_size >= 2, "target_group_size must be >= 2"
+        assert self.target_micro_batch_size >= 2, "microbatch size must be >= 2"
 
     def set_random_state(self, seed=None, state=None):
         self.patch_transform.set_random_state(seed=seed, state=state)
         return self
 
     def __call__(self, batch_list, lazy=None):
-        group_patches = []
+        micro_batch = []
         for sample in batch_list:
-            remaining = self.target_group_size - len(group_patches)
+            remaining = self.target_micro_batch_size - len(micro_batch)
             if remaining == 0:
                 break
-            group_patches.extend(
+            micro_batch.extend(
                 self.patch_transform.sample(
                     sample=sample,
                     max_count=remaining,
                     lazy=lazy,
                 )
             )
-        assert len(group_patches) == self.target_group_size, (
-            f"planned source batch produced {len(group_patches)} patches from "
-            f"{len(batch_list)} volumes, expected {self.target_group_size}"
+        assert len(micro_batch) == self.target_micro_batch_size, (
+            f"planned source batch produced {len(micro_batch)} patches from "
+            f"{len(batch_list)} volumes, expected {self.target_micro_batch_size}"
         )
-        for patch in group_patches:
-            patch[self.group_key] = 0
+        for patch in micro_batch:
             patch[self.source_volume_count_key] = len(batch_list)
-        return group_patches
+        return micro_batch
 
 
 class RandomNonOverlappingPatchesB(_PatchSamplerB):
@@ -890,121 +831,6 @@ class AdjacentPatchesB(_PatchSamplerB):
                     frontier.add(neighbor)
 
         return selected
-
-
-class AddRandomNegativeIndicesB(RandomizableTransform):
-    def __init__(self, key, n_negatives_per_positive, group_key):
-        """
-        add random negative sample indices for each sample.
-        negatives are sampled from other samples in the same group.
-        """
-        RandomizableTransform.__init__(self)
-        self.key = key
-        self.n_negatives_per_positive = n_negatives_per_positive
-        self.group_key = group_key
-        assert (
-            self.n_negatives_per_positive >= 1
-        ), "n_negatives_per_positive must be >= 1"
-
-    def random_negative_indices(self, indices):
-        n = len(indices)
-        assert self.n_negatives_per_positive < n, (
-            f"n_negatives_per_positive must be < group size, got "
-            f"{self.n_negatives_per_positive} for group size {n}"
-        )
-
-        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
-        negative_indices = torch.empty(
-            (n, self.n_negatives_per_positive), dtype=torch.long
-        )
-        for i in range(n):
-            candidate_positions = [j for j in range(n) if j != i]
-            chosen_positions = self.R.choice(
-                candidate_positions,
-                size=self.n_negatives_per_positive,
-                replace=False,
-            )
-            negative_indices[i] = indices_tensor[torch.as_tensor(chosen_positions)]
-
-        return negative_indices
-
-    def __call__(self, batch_list):
-        groups = {}
-        for i, sample in enumerate(batch_list):
-            groups.setdefault(sample[self.group_key], []).append(i)
-
-        for group_indices in groups.values():
-            group_negative_indices = self.random_negative_indices(indices=group_indices)
-            for local_i, global_i in enumerate(group_indices):
-                batch_list[global_i][self.key] = group_negative_indices[local_i]
-
-        return batch_list
-
-
-class AddAllNegativeIndicesB:
-    def __init__(self, key, group_key):
-        """
-        add every other sample in the same group as a negative for each sample.
-        """
-        self.key = key
-        self.group_key = group_key
-
-    def all_negative_indices(self, indices):
-        n = len(indices)
-        assert n > 1, "all negative construction requires group size > 1"
-
-        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
-        negative_indices = torch.empty((n, n - 1), dtype=torch.long)
-        for i in range(n):
-            mask = torch.arange(n) != i
-            negative_indices[i] = indices_tensor[mask]
-        return negative_indices
-
-    def __call__(self, batch_list):
-        groups = {}
-        for i, sample in enumerate(batch_list):
-            groups.setdefault(sample[self.group_key], []).append(i)
-
-        for group_indices in groups.values():
-            group_negative_indices = self.all_negative_indices(indices=group_indices)
-            for local_i, global_i in enumerate(group_indices):
-                batch_list[global_i][self.key] = group_negative_indices[local_i]
-
-        return batch_list
-
-
-class AddDerangedNegativeIndicesB(RandomizableTransform):
-    def __init__(self, key, group_key):
-        """
-        add one deranged negative index for each sample inside its group.
-        every sample points to another sample, with no fixed points.
-        """
-        RandomizableTransform.__init__(self)
-        self.key = key
-        self.group_key = group_key
-
-    def random_deranged_indices(self, indices):
-        n = len(indices)
-        assert n > 1, "deranged negative construction requires group size > 1"
-
-        indices_tensor = torch.as_tensor(indices, dtype=torch.long)
-        local_indices = torch.arange(n)
-        while True:
-            perm = torch.as_tensor(self.R.permutation(n))
-            if not torch.any(local_indices == perm):
-                return indices_tensor[perm].unsqueeze(1)
-
-    def __call__(self, batch_list):
-        groups = {}
-        for i, sample in enumerate(batch_list):
-            groups.setdefault(sample[self.group_key], []).append(i)
-
-        for group_indices in groups.values():
-            group_negative_indices = self.random_deranged_indices(indices=group_indices)
-            for local_i, global_i in enumerate(group_indices):
-                batch_list[global_i][self.key] = group_negative_indices[local_i]
-
-        return batch_list
 
 
 class RequestedSpacingB(MapTransform, LazyTransform):
@@ -1082,59 +908,4 @@ class OriginalSpacingB(MapTransform):
                 f"loaded spacing {spacings[0]}"
             )
             sample[self.spacing_key] = spacings[0]
-        return batch_list
-
-
-class FixedDiscreteSpacingGroupedB(MapTransform, LazyTransform):
-    def __init__(
-        self,
-        keys,
-        group_key,
-        pixdim_choices,
-        spacing_key,
-        padding_mode,
-        allow_missing_keys: bool = False,
-        lazy: bool = False,
-    ):
-        """
-        assign one fixed discrete spacing to each group in the batch.
-        the batch must have exactly one group per pixdim choice.
-        """
-        MapTransform.__init__(self, keys, allow_missing_keys)
-        LazyTransform.__init__(self, lazy=lazy)
-
-        self.group_key = group_key
-        self.spacing_key = spacing_key
-        self.padding_mode = padding_mode
-        self.pixdim_choices = [[float(v) for v in pixdim] for pixdim in pixdim_choices]
-        self.spacing_transforms = [
-            Spacingd(
-                keys=self.keys,
-                pixdim=pixdim,
-                mode=("trilinear",) * len(self.keys),
-                padding_mode=(self.padding_mode,) * len(self.keys),
-                lazy=self.lazy,
-            )
-            for pixdim in self.pixdim_choices
-        ]
-
-    def __call__(self, batch_list, lazy=None):
-        group_indices = sorted({sample[self.group_key] for sample in batch_list})
-        assert len(group_indices) == len(self.pixdim_choices), (
-            f"validation spacing requires one group per pixdim choice, got "
-            f"{len(group_indices)} groups and {len(self.pixdim_choices)} pixdims"
-        )
-
-        group_to_spacing_idx = {
-            group_idx: spacing_idx for spacing_idx, group_idx in enumerate(group_indices)
-        }
-        for i, sample in enumerate(batch_list):
-            spacing_idx = group_to_spacing_idx[sample[self.group_key]]
-            spacing_transform = self.spacing_transforms[spacing_idx]
-            batch_list[i] = spacing_transform(
-                sample, lazy=self.lazy if lazy is None else lazy
-            )
-            batch_list[i][self.spacing_key] = torch.as_tensor(
-                self.pixdim_choices[spacing_idx], dtype=torch.float32
-            )
         return batch_list

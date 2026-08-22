@@ -32,17 +32,14 @@ def _model(
     )
 
 
-def _negative_sampling_cfg(mode, group_size=8, micro_batch_size=8):
+def _negative_sampling_cfg(micro_batch_size=8, n_copies_per_positive=0):
     return OmegaConf.create(
         {
             "train": {
                 "micro_batch_size": micro_batch_size,
                 "data_pipeline": {
-                    "grouping": {"group_size": group_size},
-                    "deformed_negative_pairs": {"n_copies_per_positive": 0},
-                    "neg_construction": {
-                        "mode": mode,
-                        "random": {"n_negatives_per_positive": 5},
+                    "deformed_negative_pairs": {
+                        "n_copies_per_positive": n_copies_per_positive,
                     },
                 },
             }
@@ -294,23 +291,20 @@ def test_p_joint_recovers_training_posterior_from_pmi_and_training_prior():
 
 
 @pytest.mark.parametrize(
-    ("cfg", "expected_negatives"),
-    [
-        (_negative_sampling_cfg("random"), 5),
-        (_negative_sampling_cfg("derange"), 1),
-        (_negative_sampling_cfg("all", group_size=6), 5),
-        (_negative_sampling_cfg("all", group_size=-1, micro_batch_size=8), 7),
-    ],
+    ("micro_batch_size", "expected_negatives"),
+    [(2, 1), (8, 7), (32, 31)],
 )
-def test_infer_negatives_per_positive(cfg, expected_negatives):
-    assert infer_negatives_per_positive(cfg) == expected_negatives
+def test_infer_negatives_per_positive(micro_batch_size, expected_negatives):
+    assert (
+        infer_negatives_per_positive(_negative_sampling_cfg(micro_batch_size))
+        == expected_negatives
+    )
 
 
 def test_infer_negatives_per_positive_includes_direct_deformed_negatives():
-    cfg = _negative_sampling_cfg("all", group_size=6)
-    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 2
+    cfg = _negative_sampling_cfg(micro_batch_size=8, n_copies_per_positive=2)
 
-    assert infer_negatives_per_positive(cfg) == 7
+    assert infer_negatives_per_positive(cfg) == 9
 
 
 def test_center_embedding_is_byte_identical_under_different_outer_padding():

@@ -91,25 +91,30 @@ class SpacingAwareBatchSampler(Sampler):
         self,
         geometries,
         spacing_mode,
-        const_spacing,
-        discrete_spacings,
-        continuous_spacing_min,
-        continuous_spacing_max,
-        continuous_isotropic,
-        continuous_distribution,
-        patch_size,
-        patch_count,
-        target_patch_count,
-        generator,
+        discrete_spacings=None,
+        const_spacing=(1.0, 1.0, 1.0),
+        continuous_spacing_min=(1.0, 1.0, 1.0),
+        continuous_spacing_max=(1.0, 1.0, 1.0),
+        continuous_isotropic=True,
+        continuous_distribution="uniform",
+        patch_size=None,
+        patch_count=None,
+        target_patch_count=None,
+        generator=None,
+        spacing_schedule="random",
     ):
-        """plan variable source batches that always fill one patch group."""
+        """plan variable source batches that always fill one microbatch.
+
+        spacing_schedule draws each planned batch spacing randomly ("random")
+        or cycles through the discrete spacings in order ("round_robin").
+        """
         self.geometries = list(geometries)
         self.spacing_mode = str(spacing_mode)
-        self.const_spacing = tuple(float(value) for value in const_spacing)
         self.discrete_spacings = [
             tuple(float(value) for value in spacing)
-            for spacing in discrete_spacings
+            for spacing in (discrete_spacings or [])
         ]
+        self.const_spacing = tuple(float(value) for value in const_spacing)
         self.continuous_spacing_min = torch.as_tensor(
             continuous_spacing_min,
             dtype=torch.float64,
@@ -124,6 +129,7 @@ class SpacingAwareBatchSampler(Sampler):
         self.patch_count = int(patch_count)
         self.target_patch_count = int(target_patch_count)
         self.generator = generator
+        self.spacing_schedule = str(spacing_schedule)
         self.plan = None
         self.plan_consumed = False
         self.geometry_keys = [
@@ -139,6 +145,9 @@ class SpacingAwareBatchSampler(Sampler):
         assert self.spacing_mode in ["original", "const", "disc", "cont"], (
             f"unsupported spacing-aware batching mode {self.spacing_mode}"
         )
+        assert self.spacing_schedule in ["random", "round_robin"], (
+            f"unsupported spacing schedule {self.spacing_schedule}"
+        )
         assert len(self.patch_size) == 3, "spacing-aware batching expects 3D patches"
         assert len(self.const_spacing) == 3, "constant spacing must have three values"
         assert self.continuous_spacing_min.shape == (3,), (
@@ -147,13 +156,18 @@ class SpacingAwareBatchSampler(Sampler):
         assert self.continuous_spacing_max.shape == (3,), (
             "continuous spacing maximum must have three values"
         )
+        if self.spacing_schedule == "round_robin":
+            assert self.spacing_mode == "disc", (
+                "round-robin scheduling cycles through the discrete spacings"
+            )
         if self.spacing_mode == "disc":
             assert self.discrete_spacings, "discrete spacing choices must not be empty"
             assert all(len(spacing) == 3 for spacing in self.discrete_spacings), (
                 "each discrete spacing must have three values"
             )
         assert self.patch_count < self.target_patch_count, (
-            "spacing-aware batching requires at least two source volumes per group"
+            "spacing-aware batching requires at least two source volumes per "
+            "microbatch"
         )
         assert self.continuous_distribution in ["uniform", "log_uniform"], (
             f"unsupported spacing distribution {self.continuous_distribution}"
@@ -209,19 +223,29 @@ class SpacingAwareBatchSampler(Sampler):
             values = torch.exp(values)
         return tuple(float(value) for value in values.tolist())
 
+    def _next_batch_spacing(self, batch_index):
+        if self.spacing_mode == "original":
+            return None
+        if self.spacing_schedule == "round_robin":
+            return self.discrete_spacings[
+                batch_index % len(self.discrete_spacings)
+            ]
+        return self._sample_spacing()
+
     def _build_plan(self):
-        order = torch.randperm(
-            len(self.geometries),
-            generator=self.generator,
-        ).tolist()
+        if self.spacing_schedule == "round_robin":
+            order = list(range(len(self.geometries)))
+        else:
+            order = torch.randperm(
+                len(self.geometries),
+                generator=self.generator,
+            ).tolist()
         batches = []
         position = 0
+        batch_index = 0
         while position < len(order):
-            batch_spacing = (
-                None
-                if self.spacing_mode == "original"
-                else self._sample_spacing()
-            )
+            batch_spacing = self._next_batch_spacing(batch_index)
+            batch_index += 1
             batch = []
             available_patches = 0
             capacity_cache = (
