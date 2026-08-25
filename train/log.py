@@ -132,14 +132,13 @@ def _mask_info(batch, idx, key):
 
 
 def _pair_type(label, idx_1, idx_2):
-    """name the pair from its training label and construction path."""
-    assert label in (0.0, 1.0), f"Expected binary pair label, got {label}"
+    """name a cell in the pair target matrix."""
+    assert 0.0 <= label <= 1.0, f"Expected pair label in [0, 1], got {label}"
+    if 0.0 < label < 1.0:
+        return "mixed"
     if label == 1.0:
-        assert idx_1 == idx_2, "positive pairs must use matching batch indices"
-        return "positive"
-    if idx_1 == idx_2:
-        return "deformed_negative"
-    return "negative"
+        return "positive" if idx_1 == idx_2 else "mixed"
+    return "mixed" if idx_1 == idx_2 else "negative"
 
 
 def log_batch_viz(
@@ -153,7 +152,6 @@ def log_batch_viz(
     local_dir,
 ):
     c1_batch = batch["c1"].detach().cpu()
-    c2_batch = batch["c2"].detach().cpu()
     ids = batch["id"].detach().cpu() if "id" in batch else None
     spacing = batch["spacing"].detach().cpu() if "spacing" in batch else None
     variants = batch["variant"]
@@ -162,19 +160,20 @@ def log_batch_viz(
 
     indices_1 = samplewise_info["indices_1"].detach().cpu()
     indices_2 = samplewise_info["indices_2"].detach().cpu()
+    pair_c2 = samplewise_info["pair_c2"].detach().cpu()
     metrics = samplewise_info["metrics"]
     n_pairs = int(indices_1.shape[0])
+    assert pair_c2.shape[0] == n_pairs
     batch_size = int(c1_batch.shape[0])
-    assert n_pairs > batch_size, "Expected pair tensor to contain positive and negative samples"
+    assert n_pairs == batch_size**2, "Expected a flattened B by B pair matrix"
 
     if max_samples is None or max_samples <= 0:
         pair_indices = list(range(n_pairs))
     else:
-        n_examples = min(int(max_samples), batch_size)
-        n_negative_examples = min(int(max_samples), n_pairs - batch_size)
-        pair_indices = list(range(n_examples)) + list(
-            range(batch_size, batch_size + n_negative_examples)
-        )
+        positive_pair_indices = torch.where(indices_1 == indices_2)[0]
+        negative_pair_indices = torch.where(indices_1 != indices_2)[0]
+        pair_indices = positive_pair_indices[:max_samples].tolist()
+        pair_indices += negative_pair_indices[:max_samples].tolist()
 
     metric_keys = sorted(metrics.keys())
 
@@ -257,7 +256,7 @@ def log_batch_viz(
 
         fig = _build_pair_figure(
             c1_batch[idx_1],
-            c2_batch[idx_2],
+            pair_c2[pair_idx],
             row_idx,
             pair_type,
             volume_1_deformed,

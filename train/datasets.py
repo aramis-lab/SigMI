@@ -7,19 +7,18 @@ from omegaconf import OmegaConf
 
 from data.dataset import get_persistent_dataset
 from data.batch_transform import (
+    AddDerangementPartnerIndicesB,
+    ApplySampleTransformsB,
     BatchTransformCompose,
-    BatchTransformDataset,
     SpacingBatchTransformDataset,
 )
 from train.data_transforms import (
-    AddDeformedNegativeCopiesB,
     AdjacentPatchesB,
-    RandAugmentedJointd,
-    RandDeformedNegativePaird,
     RandomNonOverlappingPatchesB,
     MicroBatchPatchesB,
     RequestedSpacingB,
     OriginalSpacingB,
+    MixupB,
 )
 from train.ellipsoidal_masks import RandomEllipsoidalMaskingd
 
@@ -44,67 +43,6 @@ def _get_patch_transform(cfg, image_keys, count):
     )
 
 
-def _get_deformation_augmentation_transform(aug_cfg, image_keys):
-    affine_cfg = aug_cfg.affine
-    return RandAugmentedJointd(
-        keys=image_keys,
-        alpha=aug_cfg.deform_schedule.alpha,
-        sigma_min=aug_cfg.deform_schedule.sigma_min,
-        sigma_max=aug_cfg.deform_schedule.sigma_max,
-        schedule=aug_cfg.deform_schedule.shape,
-        affine_enabled=affine_cfg.enabled,
-        rotation_enabled=affine_cfg.rotation.enabled,
-        rotation_sigma_multiplier=affine_cfg.rotation.sigma_multiplier,
-        scaling_enabled=affine_cfg.scaling.enabled,
-        scaling_sigma_multiplier=affine_cfg.scaling.sigma_multiplier,
-        shear_enabled=affine_cfg.shear.enabled,
-        shear_sigma_multiplier=affine_cfg.shear.sigma_multiplier,
-        translation_enabled=affine_cfg.translation.enabled,
-        translation_sigma_multiplier=affine_cfg.translation.sigma_multiplier,
-        non_linear_enabled=aug_cfg.non_linear.enabled,
-        non_linear_sigma_multiplier=aug_cfg.non_linear.sigma_multiplier,
-        control_grid_shape=OmegaConf.to_container(
-            aug_cfg.non_linear.n_control_points,
-            resolve=True,
-        ),
-        overlap_threshold=aug_cfg.overlap_check.threshold,
-        overlap_grid_stride=aug_cfg.overlap_check.grid_stride,
-        max_resample_attempts=aug_cfg.overlap_check.max_attempts,
-        mode=aug_cfg.mode,
-        padding_mode=aug_cfg.padding_mode,
-        lazy=True,
-    )
-
-
-def _get_deformed_negative_transform(cfg, image_keys):
-    aug_cfg = cfg.data_pipeline.deformed_negative_pairs
-    affine_cfg = aug_cfg.affine
-    return RandDeformedNegativePaird(
-        keys=image_keys,
-        sigma_min=aug_cfg.deform_schedule.sigma_min,
-        sigma_max=aug_cfg.deform_schedule.sigma_max,
-        schedule=aug_cfg.deform_schedule.shape,
-        affine_enabled=affine_cfg.enabled,
-        rotation_enabled=affine_cfg.rotation.enabled,
-        rotation_sigma_multiplier=affine_cfg.rotation.sigma_multiplier,
-        scaling_enabled=affine_cfg.scaling.enabled,
-        scaling_sigma_multiplier=affine_cfg.scaling.sigma_multiplier,
-        shear_enabled=affine_cfg.shear.enabled,
-        shear_sigma_multiplier=affine_cfg.shear.sigma_multiplier,
-        translation_enabled=affine_cfg.translation.enabled,
-        translation_sigma_multiplier=affine_cfg.translation.sigma_multiplier,
-        non_linear_enabled=aug_cfg.non_linear.enabled,
-        non_linear_sigma_multiplier=aug_cfg.non_linear.sigma_multiplier,
-        control_grid_shape=OmegaConf.to_container(
-            aug_cfg.non_linear.n_control_points,
-            resolve=True,
-        ),
-        mode=aug_cfg.mode,
-        padding_mode=aug_cfg.padding_mode,
-        lazy=True,
-    )
-
-
 def _train_non_spatial_aug_transforms(cfg, image_keys):
     """
     build image-only training augs with shared or per-image random draws.
@@ -117,62 +55,61 @@ def _train_non_spatial_aug_transforms(cfg, image_keys):
     else:
         raise ValueError(f"Unsupported non-spatial aug sampling mode: {sampling_mode}")
 
-    transforms = []
-    for keys in aug_key_groups:
-        transforms.extend(
-            [
-                mT.RandGaussianNoised(
-                    keys=keys,
-                    prob=cfg.data_pipeline.train_aug.gaussian_noise.prob,
-                    mean=cfg.data_pipeline.train_aug.gaussian_noise.mean,
-                    std=cfg.data_pipeline.train_aug.gaussian_noise.std,
-                    sample_std=(
-                        cfg.data_pipeline.train_aug.gaussian_noise.sample_std
-                    ),
+    return [
+        transform
+        for keys in aug_key_groups
+        for transform in (
+            mT.RandGaussianNoised(
+                keys=keys,
+                prob=cfg.data_pipeline.train_aug.gaussian_noise.prob,
+                mean=cfg.data_pipeline.train_aug.gaussian_noise.mean,
+                std=cfg.data_pipeline.train_aug.gaussian_noise.std,
+                sample_std=(
+                    cfg.data_pipeline.train_aug.gaussian_noise.sample_std
                 ),
-                mT.RandAdjustContrastd(
-                    keys=keys,
-                    prob=cfg.data_pipeline.train_aug.adjust_contrast.prob,
-                    gamma=OmegaConf.to_container(
-                        cfg.data_pipeline.train_aug.adjust_contrast.gamma,
-                        resolve=True,
-                    ),
-                    invert_image=(
-                        cfg.data_pipeline.train_aug.adjust_contrast.invert_image
-                    ),
-                    retain_stats=(
-                        cfg.data_pipeline.train_aug.adjust_contrast.retain_stats
-                    ),
+            ),
+            mT.RandAdjustContrastd(
+                keys=keys,
+                prob=cfg.data_pipeline.train_aug.adjust_contrast.prob,
+                gamma=OmegaConf.to_container(
+                    cfg.data_pipeline.train_aug.adjust_contrast.gamma,
+                    resolve=True,
                 ),
-                mT.RandGaussianSmoothd(
-                    keys=keys,
-                    prob=cfg.data_pipeline.train_aug.gaussian_smooth.prob,
-                    sigma_x=OmegaConf.to_container(
-                        cfg.data_pipeline.train_aug.gaussian_smooth.sigma_x,
-                        resolve=True,
-                    ),
-                    sigma_y=OmegaConf.to_container(
-                        cfg.data_pipeline.train_aug.gaussian_smooth.sigma_y,
-                        resolve=True,
-                    ),
-                    sigma_z=OmegaConf.to_container(
-                        cfg.data_pipeline.train_aug.gaussian_smooth.sigma_z,
-                        resolve=True,
-                    ),
-                    approx=cfg.data_pipeline.train_aug.gaussian_smooth.approx,
+                invert_image=(
+                    cfg.data_pipeline.train_aug.adjust_contrast.invert_image
                 ),
-                mT.RandBiasFieldd(
-                    keys=keys,
-                    prob=cfg.data_pipeline.train_aug.bias_field.prob,
-                    degree=cfg.data_pipeline.train_aug.bias_field.degree,
-                    coeff_range=OmegaConf.to_container(
-                        cfg.data_pipeline.train_aug.bias_field.coeff_range,
-                        resolve=True,
-                    ),
+                retain_stats=(
+                    cfg.data_pipeline.train_aug.adjust_contrast.retain_stats
                 ),
-            ]
+            ),
+            mT.RandGaussianSmoothd(
+                keys=keys,
+                prob=cfg.data_pipeline.train_aug.gaussian_smooth.prob,
+                sigma_x=OmegaConf.to_container(
+                    cfg.data_pipeline.train_aug.gaussian_smooth.sigma_x,
+                    resolve=True,
+                ),
+                sigma_y=OmegaConf.to_container(
+                    cfg.data_pipeline.train_aug.gaussian_smooth.sigma_y,
+                    resolve=True,
+                ),
+                sigma_z=OmegaConf.to_container(
+                    cfg.data_pipeline.train_aug.gaussian_smooth.sigma_z,
+                    resolve=True,
+                ),
+                approx=cfg.data_pipeline.train_aug.gaussian_smooth.approx,
+            ),
+            mT.RandBiasFieldd(
+                keys=keys,
+                prob=cfg.data_pipeline.train_aug.bias_field.prob,
+                degree=cfg.data_pipeline.train_aug.bias_field.degree,
+                coeff_range=OmegaConf.to_container(
+                    cfg.data_pipeline.train_aug.bias_field.coeff_range,
+                    resolve=True,
+                ),
+            ),
         )
-    return transforms
+    ]
 
 
 def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
@@ -189,27 +126,6 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
     patch_count = cfg.data_pipeline.patching.count
     assert patch_count < cfg.micro_batch_size, (
         "training requires at least two source volumes per microbatch"
-    )
-
-    # direct deformed negatives
-    deformed_negative_cfg = cfg.data_pipeline.deformed_negative_pairs
-    n_deformed_negative_copies = (
-        deformed_negative_cfg.n_copies_per_positive
-    )
-    deform_cfg = cfg.data_pipeline.deformation_augmentation_joint
-    if n_deformed_negative_copies > 0:
-        assert not (
-            deform_cfg.affine.enabled or deform_cfg.non_linear.enabled
-        ), (
-            "deformation_augmentation_joint must be disabled when "
-            "deformed_negative_pairs.n_copies_per_positive > 0"
-        )
-        assert (
-            deformed_negative_cfg.affine.enabled
-            or deformed_negative_cfg.non_linear.enabled
-        ), "deformed negative pairs require affine or non-linear deformation"
-    add_deformed_negative_copies = AddDeformedNegativeCopiesB(
-        n_copies_per_positive=n_deformed_negative_copies,
     )
 
     spacing_cfg = cfg.data_pipeline.spacing.train
@@ -233,17 +149,12 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
         target_micro_batch_size=cfg.micro_batch_size,
     )
 
-    batch = [
-        spacing,
-        patching,
-        add_deformed_negative_copies,
-    ]
-
-    post = [
+    sample_transforms = [
         mT.ResizeWithPadOrCropd(
             keys=image_keys,
             spatial_size=OmegaConf.to_container(
-                cfg.data_pipeline.patch_size, resolve=True
+                cfg.data_pipeline.patch_size,
+                resolve=True,
             ),
             mode=cfg.data_pipeline.padding.patch_mode,
             constant_values=cfg.data_pipeline.padding.patch_value,
@@ -277,94 +188,103 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
             keys=image_keys,
             prob=cfg.data_pipeline.train_aug.affine.prob,
             rotate_range=OmegaConf.to_container(
-                cfg.data_pipeline.train_aug.affine.rotate_range, resolve=True
+                cfg.data_pipeline.train_aug.affine.rotate_range,
+                resolve=True,
             ),
             shear_range=OmegaConf.to_container(
-                cfg.data_pipeline.train_aug.affine.shear_range, resolve=True
+                cfg.data_pipeline.train_aug.affine.shear_range,
+                resolve=True,
             ),
             translate_range=OmegaConf.to_container(
-                cfg.data_pipeline.train_aug.affine.translate_range, resolve=True
+                cfg.data_pipeline.train_aug.affine.translate_range,
+                resolve=True,
             ),
             scale_range=OmegaConf.to_container(
-                cfg.data_pipeline.train_aug.affine.scale_range, resolve=True
+                cfg.data_pipeline.train_aug.affine.scale_range,
+                resolve=True,
             ),
             mode=cfg.data_pipeline.train_aug.affine.mode,
             padding_mode=cfg.data_pipeline.train_aug.affine.padding_mode,
             lazy=True,
         ),
+        mT.EnsureTyped(image_keys, track_meta=False),
+        *_train_non_spatial_aug_transforms(cfg, image_keys),
     ]
-    if deform_cfg.affine.enabled or deform_cfg.non_linear.enabled:
-        post.append(
-            _get_deformation_augmentation_transform(
-                deform_cfg,
-                image_keys,
-            )
-        )
-    if n_deformed_negative_copies > 0:
-        post.append(_get_deformed_negative_transform(cfg, image_keys))
-    post.extend(
+
+    partner_index_key = "mixup_partner_index"
+    mixup_transform = MixupB(
+        keys=[image_keys[1]],
+        alpha_key="mixup_alpha",
+        partner_index_key=partner_index_key,
+        enabled=cfg.mixup.enabled,
+        distribution=cfg.mixup.distribution,
+        alpha_min=cfg.mixup.alpha_min,
+        alpha_max=cfg.mixup.alpha_max,
+    )
+    batch_transform = BatchTransformCompose(
         [
-            mT.EnsureTyped(image_keys, track_meta=False),
-            *_train_non_spatial_aug_transforms(cfg, image_keys),
+            spacing,
+            patching,
+            *(
+                [
+                    AddDerangementPartnerIndicesB(
+                        group_key="id",
+                        partner_index_key=partner_index_key,
+                    )
+                ]
+                if cfg.mixup.enabled
+                else []
+            ),
+            ApplySampleTransformsB(sample_transforms),
+            mixup_transform,
         ]
     )
+
     mask_cfg = cfg.data_pipeline.train_aug.masking
-    post.append(
-        RandomEllipsoidalMaskingd(
-            keys=image_keys,
-            spatial_shape=OmegaConf.to_container(
-                cfg.data_pipeline.patch_size,
-                resolve=True,
-            ),
-            prob=mask_cfg.prob,
-            same_mask_probability=(
-                mask_cfg.scenario_probabilities.same_both
-            ),
-            one_sided_mask_probability=(
-                mask_cfg.scenario_probabilities.one
-            ),
-            different_masks_probability=(
-                mask_cfg.scenario_probabilities.different_both
-            ),
-            fill_value=mask_cfg.fill_value,
-            minimum_intersection_fraction=(
-                mask_cfg.minimum_intersection_fraction
-            ),
-            max_resample_attempts=mask_cfg.max_resample_attempts,
-            anchor_scale_min=mask_cfg.anchor.scale_min,
-            anchor_scale_max=mask_cfg.anchor.scale_max,
-            anchor_scale_power=mask_cfg.anchor.scale_power,
-            anchor_radius_coupling=mask_cfg.anchor.radius_coupling,
-            normal_radius_min=mask_cfg.radii.normal_min,
-            normal_radius_max=mask_cfg.radii.normal_max,
-            tangent_radius_min=mask_cfg.radii.tangent_min,
-            tangent_radius_max=mask_cfg.radii.tangent_max,
-            radius_power=mask_cfg.radii.power,
-            deformation_amplitude_min=(
-                mask_cfg.nonlinear_deformation.amplitude_min
-            ),
-            deformation_amplitude_max=(
-                mask_cfg.nonlinear_deformation.amplitude_max
-            ),
-            deformation_amplitude_power=(
-                mask_cfg.nonlinear_deformation.amplitude_power
-            ),
-        )
+    masking_transform = RandomEllipsoidalMaskingd(
+        keys=image_keys,
+        spatial_shape=OmegaConf.to_container(
+            cfg.data_pipeline.patch_size,
+            resolve=True,
+        ),
+        prob=mask_cfg.prob,
+        same_mask_probability=mask_cfg.scenario_probabilities.same_both,
+        one_sided_mask_probability=mask_cfg.scenario_probabilities.one,
+        different_masks_probability=(
+            mask_cfg.scenario_probabilities.different_both
+        ),
+        fill_value=mask_cfg.fill_value,
+        minimum_intersection_fraction=mask_cfg.minimum_intersection_fraction,
+        max_resample_attempts=mask_cfg.max_resample_attempts,
+        anchor_scale_min=mask_cfg.anchor.scale_min,
+        anchor_scale_max=mask_cfg.anchor.scale_max,
+        anchor_scale_power=mask_cfg.anchor.scale_power,
+        anchor_radius_coupling=mask_cfg.anchor.radius_coupling,
+        normal_radius_min=mask_cfg.radii.normal_min,
+        normal_radius_max=mask_cfg.radii.normal_max,
+        tangent_radius_min=mask_cfg.radii.tangent_min,
+        tangent_radius_max=mask_cfg.radii.tangent_max,
+        radius_power=mask_cfg.radii.power,
+        deformation_amplitude_min=(
+            mask_cfg.nonlinear_deformation.amplitude_min
+        ),
+        deformation_amplitude_max=(
+            mask_cfg.nonlinear_deformation.amplitude_max
+        ),
+        deformation_amplitude_power=(
+            mask_cfg.nonlinear_deformation.amplitude_power
+        ),
     )
 
-    dataset_kwargs = {
-        "base_dataset": base_ds,
-        "pre_transform": None,
-        "batch_transform": BatchTransformCompose(batch),
-        "post_transform": mT.Compose(post, lazy=None),
-        "scipy_lazy": cfg.data.backend.scipy_lazy,
-        "resolve_io": cfg.data.backend.resolve_io,
-    }
-    train_ds = SpacingBatchTransformDataset(
-        **dataset_kwargs,
+    return SpacingBatchTransformDataset(
+        base_dataset=base_ds,
+        pre_transform=None,
+        batch_transform=batch_transform,
+        post_transform=masking_transform,
+        scipy_lazy=cfg.data.backend.scipy_lazy,
+        resolve_io=cfg.data.backend.resolve_io,
         spacing_request_key="requested_spacing",
     )
-    return train_ds
 
 
 def val_pixdim_choices(cfg):
@@ -411,31 +331,34 @@ def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
         ),
         target_micro_batch_size=cfg.val_micro_batch_size,
     )
-    batch = [
-        spacing,
-        patching,
-    ]
-
-    post = [
-        mT.ResizeWithPadOrCropd(
-            keys=image_keys,
-            spatial_size=OmegaConf.to_container(
-                cfg.data_pipeline.patch_size, resolve=True
-            ),
-            mode=cfg.data_pipeline.padding.patch_mode,
-            constant_values=cfg.data_pipeline.padding.patch_value,
-            lazy=True,
-        ),
-        mT.EnsureTyped(image_keys, track_meta=False),
-    ]
-
-    val_ds = SpacingBatchTransformDataset(
+    return SpacingBatchTransformDataset(
         base_dataset=base_ds,
         pre_transform=None,
-        batch_transform=BatchTransformCompose(batch),
-        post_transform=mT.Compose(post, lazy=None),
+        batch_transform=BatchTransformCompose(
+            [
+                spacing,
+                patching,
+                ApplySampleTransformsB(
+                    [
+                        mT.ResizeWithPadOrCropd(
+                            keys=image_keys,
+                            spatial_size=OmegaConf.to_container(
+                                cfg.data_pipeline.patch_size,
+                                resolve=True,
+                            ),
+                            mode=cfg.data_pipeline.padding.patch_mode,
+                            constant_values=(
+                                cfg.data_pipeline.padding.patch_value
+                            ),
+                            lazy=True,
+                        ),
+                        mT.EnsureTyped(image_keys, track_meta=False),
+                    ]
+                ),
+            ]
+        ),
+        post_transform=None,
         scipy_lazy=cfg.data.backend.scipy_lazy,
         resolve_io=cfg.data.backend.resolve_io,
         spacing_request_key="requested_spacing",
     )
-    return val_ds

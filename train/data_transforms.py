@@ -5,8 +5,6 @@ import numpy as np
 import torch
 from monai.data import MetaTensor
 from monai.transforms import (
-    Affine,
-    AffineGrid,
     Affined,
     Spacingd,
     MapTransform,
@@ -17,9 +15,7 @@ from monai.transforms import (
 from monai.utils.enums import PatchKeys
 from monai_npy.nonlinear import (
     BSplineFreeFormDeformationd,
-    evaluate_bspline_displacement,
 )
-
 
 def _copy_patch_sample(sample):
     """
@@ -52,58 +48,12 @@ class OneSidedDeformationParams:
     control_points: np.ndarray
 
 
-@dataclass
-class OverlapCheckedDeformation:
-    params: OneSidedDeformationParams
-    overlap: float
-
-
 def _as_control_grid_shape(value):
     if isinstance(value, int):
         return (int(value), int(value), int(value))
     values = tuple(int(v) for v in value)
     assert len(values) == 3, f"n_control_points must have three values, got {values}"
     return values
-
-
-def _sampled_grid(spatial_shape, stride):
-    axes = []
-    for axis_size in spatial_shape:
-        if axis_size == 1:
-            axes.append(np.zeros(1, dtype=np.float32))
-            continue
-        n_intervals = int(np.ceil((axis_size - 1) / stride))
-        axes.append(
-            np.linspace(
-                0.0,
-                axis_size - 1,
-                n_intervals + 1,
-                dtype=np.float32,
-            )
-        )
-    coords = np.stack(np.meshgrid(*axes, indexing="ij"), axis=0)
-    return coords.reshape(3, -1)
-
-
-def _monai_affine_matrix(spatial_shape, params):
-    """build the exact centered pull affine used by monai."""
-    affine_grid = AffineGrid(
-        rotate_params=params.rotate,
-        shear_params=params.shear,
-        translate_params=params.translate,
-        scale_params=params.scale,
-        lazy=True,
-    )
-    _, affine = affine_grid(spatial_size=spatial_shape, lazy=True)
-    return np.asarray(
-        Affine.compute_w_affine(
-            spatial_rank=3,
-            mat=affine,
-            img_size=spatial_shape,
-            sp_size=spatial_shape,
-        ),
-        dtype=np.float32,
-    )
 
 
 class RandOneSidedPairDeformationd(
@@ -324,183 +274,104 @@ class RandOneSidedPairDeformationd(
         return self._apply_with_metadata(d, params, lazy=lazy)
 
 
-class RandAugmentedJointd(RandOneSidedPairDeformationd):
+def _sample_mixup_alphas(
+    random_state,
+    distribution,
+    alpha_min,
+    alpha_max,
+    size,
+):
+    """sample actual-positive coefficients from the configured distribution."""
+    if distribution == "uniform":
+        return random_state.uniform(alpha_min, alpha_max, size=size).astype(
+            np.float32
+        )
+    if distribution == "log_uniform":
+        assert alpha_max < 1.0, (
+            "log-uniform mixup requires alpha_max < 1 because the partner "
+            "coefficient 1-alpha must be positive"
+        )
+        unit_samples = random_state.uniform(0.0, 1.0, size=size)
+        partner_min = 1.0 - alpha_max
+        partner_max = 1.0 - alpha_min
+        partner_coefficients = (
+            partner_min * (partner_max / partner_min) ** unit_samples
+        )
+        return (1.0 - partner_coefficients).astype(np.float32)
+    raise ValueError(f"unsupported mixup alpha distribution {distribution}")
+
+
+class MixupB(RandomizableTransform):
+    """blend each sample with its indexed partner after materialization."""
+
     def __init__(
         self,
-        *,
-        alpha,
-        overlap_threshold,
-        overlap_grid_stride,
-        max_resample_attempts,
-        **deformation_kwargs,
+        keys,
+        alpha_key,
+        partner_index_key,
+        enabled,
+        distribution,
+        alpha_min,
+        alpha_max,
     ):
-        """
-        add optional zero deformation and overlap-qualified retries.
-        retries keep the sampled sigma and deformed side fixed.
-        """
-        super().__init__(**deformation_kwargs)
-        self.alpha = float(alpha)
-        self.overlap_threshold = float(overlap_threshold)
-        self.overlap_grid_stride = int(overlap_grid_stride)
-        self.max_resample_attempts = int(max_resample_attempts)
-
-        assert 0.0 <= self.alpha <= 1.0, (
-            f"alpha must be in [0, 1], got {self.alpha}"
-        )
-        assert 0.0 <= self.overlap_threshold <= 1.0, (
-            f"overlap_threshold must be in [0, 1], got {self.overlap_threshold}"
-        )
-        assert self.overlap_grid_stride >= 1, "overlap_grid_stride must be >= 1"
-        assert self.max_resample_attempts >= 1, (
-            "max_resample_attempts must be >= 1"
-        )
-
-    def _sample_sigma(self):
-        if self.R.rand() < self.alpha:
-            return 0.0
-        return super()._sample_sigma()
-
-    def sample_deformation_attempts(self, spatial_shape):
-        sigma = self._sample_sigma()
-        key_idx = int(self.R.randint(len(self.keys)))
-        attempts = []
-        for _ in range(self.max_resample_attempts):
-            params = self._sample_one_params(
-                sigma=sigma,
-                key_idx=key_idx,
+        RandomizableTransform.__init__(self, prob=1.0)
+        self.keys = tuple(keys)
+        self.alpha_key = alpha_key
+        self.partner_index_key = partner_index_key
+        self.enabled = bool(enabled)
+        self.distribution = str(distribution)
+        self.alpha_min = float(alpha_min)
+        self.alpha_max = float(alpha_max)
+        assert 0.0 <= self.alpha_min <= self.alpha_max <= 1.0
+        assert self.distribution in ["uniform", "log_uniform"]
+        if self.distribution == "log_uniform":
+            assert self.alpha_max < 1.0, (
+                "log-uniform mixup requires alpha_max < 1 because the partner "
+                "coefficient 1-alpha must be positive"
             )
-            attempt = OverlapCheckedDeformation(
-                params=params,
-                overlap=self.deformation_overlap(
-                    spatial_shape=spatial_shape,
-                    params=params,
-                ),
-            )
-            attempts.append(attempt)
-            if attempt.overlap >= self.overlap_threshold:
-                return attempt, attempts, False
-        return None, attempts, True
-
-    def deformation_overlap(self, spatial_shape, params):
-        coords = _sampled_grid(
-            spatial_shape=spatial_shape,
-            stride=self.overlap_grid_stride,
-        )
-        if params.apply_non_linear:
-            displacement = evaluate_bspline_displacement(
-                control_points=params.control_points,
-                spatial_shape=spatial_shape,
-                coords=coords,
-            )
-        else:
-            displacement = np.zeros_like(coords)
-        deformed = coords + displacement
-        if params.apply_linear:
-            affine = _monai_affine_matrix(
-                spatial_shape=spatial_shape,
-                params=params,
-            )
-            homogeneous = np.concatenate(
-                [deformed, np.ones((1, deformed.shape[1]), dtype=np.float32)],
-                axis=0,
-            )
-            deformed = (affine @ homogeneous)[:3]
-
-        upper = (
-            np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1) - 1.0
-        )
-        inside = np.logical_and(deformed >= 0.0, deformed <= upper).all(axis=0)
-        return float(inside.mean())
-
-    def __call__(self, data, lazy=None):
-        d = dict(data)
-        spatial_shape = self._spatial_shape(d)
-        attempt, tried_attempts, failed = self.sample_deformation_attempts(
-            spatial_shape
-        )
-        tried_overlaps = [attempt.overlap for attempt in tried_attempts]
-        n_attempts = len(tried_attempts)
-        mean_tried_overlap = float(np.mean(tried_overlaps))
-        if attempt is None:
-            d["deform_sigma"] = torch.as_tensor(0.0, dtype=torch.float32)
-            d["deform_key_idx"] = torch.as_tensor(-1, dtype=torch.long)
-            d["deform_overlap"] = torch.as_tensor(0.0, dtype=torch.float32)
-            d["deform_n_attempts"] = torch.as_tensor(n_attempts, dtype=torch.float32)
-            d["deform_failed"] = torch.as_tensor(1.0, dtype=torch.float32)
-            d["deform_mean_tried_overlap"] = torch.as_tensor(
-                mean_tried_overlap,
-                dtype=torch.float32,
-            )
-            return d
-
-        params = attempt.params
-        d = self._apply_with_metadata(d, params, lazy=lazy)
-        d["deform_overlap"] = torch.as_tensor(attempt.overlap, dtype=torch.float32)
-        d["deform_n_attempts"] = torch.as_tensor(n_attempts, dtype=torch.float32)
-        d["deform_failed"] = torch.as_tensor(float(failed), dtype=torch.float32)
-        d["deform_mean_tried_overlap"] = torch.as_tensor(
-            mean_tried_overlap,
-            dtype=torch.float32,
-        )
-        return d
-
-
-class AddDeformedNegativeCopiesB:
-    def __init__(
-        self,
-        n_copies_per_positive,
-        pair_label_key="is_positive_pair",
-    ):
-        """
-        append tagged copies of every positive pair in a batch.
-        originals stay first so their precomputed negative indices remain valid.
-        """
-        self.n_copies_per_positive = int(n_copies_per_positive)
-        self.pair_label_key = pair_label_key
-        assert self.n_copies_per_positive >= 0, (
-            "n_copies_per_positive must be >= 0"
-        )
 
     def __call__(self, batch_list):
-        originals = list(batch_list)
-        for sample in originals:
-            sample[self.pair_label_key] = True
+        batch_size = len(batch_list)
+        if self.enabled:
+            alphas = _sample_mixup_alphas(
+                random_state=self.R,
+                distribution=self.distribution,
+                alpha_min=self.alpha_min,
+                alpha_max=self.alpha_max,
+                size=batch_size,
+            )
+            partner_indices = [
+                int(sample[self.partner_index_key].item())
+                for sample in batch_list
+            ]
+        else:
+            alphas = np.ones(batch_size, dtype=np.float32)
+            partner_indices = list(range(batch_size))
 
-        copies = []
-        for sample in originals:
-            for _ in range(self.n_copies_per_positive):
-                copied = _copy_patch_sample(sample)
-                copied[self.pair_label_key] = False
-                copies.append(copied)
-        return originals + copies
-
-
-class RandDeformedNegativePaird(RandOneSidedPairDeformationd):
-    def __init__(
-        self,
-        *,
-        pair_label_key="is_positive_pair",
-        **deformation_kwargs,
-    ):
-        """
-        deform only tagged negative copies and require a nonzero deformation.
-        """
-        super().__init__(**deformation_kwargs)
-        self.pair_label_key = pair_label_key
-
-    def __call__(self, data, lazy=None):
-        is_positive_pair = bool(data[self.pair_label_key])
-        if is_positive_pair:
-            d = dict(data)
-            d["deform_sigma"] = torch.as_tensor(0.0, dtype=torch.float32)
-            d["deform_key_idx"] = torch.as_tensor(-1, dtype=torch.long)
-            return d
-
-        d = super().__call__(data, lazy=lazy)
-        assert d["deform_sigma"].item() > 0.0, (
-            "deformed negative pair sampling must produce a deformation"
-        )
-        return d
+        values = {
+            key: [sample[key] for sample in batch_list]
+            for key in self.keys
+        }
+        for index, sample in enumerate(batch_list):
+            alpha = float(alphas[index])
+            partner_index = partner_indices[index]
+            assert 0 <= partner_index < batch_size
+            for key in self.keys:
+                partner_value = values[key][partner_index]
+                assert sample[key].shape == partner_value.shape
+                sample[key] = (
+                    alpha * sample[key]
+                    + (1.0 - alpha) * partner_value
+                )
+            sample[self.alpha_key] = torch.as_tensor(
+                alpha,
+                dtype=torch.float32,
+            )
+            sample[self.partner_index_key] = torch.as_tensor(
+                partner_index,
+                dtype=torch.long,
+            )
+        return batch_list
 
 
 class _PatchSamplerB(RandomizableTransform, MapTransform, LazyTransform):

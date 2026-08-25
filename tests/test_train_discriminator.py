@@ -158,6 +158,16 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert "encoder" not in cfg.discriminator
     assert cfg.train.lr_scheduler.type == "cosine_annealing"
     assert cfg.train.lr_scheduler.kwargs.T_max == 100000
+    assert set(cfg.train.mixup) == {
+        "enabled",
+        "distribution",
+        "alpha_min",
+        "alpha_max",
+    }
+    assert cfg.train.mixup.enabled is False
+    assert cfg.train.mixup.distribution == "uniform"
+    assert cfg.train.mixup.alpha_min == pytest.approx(0.0)
+    assert cfg.train.mixup.alpha_max == pytest.approx(1.0)
     masking_cfg = cfg.train.data_pipeline.train_aug.masking
     assert masking_cfg.prob == pytest.approx(0.3)
     assert masking_cfg.scenario_probabilities.same_both == pytest.approx(0.0)
@@ -529,7 +539,6 @@ def test_default_config_has_one_fixed_siglip_training_path():
 
     assert "loss" not in cfg.train
     assert "grouping" not in cfg.train.data_pipeline
-    assert "neg_construction" not in cfg.train.data_pipeline
     assert cfg.train.micro_batch_size == 32
     assert cfg.train.val_micro_batch_size == 16
     assert cfg.train.effective_train_batch_size == 128
@@ -631,7 +640,6 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "+ablations/deformation_augmentation_joint=no_deformation",
                 f"+ablations/training_rough_ideas={ablation}",
                 "train.trainer_kwargs.max_steps=100000",
             ],
@@ -648,72 +656,7 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
     assert cfg.train.lr_scheduler.frequency == 1
     assert cfg.train.lr_scheduler.kwargs.T_max == 100000
     assert cfg.train.lr_scheduler.kwargs.eta_min == pytest.approx(1e-6)
-    assert cfg.train.data_pipeline.deformation_augmentation_joint.affine.enabled is False
-    assert (
-        cfg.train.data_pipeline.deformation_augmentation_joint.non_linear.enabled
-        is False
-    )
     assert cfg.train.extensive_validation.registration.dataset.n_samples == 10
-
-
-def test_deformed_negative_pair_defaults_target_local_nonlinear_deformations():
-    config_dir = Path(__file__).parents[1] / "config"
-    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=["run.name=test"],
-        )
-    OmegaConf.resolve(cfg)
-
-    negative_cfg = cfg.train.data_pipeline.deformed_negative_pairs
-    positive_cfg = cfg.train.data_pipeline.deformation_augmentation_joint
-    assert positive_cfg.affine.enabled is False
-    assert positive_cfg.non_linear.enabled is False
-    assert negative_cfg.n_copies_per_positive == 0
-    assert negative_cfg.affine.enabled is True
-    assert negative_cfg.non_linear.enabled is True
-    assert negative_cfg.deform_schedule.sigma_min == 0.01
-    assert negative_cfg.deform_schedule.sigma_max == 0.5
-    assert negative_cfg.deform_schedule.shape == "log_uniform"
-    assert "alpha" not in negative_cfg.deform_schedule
-    assert "overlap_check" not in negative_cfg
-    assert (
-        negative_cfg.affine.rotation.sigma_multiplier
-        == positive_cfg.affine.rotation.sigma_multiplier
-    )
-    assert (
-        negative_cfg.affine.scaling.sigma_multiplier
-        == positive_cfg.affine.scaling.sigma_multiplier
-    )
-    assert (
-        negative_cfg.affine.shear.sigma_multiplier
-        == positive_cfg.affine.shear.sigma_multiplier
-    )
-    assert (
-        negative_cfg.affine.translation.sigma_multiplier
-        == positive_cfg.affine.translation.sigma_multiplier
-    )
-    assert (
-        negative_cfg.non_linear.sigma_multiplier
-        > positive_cfg.non_linear.sigma_multiplier
-    )
-
-
-def test_affine_nonlinear_ablation_enables_joint_deformation():
-    config_dir = Path(__file__).parents[1] / "config"
-    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=[
-                "run.name=test",
-                "+ablations/deformation_augmentation_joint=affine_nonlinear",
-            ],
-        )
-    OmegaConf.resolve(cfg)
-
-    positive_cfg = cfg.train.data_pipeline.deformation_augmentation_joint
-    assert positive_cfg.affine.enabled is True
-    assert positive_cfg.non_linear.enabled is True
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,6 @@ import torch
 import monai.transforms as mT
 from lightning.fabric.utilities.data import sized_len
 from monai.data import MetaTensor
-from monai.transforms.lazy.utils import affine_from_pending
 from monai.utils import TraceKeys
 from monai_npy.nonlinear import BSplineFreeFormDeformationd
 from omegaconf import OmegaConf
@@ -37,6 +36,8 @@ from monai_npy.backend import ScipyLazyBackend
 from monai_npy.dataset import MemmappedPersistentDataset
 from tests.conftest import make_metatensor
 from data.batch_transform import (
+    AddDerangementPartnerIndicesB,
+    ApplySampleTransformsB,
     BatchTransformDataset,
     SpacingBatchIndex,
     SpacingBatchTransformDataset,
@@ -54,17 +55,15 @@ from eval.datasets import get_cbr_dataset, get_km_dataset
 from train.datasets import get_train_ds, get_val_ds
 from train.ellipsoidal_masks import RandomEllipsoidalMaskingd
 from train.data_transforms import (
-    AddDeformedNegativeCopiesB,
     AdjacentPatchesB,
     MicroBatchPatchesB,
     OriginalSpacingB,
     OneSidedDeformationParams,
     RandomNonOverlappingPatchesB,
     RequestedSpacingB,
-    RandAugmentedJointd,
-    RandDeformedNegativePaird,
     RandOneSidedPairDeformationd,
-    _sampled_grid,
+    MixupB,
+    _sample_mixup_alphas,
 )
 from train.spacing_batch_sampler import (
     SpacingAwareBatchSampler,
@@ -647,79 +646,6 @@ def _minimal_cfg(scipy_lazy: bool):
                         },
                     },
                     "patch_size": [8, 8, 8],
-                    "deformation_augmentation_joint": {
-                        "affine": {
-                            "enabled": False,
-                            "rotation": {
-                                "enabled": True,
-                                "sigma_multiplier": 0.174533,
-                            },
-                            "scaling": {
-                                "enabled": True,
-                                "sigma_multiplier": 0.08,
-                            },
-                            "shear": {
-                                "enabled": True,
-                                "sigma_multiplier": 0.04,
-                            },
-                            "translation": {
-                                "enabled": True,
-                                "sigma_multiplier": 3.0,
-                            },
-                        },
-                        "non_linear": {
-                            "enabled": False,
-                            "sigma_multiplier": 2.0,
-                            "n_control_points": [4, 4, 4],
-                        },
-                        "deform_schedule": {
-                            "alpha": 0.3,
-                            "sigma_min": 0.05,
-                            "sigma_max": 1.0,
-                            "shape": "log_uniform",
-                        },
-                        "mode": "bilinear",
-                        "padding_mode": "${train.data_pipeline.padding.resampling_mode}",
-                        "overlap_check": {
-                            "threshold": 0.7,
-                            "grid_stride": 2,
-                            "max_attempts": 32,
-                        },
-                    },
-                    "deformed_negative_pairs": {
-                        "n_copies_per_positive": 0,
-                        "affine": {
-                            "enabled": True,
-                            "rotation": {
-                                "enabled": True,
-                                "sigma_multiplier": 0.349066,
-                            },
-                            "scaling": {
-                                "enabled": True,
-                                "sigma_multiplier": 0.16,
-                            },
-                            "shear": {
-                                "enabled": True,
-                                "sigma_multiplier": 0.08,
-                            },
-                            "translation": {
-                                "enabled": True,
-                                "sigma_multiplier": 6.0,
-                            },
-                        },
-                        "non_linear": {
-                            "enabled": True,
-                            "sigma_multiplier": 4.0,
-                            "n_control_points": [4, 4, 4],
-                        },
-                        "deform_schedule": {
-                            "sigma_min": 0.05,
-                            "sigma_max": 1.0,
-                            "shape": "uniform",
-                        },
-                        "mode": "bilinear",
-                        "padding_mode": "${train.data_pipeline.padding.resampling_mode}",
-                    },
                     "train_aug": {
                         "non_spatial_sampling": "independent",
                         "masking": {
@@ -809,6 +735,12 @@ def _minimal_cfg(scipy_lazy: bool):
                 "micro_batch_size": 4,
                 "val_micro_batch_size": 4,
                 "val_patches_per_volume": 2,
+                "mixup": {
+                    "enabled": False,
+                    "distribution": "uniform",
+                    "alpha_min": 0.0,
+                    "alpha_max": 1.0,
+                },
             },
             "eval": {
                 "cbr": {
@@ -1817,6 +1749,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
     tmp_path, monkeypatch, scipy_lazy
 ):
     cfg = _minimal_cfg(scipy_lazy=scipy_lazy)
+    cfg.train.mixup.enabled = True
     metadata_path = _write_dummy_metadata(tmp_path)
     calls = _stub_base_ds(monkeypatch)
 
@@ -1830,8 +1763,29 @@ def test_train_ds_backend_and_compose_lazy_policy(
     assert ds.scipy_lazy is scipy_lazy
     assert ds.resolve_io == "slab"
     assert ds.batch_transform.lazy is None
-    assert ds.post_transform.lazy is None
-    assert isinstance(ds.post_transform.transforms[-1], RandomEllipsoidalMaskingd)
+    batch_transforms = ds.batch_transform.transforms
+    add_partners = next(
+        transform
+        for transform in batch_transforms
+        if isinstance(transform, AddDerangementPartnerIndicesB)
+    )
+    sample_transforms = next(
+        transform
+        for transform in batch_transforms
+        if isinstance(transform, ApplySampleTransformsB)
+    )
+    mixup = next(
+        transform
+        for transform in batch_transforms
+        if isinstance(transform, MixupB)
+    )
+    assert add_partners.group_key == "id"
+    assert add_partners.partner_index_key == "mixup_partner_index"
+    assert batch_transforms.index(add_partners) < batch_transforms.index(
+        sample_transforms
+    )
+    assert batch_transforms.index(sample_transforms) < batch_transforms.index(mixup)
+    assert isinstance(ds.post_transform, RandomEllipsoidalMaskingd)
     assert calls["train"] == [True]
 
 
@@ -1846,7 +1800,11 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
         split="train",
     )
 
-    transforms = ds.post_transform.transforms
+    transforms = next(
+        transform.transforms
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, ApplySampleTransformsB)
+    )
     ensure_typed_index = next(
         i
         for i, transform in enumerate(transforms)
@@ -1876,135 +1834,112 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
     assert spacing.padding_mode == "zeros"
 
 
-def test_train_deformation_aug_runs_right_before_ensuretyped(tmp_path, monkeypatch):
-    cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.deformation_augmentation_joint.affine.enabled = True
-    metadata_path = _write_dummy_metadata(tmp_path)
-    _stub_base_ds(monkeypatch)
-
-    ds = get_train_ds(
-        cfg=_training_cfg(cfg),
-        seed=cfg.seed,
-        split="train",
+def test_derangement_partners_and_mixup_use_passed_keys():
+    add_partners = AddDerangementPartnerIndicesB(
+        group_key="source",
+        partner_index_key="partner_index",
     )
-
-    transforms = ds.post_transform.transforms
-    deform_index = next(
-        i
-        for i, transform in enumerate(transforms)
-        if isinstance(transform, RandAugmentedJointd)
+    transform = MixupB(
+        keys=["image"],
+        alpha_key="alpha",
+        partner_index_key="partner_index",
+        enabled=True,
+        distribution="uniform",
+        alpha_min=0.25,
+        alpha_max=0.25,
     )
-    ensure_typed_index = next(
-        i
-        for i, transform in enumerate(transforms)
-        if isinstance(transform, mT.EnsureTyped)
-    )
-
-    assert deform_index == ensure_typed_index - 1
-    assert transforms[deform_index].lazy
-    assert transforms[deform_index].padding_mode == "zeros"
-
-
-def test_deformed_negative_copies_expand_batch_and_keep_original_indices():
-    batch = [
-        {"c1": make_metatensor((1, 8, 8, 8))},
-        {"c1": make_metatensor((1, 8, 8, 8))},
+    samples = [
+        {
+            "image": torch.tensor([value], dtype=torch.float32),
+            "source": source,
+        }
+        for value, source in (
+            (10.0, 1),
+            (20.0, 1),
+            (30.0, 2),
+            (40.0, 2),
+        )
     ]
-    transform = AddDeformedNegativeCopiesB(n_copies_per_positive=2)
 
-    expanded = transform(batch)
+    partnered = add_partners(samples)
+    mixed = transform(partnered)
 
-    assert len(expanded) == 6
-    assert [sample["is_positive_pair"] for sample in expanded] == [
-        True,
-        True,
-        False,
-        False,
-        False,
-        False,
+    torch.testing.assert_close(
+        torch.stack([sample["image"] for sample in mixed]),
+        torch.tensor([[17.5], [12.5], [37.5], [32.5]]),
+    )
+    assert [sample["partner_index"].item() for sample in mixed] == [
+        1,
+        0,
+        3,
+        2,
     ]
-    assert expanded[0]["c1"] is not expanded[2]["c1"]
-    assert (
-        expanded[0]["c1"].as_tensor().data_ptr()
-        == expanded[2]["c1"].as_tensor().data_ptr()
+    torch.testing.assert_close(
+        torch.stack([sample["alpha"] for sample in mixed]),
+        torch.full((4,), 0.25),
     )
 
 
-def test_train_ds_requires_augmented_joint_off_for_deformed_negatives(
-    tmp_path,
-    monkeypatch,
-):
-    cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 1
-    cfg.train.data_pipeline.deformation_augmentation_joint.affine.enabled = True
-    metadata_path = _write_dummy_metadata(tmp_path)
-    _stub_base_ds(monkeypatch)
+def test_disabled_mixup_keeps_values_without_a_partner():
+    transform = MixupB(
+        keys=["image"],
+        alpha_key="alpha",
+        partner_index_key="partner_index",
+        enabled=False,
+        distribution="uniform",
+        alpha_min=0.0,
+        alpha_max=1.0,
+    )
+    samples = [
+        {"image": torch.tensor([10.0])},
+        {"image": torch.tensor([20.0])},
+    ]
 
-    with pytest.raises(
-        AssertionError,
-        match="deformation_augmentation_joint must be disabled",
-    ):
-        get_train_ds(
-            cfg=_training_cfg(cfg),
-            seed=cfg.seed,
-            split="train",
+    mixed = transform(samples)
+
+    torch.testing.assert_close(mixed[0]["image"], samples[0]["image"])
+    torch.testing.assert_close(mixed[1]["image"], samples[1]["image"])
+    assert [sample["alpha"].item() for sample in mixed] == [1.0, 1.0]
+    assert [sample["partner_index"].item() for sample in mixed] == [0, 1]
+
+
+def test_log_uniform_mixup_samples_partner_weight_uniformly_in_log_space():
+    actual = _sample_mixup_alphas(
+        random_state=np.random.RandomState(7),
+        distribution="log_uniform",
+        alpha_min=0.8,
+        alpha_max=0.999,
+        size=8,
+    )
+    unit_samples = np.random.RandomState(7).uniform(0.0, 1.0, size=8)
+    expected_partner = 0.001 * (0.2 / 0.001) ** unit_samples
+    expected = 1.0 - expected_partner
+
+    np.testing.assert_allclose(actual, expected.astype(np.float32))
+
+
+def test_log_uniform_mixup_rejects_alpha_max_one():
+    with pytest.raises(AssertionError, match="alpha_max < 1"):
+        MixupB(
+            keys=["image"],
+            alpha_key="alpha",
+            partner_index_key="partner_index",
+            enabled=True,
+            distribution="log_uniform",
+            alpha_min=0.8,
+            alpha_max=1.0,
         )
 
 
-def test_train_ds_adds_independently_deformed_negative_copies(
+def test_train_collate_assigns_same_source_derangement_partners(
     tmp_path,
     monkeypatch,
 ):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 2
-    metadata_path = _write_dummy_metadata(tmp_path)
-    _stub_base_ds(monkeypatch)
-
-    ds = get_train_ds(
-        cfg=_training_cfg(cfg),
-        seed=cfg.seed,
-        split="train",
-    )
-
-    copy_transform = next(
-        transform
-        for transform in ds.batch_transform.transforms
-        if isinstance(transform, AddDeformedNegativeCopiesB)
-    )
-    deformation_transform = next(
-        transform
-        for transform in ds.post_transform.transforms
-        if isinstance(transform, RandDeformedNegativePaird)
-    )
-    assert copy_transform.n_copies_per_positive == 2
-    assert isinstance(deformation_transform, RandOneSidedPairDeformationd)
-    assert deformation_transform.schedule == "uniform"
-    assert not hasattr(deformation_transform, "alpha")
-    assert not hasattr(deformation_transform, "overlap_threshold")
-    assert not hasattr(deformation_transform, "deformation_overlap")
-
-    sample = {
-        "c1": make_metatensor((1, 8, 8, 8)),
-        "c2": make_metatensor((1, 8, 8, 8)),
-        "is_positive_pair": False,
-    }
-    deformation_transform.set_random_state(seed=0)
-    first = deformation_transform(sample)
-    second = deformation_transform(sample)
-
-    assert first["deform_sigma"].item() > 0.0
-    assert second["deform_sigma"].item() > 0.0
-    assert first["deform_sigma"].item() != pytest.approx(
-        second["deform_sigma"].item()
-    )
-
-
-def test_train_collate_materializes_deformed_negative_copies(
-    tmp_path,
-    monkeypatch,
-):
-    cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive = 1
+    cfg.train.mixup.enabled = True
+    cfg.train.mixup.alpha_min = 0.25
+    cfg.train.mixup.alpha_max = 0.25
+    cfg.train.data_pipeline.train_aug.masking.prob = 0.0
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
     ds = get_train_ds(
@@ -2016,26 +1951,20 @@ def test_train_collate_materializes_deformed_negative_copies(
         {
             "c1": make_metatensor((1, 32, 32, 32)),
             "c2": make_metatensor((1, 32, 32, 32)),
+            "id": source_id,
             "requested_spacing": (2.0, 2.0, 2.0),
         }
-        for _ in range(2)
+        for source_id in range(2)
     ]
 
     batch = ds.get_collate_fn()(source_batch)
+    partner_indices = batch["mixup_partner_index"]
+    batch_indices = torch.arange(len(partner_indices))
 
-    assert batch["c1"].shape[0] == 8
-    assert batch["is_positive_pair"].tolist() == [
-        True,
-        True,
-        True,
-        True,
-        False,
-        False,
-        False,
-        False,
-    ]
-    assert torch.all(batch["deform_sigma"][:4] == 0.0)
-    assert torch.all(batch["deform_sigma"][4:] > 0.0)
+    assert torch.all(partner_indices != batch_indices)
+    assert torch.equal(batch["id"], batch["id"][partner_indices])
+    assert "mixup_partner" not in batch
+
 
 
 def test_train_collate_applies_masking_after_per_sample_transforms(
@@ -2080,178 +2009,10 @@ def test_train_collate_applies_masking_after_per_sample_transforms(
     )
 
 
-def test_deformation_aug_samples_one_side_and_keeps_label_metadata():
-    transform = RandAugmentedJointd(
-        keys=["c1", "c2"],
-        alpha=0.0,
-        sigma_min=1.0,
-        sigma_max=1.0,
-        schedule="uniform",
-        affine_enabled=True,
-        rotation_enabled=False,
-        rotation_sigma_multiplier=0.0,
-        scaling_enabled=False,
-        scaling_sigma_multiplier=0.0,
-        shear_enabled=False,
-        shear_sigma_multiplier=0.0,
-        translation_enabled=True,
-        translation_sigma_multiplier=1.0,
-        non_linear_enabled=False,
-        non_linear_sigma_multiplier=0.0,
-        control_grid_shape=[4, 4, 4],
-        overlap_threshold=0.0,
-        overlap_grid_stride=2,
-        max_resample_attempts=1,
-        mode="bilinear",
-        padding_mode="border",
-        lazy=True,
-    )
-    transform.set_random_state(seed=0)
-    sample = {
-        "c1": make_metatensor((1, 8, 8, 8)),
-        "c2": make_metatensor((1, 8, 8, 8)),
-    }
-
-    transformed = transform(sample)
-
-    assert transformed["deform_sigma"].item() == pytest.approx(1.0)
-    assert transformed["deform_key_idx"].item() in [0, 1]
-    assert 0.0 <= transformed["deform_overlap"].item() <= 1.0
-    assert transformed["deform_n_attempts"].item() == pytest.approx(1.0)
-    assert transformed["deform_failed"].item() == pytest.approx(0.0)
-    assert transformed["deform_mean_tried_overlap"].item() == pytest.approx(
-        transformed["deform_overlap"].item()
-    )
-    pending_counts = [
-        len(transformed["c1"].pending_operations),
-        len(transformed["c2"].pending_operations),
-    ]
-    assert sorted(pending_counts) == [0, 1]
-    deformed_key = ["c1", "c2"][transformed["deform_key_idx"].item()]
-    pending_op = transformed[deformed_key].pending_operations[0]
-    assert pending_op[TraceKeys.CLASS_NAME] != "BSplineFreeFormDeformationd"
-
-
-def test_deformation_aug_zero_sigma_adds_no_identity_transform():
-    transform = RandAugmentedJointd(
-        keys=["c1", "c2"],
-        alpha=1.0,
-        sigma_min=1.0,
-        sigma_max=1.0,
-        schedule="uniform",
-        affine_enabled=True,
-        rotation_enabled=True,
-        rotation_sigma_multiplier=1.0,
-        scaling_enabled=True,
-        scaling_sigma_multiplier=1.0,
-        shear_enabled=True,
-        shear_sigma_multiplier=1.0,
-        translation_enabled=True,
-        translation_sigma_multiplier=1.0,
-        non_linear_enabled=True,
-        non_linear_sigma_multiplier=1.0,
-        control_grid_shape=[4, 4, 4],
-        overlap_threshold=0.0,
-        overlap_grid_stride=2,
-        max_resample_attempts=1,
-        mode="bilinear",
-        padding_mode="border",
-        lazy=True,
-    )
-    transform.set_random_state(seed=0)
-    sample = {
-        "c1": make_metatensor((1, 8, 8, 8)),
-        "c2": make_metatensor((1, 8, 8, 8)),
-    }
-
-    transformed = transform(sample)
-
-    assert transformed["deform_sigma"].item() == pytest.approx(0.0)
-    assert transformed["deform_n_attempts"].item() == pytest.approx(1.0)
-    assert transformed["deform_failed"].item() == pytest.approx(0.0)
-    assert transformed["deform_mean_tried_overlap"].item() == pytest.approx(1.0)
-    assert len(transformed["c1"].pending_operations) == 0
-    assert len(transformed["c2"].pending_operations) == 0
-
-
-def test_deformation_aug_failed_sampling_leaves_pair_undeformed():
-    transform = RandAugmentedJointd(
-        keys=["c1", "c2"],
-        alpha=0.0,
-        sigma_min=1.0,
-        sigma_max=1.0,
-        schedule="uniform",
-        affine_enabled=True,
-        rotation_enabled=False,
-        rotation_sigma_multiplier=0.0,
-        scaling_enabled=False,
-        scaling_sigma_multiplier=0.0,
-        shear_enabled=False,
-        shear_sigma_multiplier=0.0,
-        translation_enabled=True,
-        translation_sigma_multiplier=10.0,
-        non_linear_enabled=False,
-        non_linear_sigma_multiplier=0.0,
-        control_grid_shape=[4, 4, 4],
-        overlap_threshold=1.0,
-        overlap_grid_stride=2,
-        max_resample_attempts=3,
-        mode="bilinear",
-        padding_mode="border",
-        lazy=True,
-    )
-    transform.set_random_state(seed=0)
-    sample = {
-        "c1": make_metatensor((1, 8, 8, 8)),
-        "c2": make_metatensor((1, 8, 8, 8)),
-    }
-
-    transformed = transform(sample)
-
-    assert transformed["deform_sigma"].item() == pytest.approx(0.0)
-    assert transformed["deform_key_idx"].item() == -1
-    assert transformed["deform_overlap"].item() == pytest.approx(0.0)
-    assert transformed["deform_n_attempts"].item() == pytest.approx(3.0)
-    assert transformed["deform_failed"].item() == pytest.approx(1.0)
-    assert transformed["deform_mean_tried_overlap"].item() < 1.0
-    assert len(transformed["c1"].pending_operations) == 0
-    assert len(transformed["c2"].pending_operations) == 0
-
-
-def test_deformation_aug_retries_params_at_fixed_sigma_and_side(monkeypatch):
-    transform = _fixed_deformation_transform(lazy=True)
-    transform.overlap_threshold = 0.5
-    transform.max_resample_attempts = 3
-    sigma_calls = []
-    overlap_values = iter([0.1, 0.2, 0.8])
-
-    def sample_sigma():
-        sigma_calls.append(None)
-        return 0.75
-
-    monkeypatch.setattr(transform, "_sample_sigma", sample_sigma)
-    monkeypatch.setattr(
-        transform,
-        "deformation_overlap",
-        lambda spatial_shape, params: next(overlap_values),
-    )
-
-    attempt, tried_attempts, failed = transform.sample_deformation_attempts(
-        spatial_shape=(16, 16, 16)
-    )
-
-    assert not failed
-    assert attempt is tried_attempts[-1]
-    assert len(tried_attempts) == 3
-    assert len(sigma_calls) == 1
-    assert {tried.params.sigma for tried in tried_attempts} == {0.75}
-    assert len({tried.params.key_idx for tried in tried_attempts}) == 1
-
 
 def _fixed_deformation_transform(lazy=False):
-    return RandAugmentedJointd(
+    return RandOneSidedPairDeformationd(
         keys=["c1", "c2"],
-        alpha=0.0,
         sigma_min=1.0,
         sigma_max=1.0,
         schedule="uniform",
@@ -2267,9 +2028,6 @@ def _fixed_deformation_transform(lazy=False):
         non_linear_enabled=True,
         non_linear_sigma_multiplier=1.0,
         control_grid_shape=[4, 4, 4],
-        overlap_threshold=0.0,
-        overlap_grid_stride=2,
-        max_resample_attempts=1,
         mode="bilinear",
         padding_mode="border",
         lazy=lazy,
@@ -2377,61 +2135,6 @@ def test_deformation_aug_fixed_affine_nonlinear_matches_fixed_monai_chain(rng):
     _assert_pair_tensors_close(actual, expected)
 
 
-def test_deformation_overlap_uses_applied_monai_affine(rng):
-    sample = _fixed_deformation_sample(rng)
-    params = _fixed_deformation_params(apply_linear=True, apply_non_linear=False)
-    transform = _fixed_deformation_transform(lazy=True)
-    spatial_shape = tuple(int(v) for v in sample["c2"].shape[1:])
-    coords = _sampled_grid(spatial_shape, transform.overlap_grid_stride)
-
-    transformed = transform.apply_deformation(sample, params, lazy=True)
-    pending_affine = affine_from_pending(
-        transformed["c2"].pending_operations[-1]
-    ).detach().cpu().numpy()
-    homogeneous = np.concatenate(
-        [coords, np.ones((1, coords.shape[1]), dtype=np.float32)],
-        axis=0,
-    )
-    mapped = (pending_affine @ homogeneous)[:3]
-    upper = np.asarray(spatial_shape, dtype=np.float32).reshape(3, 1) - 1.0
-    expected_overlap = np.logical_and(mapped >= 0.0, mapped <= upper).all(
-        axis=0
-    ).mean()
-
-    assert transform.deformation_overlap(spatial_shape, params) == pytest.approx(
-        expected_overlap
-    )
-
-
-def test_deformation_overlap_grid_is_symmetric_for_opposite_translations():
-    transform = _fixed_deformation_transform(lazy=True)
-    spatial_shape = (32, 32, 32)
-    control_points = np.zeros((3, 4, 4, 4), dtype=np.float32)
-
-    def translation_params(translation):
-        return OneSidedDeformationParams(
-            sigma=1.0,
-            key_idx=1,
-            apply_linear=True,
-            apply_non_linear=False,
-            rotate=(0.0, 0.0, 0.0),
-            scale=(1.0, 1.0, 1.0),
-            shear=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
-            translate=translation,
-            control_points=control_points,
-        )
-
-    positive = transform.deformation_overlap(
-        spatial_shape,
-        translation_params((3.0, 0.0, 0.0)),
-    )
-    negative = transform.deformation_overlap(
-        spatial_shape,
-        translation_params((-3.0, 0.0, 0.0)),
-    )
-
-    assert positive == pytest.approx(negative)
-
 
 def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
@@ -2445,7 +2148,11 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
     )
     independent_noise_keys = [
         tuple(transform.keys)
-        for transform in independent_ds.post_transform.transforms
+        for transform in next(
+            transform.transforms
+            for transform in independent_ds.batch_transform.transforms
+            if isinstance(transform, ApplySampleTransformsB)
+        )
         if isinstance(transform, mT.RandGaussianNoised)
     ]
 
@@ -2457,7 +2164,11 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
     )
     shared_noise_keys = [
         tuple(transform.keys)
-        for transform in shared_ds.post_transform.transforms
+        for transform in next(
+            transform.transforms
+            for transform in shared_ds.batch_transform.transforms
+            if isinstance(transform, ApplySampleTransformsB)
+        )
         if isinstance(transform, mT.RandGaussianNoised)
     ]
 
@@ -2503,7 +2214,13 @@ def test_val_ds_backend_and_compose_lazy_policy(
     assert ds.scipy_lazy is scipy_lazy
     assert ds.resolve_io == "slab"
     assert ds.batch_transform.lazy is None
-    assert ds.post_transform.lazy is None
+    sample_transforms = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, ApplySampleTransformsB)
+    )
+    assert isinstance(sample_transforms.transforms[-1], mT.EnsureTyped)
+    assert ds.post_transform is None
     assert calls["train"] == [False]
 
 
@@ -2534,7 +2251,12 @@ def test_val_ds_samples_adjacent_patches(tmp_path, monkeypatch):
     assert microbatch.target_micro_batch_size == 8
     assert isinstance(microbatch.patch_transform, AdjacentPatchesB)
     assert microbatch.patch_transform.count == 4
-    assert isinstance(ds.post_transform.transforms[0], mT.ResizeWithPadOrCropd)
+    sample_transforms = next(
+        transform
+        for transform in ds.batch_transform.transforms
+        if isinstance(transform, ApplySampleTransformsB)
+    )
+    assert isinstance(sample_transforms.transforms[0], mT.ResizeWithPadOrCropd)
 
     assert len(spacing_transforms) == 1
     assert spacing_transforms[0].padding_mode == "zeros"

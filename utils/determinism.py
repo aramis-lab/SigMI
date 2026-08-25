@@ -71,7 +71,7 @@ def _seed_worker(worker_id: int) -> None:
 def seed_dataset_transforms(dataset, seed: int) -> None:
     """
     seed randomizable transforms attached to dataset wrappers.
-    this covers monai compose objects used in pre, batch, and post transforms.
+    this covers all transforms attached to dataset wrappers.
     """
     for transform in _iter_dataset_transforms(dataset):
         seed_transform(transform, seed=seed)
@@ -89,7 +89,12 @@ def seed_transform(transform, seed: int) -> None:
 
 
 def _iter_dataset_transforms(dataset):
-    for attr in ("transform", "pre_transform", "batch_transform", "post_transform"):
+    for attr in (
+        "transform",
+        "pre_transform",
+        "batch_transform",
+        "post_transform",
+    ):
         if hasattr(dataset, attr):
             yield getattr(dataset, attr)
 

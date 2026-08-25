@@ -44,6 +44,15 @@ gradient_clipping:
   enabled: false
   total_l2: 1.0
 
+mixup:
+  # mix each c2 with one same-volume, same-contrast partner before masking
+  # alpha weights the actual positive; 1-alpha weights its mixup partner
+  enabled: false
+  # log_uniform samples 1-alpha logarithmically to favor alpha close to 1
+  distribution: uniform # uniform | log_uniform
+  alpha_min: 0.0
+  alpha_max: 1.0 # must be below 1 for log_uniform
+
 checkpoint:
   every_n_train_steps: ${oc.eval:${train.trainer_kwargs.max_steps} // ${train.num_validation_epochs}}
   kwargs_list:

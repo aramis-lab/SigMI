@@ -7,66 +7,6 @@ patching:
   count: 16
   strategy: adjacent # random_non_overlapping | adjacent
 
-deformation_augmentation_joint:
-  affine:
-    enabled: false
-    rotation:
-      enabled: true
-      sigma_multiplier: 0.087267 # angle at sigma = 1; 5 deg in radians
-    scaling:
-      enabled: true
-      sigma_multiplier: 0.05 # relative scaling at sigma = 1
-    shear:
-      enabled: true
-      sigma_multiplier: 0.05 # slant at sigma = 1
-    translation:
-      enabled: true
-      sigma_multiplier: 2.0 # translation in voxels at sigma=1.0
-  non_linear:
-    enabled: false
-    sigma_multiplier: 3.0 # control-point displacement std in voxels at sigma=1.0
-    n_control_points: [4, 4, 4] # minimum coarse cubic B-spline FFD control grid
-  deform_schedule:
-    alpha: 0.3 # percentage of samples without deformation augmentation
-    sigma_min: 0.01 # lower smooth-deformation scale when sampling nonzero sigma
-    sigma_max: 1.0 # upper smooth-deformation scale; multipliers below define real units
-    shape: uniform # log_uniform | uniform
-  mode: bilinear # interpolation mode for the deformed side
-  padding_mode: ${..padding.resampling_mode}
-  overlap_check:
-    threshold: 0.5 # reject params when fewer sampled grid points stay in patch
-    grid_stride: 4 # lowres coord grid used for overlap computation
-    max_attempts: 8 # if no valid deform after this, leave undeformed
-
-deformed_negative_pairs:
-  n_copies_per_positive: 0
-  affine:
-    enabled: true
-    rotation:
-      enabled: true
-      sigma_multiplier: 0.785398 # 45 deg
-    scaling:
-      enabled: true
-      sigma_multiplier: 0.3
-    shear:
-      enabled: true
-      sigma_multiplier: 0.25
-    translation:
-      enabled: true
-      sigma_multiplier: 8.0 # voxels at sigma = 1
-  non_linear:
-    enabled: true
-    sigma_multiplier: 8.0 # control-point displacement std in voxels at sigma = 1
-    n_control_points: [4, 4, 4]
-  deform_schedule:
-    # Concentrate samples around weak local deformations while retaining a
-    # strong tail that covers the global controlled-deformation range.
-    sigma_min: 0.01
-    sigma_max: 1.0
-    shape: log_uniform
-  mode: bilinear
-  padding_mode: ${..padding.resampling_mode}
-
 spacing:
   train:
     mode: cont # original | const | disc | cont

@@ -30,8 +30,6 @@ SOURCE_LABEL_CONFIG_KEYS = [
     "train.data_pipeline.patch_size",
     "train.data_pipeline.patching.count",
     "train.data_pipeline.patching.strategy",
-    "train.data_pipeline.deformation_augmentation_joint.affine.enabled",
-    "train.data_pipeline.deformation_augmentation_joint.non_linear.enabled",
     "train.effective_train_batch_size",
     "train.trainer_kwargs.accumulate_grad_batches",
     "train.trainer_kwargs.max_steps",

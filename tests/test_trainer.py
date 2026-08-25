@@ -8,7 +8,7 @@ from train.trainer import (
     DiscriminatorTrainer,
     _build_lr_scheduler,
     _build_optimizer,
-    _build_pairs,
+    _mixup_target_matrix,
     _siglip_loss,
 )
 
@@ -27,9 +27,11 @@ TRAINING_SPACINGS = [
 class FakeFullyConvolutionalSigLIP(torch.nn.Module):
     def __init__(self, pi_train=0.5):
         super().__init__()
+        self.encoded_batch_sizes = None
         self.register_buffer("pi_train", torch.tensor(pi_train))
 
     def encode_multiple(self, multiple_imgs):
+        self.encoded_batch_sizes = [images.shape[0] for images in multiple_imgs]
         return tuple(
             imgs.mean(dim=(2, 3, 4), keepdim=True).repeat(1, 3, 1, 1, 1)
             for imgs in multiple_imgs
@@ -38,22 +40,19 @@ class FakeFullyConvolutionalSigLIP(torch.nn.Module):
     def logit(self, a, b):
         return (a[:, :1] - b[:, :1]) + 0.5
 
+    def logit_matrix(self, a, b):
+        return (a[:, None] - b[None, :])[:, :, 0] + 0.5
+
     def pmi(self, logits):
         return logits - torch.log(
             self.pi_train / (1.0 - self.pi_train)
         )
-
 
 def _trainer_cfg():
     return OmegaConf.create(
         {
             "seed": 42,
             "train": {
-                "data_pipeline": {
-                    "deformed_negative_pairs": {
-                        "n_copies_per_positive": 0,
-                    },
-                },
                 "effective_train_batch_size": 2,
                 "micro_batch_size": 2,
                 "train_loader_kwargs": {
@@ -155,67 +154,25 @@ def test_build_lr_scheduler_supports_stepwise_cosine_annealing():
     assert scheduler.get_last_lr()[0] == pytest.approx(1e-6)
 
 
-def test_build_pairs_materializes_all_against_all_negatives():
-    emb_1 = torch.tensor([[10.0], [20.0], [30.0]])
-    emb_2 = torch.tensor([[1.0], [2.0], [3.0]])
 
-    pair_emb_1, pair_emb_2, labels, indices_1, indices_2 = _build_pairs(
-        emb_1,
-        emb_2,
-        torch.ones(3, dtype=torch.bool),
+def test_two_way_mixup_targets_assign_both_source_coefficients_per_column():
+    targets = _mixup_target_matrix(
+        alpha=torch.tensor([0.25, 0.75, 0.4, 0.6]),
+        partner_indices=torch.tensor([1, 0, 3, 2]),
     )
 
-    assert pair_emb_1.tolist() == [
-        [10.0],
-        [20.0],
-        [30.0],
-        [10.0],
-        [10.0],
-        [20.0],
-        [20.0],
-        [30.0],
-        [30.0],
-    ]
-    assert pair_emb_2.tolist() == [
-        [1.0],
-        [2.0],
-        [3.0],
-        [2.0],
-        [3.0],
-        [1.0],
-        [3.0],
-        [1.0],
-        [2.0],
-    ]
-    assert labels.tolist() == [
-        [1.0],
-        [1.0],
-        [1.0],
-        [0.0],
-        [0.0],
-        [0.0],
-        [0.0],
-        [0.0],
-        [0.0],
-    ]
-    assert indices_1.tolist() == [0, 1, 2, 0, 0, 1, 1, 2, 2]
-    assert indices_2.tolist() == [0, 1, 2, 1, 2, 0, 2, 0, 1]
-
-
-def test_build_pairs_labels_deformed_copies_as_direct_negatives():
-    emb_1 = torch.tensor([[10.0], [20.0], [11.0], [21.0]])
-    emb_2 = torch.tensor([[1.0], [2.0], [1.1], [2.1]])
-    is_positive_pair = torch.tensor([True, True, False, False])
-
-    _, _, labels, indices_1, indices_2 = _build_pairs(
-        emb_1,
-        emb_2,
-        is_positive_pair,
+    torch.testing.assert_close(
+        targets,
+        torch.tensor(
+            [
+                [0.25, 0.25, 0.0, 0.0],
+                [0.75, 0.75, 0.0, 0.0],
+                [0.0, 0.0, 0.4, 0.4],
+                [0.0, 0.0, 0.6, 0.6],
+            ]
+        ),
     )
-
-    assert labels.squeeze(1).tolist() == [1.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-    assert indices_1.tolist() == [0, 1, 2, 3, 0, 1]
-    assert indices_2.tolist() == [0, 1, 2, 3, 1, 0]
+    torch.testing.assert_close(targets.sum(dim=0), torch.ones(4))
 
 
 @torch.no_grad()
@@ -229,27 +186,20 @@ def test_fully_convolutional_prediction_returns_pairwise_outputs(spacing):
     c1 = torch.randn(2, 1, 16, 16, 16) * float(spacing[0])
     c2 = torch.randn(2, 1, 16, 16, 16) * float(spacing[1])
 
-    (
-        pred_p_paired,
-        labels,
-        indices_1,
-        indices_2,
-        logits,
-    ) = (
+    pred_p_paired, labels, logits = (
         trainer._predict_pair_batch(
             c1,
             c2,
-            torch.ones(2, dtype=torch.bool),
+            torch.eye(2),
             pi_test=trainer.pi_train,
         )
     )
 
-    assert pred_p_paired.shape == (4, 1)
-    assert labels.shape == (4, 1)
-    assert logits.shape == (4, 1)
+    assert pred_p_paired.shape == (2, 2)
+    assert labels.shape == (2, 2)
+    assert logits.shape == (2, 2)
     torch.testing.assert_close(pred_p_paired, torch.sigmoid(logits))
-    assert indices_1.tolist() == [0, 1, 0, 1]
-    assert indices_2.tolist() == [0, 1, 1, 0]
+    assert discriminator.encoded_batch_sizes == [2, 2]
 
 
 def test_siglip_loss_sums_candidates_per_anchor_then_averages_anchors():
@@ -286,7 +236,9 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
     batch = {
         "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
-        "is_positive_pair": torch.tensor([True, True]),
+        "id": torch.tensor([0, 1]),
+        "mixup_alpha": torch.ones(2),
+        "mixup_partner_index": torch.arange(2),
         "source_volume_count": torch.tensor([2, 2]),
     }
 
@@ -296,8 +248,47 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
     assert set(logged) == {
         "train/siglip_loss",
         "train/source_volume_count",
+        "train/mixup_alpha",
     }
     assert logged["train/source_volume_count"] == 2.0
+
+
+def test_training_step_uses_two_way_soft_targets_with_constant_prior():
+    cfg = _trainer_cfg()
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeFullyConvolutionalSigLIP(),
+    )
+    logged = {}
+    trainer.log = lambda name, value, **kwargs: logged.update({name: value})
+    batch = {
+        "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
+        "c2": torch.tensor([2.25, 1.75]).view(2, 1, 1, 1, 1),
+        "id": torch.tensor([10, 10]),
+        "mixup_alpha": torch.full((2,), 0.25),
+        "mixup_partner_index": torch.tensor([1, 0]),
+        "source_volume_count": torch.tensor([1, 1]),
+    }
+
+    loss = trainer.training_step(batch=batch, batch_idx=0)
+
+    assert float(logged["train/mixup_alpha"]) == pytest.approx(0.25)
+    torch.testing.assert_close(
+        trainer.discriminator.pi_train,
+        torch.tensor(0.5),
+    )
+    expected_logits = torch.tensor(
+        [[-0.75, -0.25], [0.25, 0.75]]
+    )
+    expected_labels = torch.tensor(
+        [[0.25, 0.75], [0.75, 0.25]]
+    )
+    expected_loss, _ = _siglip_loss(
+        expected_logits,
+        expected_labels,
+        batch_size=2,
+    )
+    torch.testing.assert_close(loss, expected_loss)
 
 
 def test_validation_progress_bar_shows_auroc_instead_of_siglip_loss():
@@ -315,7 +306,6 @@ def test_validation_progress_bar_shows_auroc_instead_of_siglip_loss():
     batch = {
         "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
-        "is_positive_pair": torch.tensor([True, True]),
         "spacing": torch.ones(2, 3),
     }
 
@@ -563,38 +553,6 @@ def test_extensive_validation_saves_no_checkpoint_when_disabled(tmp_path):
     assert checkpoint_paths == []
 
 
-def test_training_logs_deformation_stats():
-    trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(),
-        discriminator=FakeFullyConvolutionalSigLIP(),
-    )
-    logged = {}
-
-    def capture_log_dict(values, **kwargs):
-        logged.update(values)
-
-    trainer.log_dict = capture_log_dict
-    batch = {
-        "deform_n_attempts": torch.tensor([1.0, 2.0]),
-        "deform_failed": torch.tensor([0.0, 1.0]),
-        "deform_overlap": torch.tensor([0.8, 0.0]),
-        "deform_mean_tried_overlap": torch.tensor([0.8, 0.6]),
-        "deform_sigma": torch.tensor([1.0, 0.0]),
-        "is_positive_pair": torch.tensor([True, True]),
-    }
-
-    trainer._log_deformation_stats(batch=batch, batch_size=2)
-
-    assert set(logged) == {
-        "train/deform_n_attempts",
-        "train/deform_failure_rate",
-        "train/deform_overlap",
-        "train/deform_mean_tried_overlap",
-        "train/deform_sigma",
-    }
-    torch.testing.assert_close(logged["train/deform_n_attempts"], torch.tensor(1.5))
-    torch.testing.assert_close(logged["train/deform_failure_rate"], torch.tensor(0.5))
-
 
 def test_prediction_materializes_all_negative_pairs():
     discriminator = FakeFullyConvolutionalSigLIP()
@@ -605,22 +563,15 @@ def test_prediction_materializes_all_negative_pairs():
     c1 = torch.tensor([1.0, 2.0, 3.0]).view(3, 1, 1, 1, 1)
     c2 = torch.tensor([10.0, 20.0, 30.0]).view(3, 1, 1, 1, 1)
 
-    (
-        pred_p_paired,
-        labels,
-        indices_1,
-        indices_2,
-        logits,
-    ) = trainer._predict_pair_batch(
+    pred_p_paired, labels, logits = trainer._predict_pair_batch(
         c1,
         c2,
-        torch.ones(3, dtype=torch.bool),
+        torch.eye(3),
         pi_test=trainer.pi_train,
     )
 
-    assert labels.shape == (9, 1)
-    assert indices_1.tolist() == [0, 1, 2, 0, 0, 1, 1, 2, 2]
-    assert indices_2.tolist() == [0, 1, 2, 1, 2, 0, 2, 0, 1]
+    assert labels.shape == (3, 3)
+    assert logits.shape == (3, 3)
     torch.testing.assert_close(pred_p_paired, torch.sigmoid(logits))
 
 
@@ -634,13 +585,13 @@ def test_prediction_rebases_pmi_to_the_requested_test_prior():
     c2 = torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1)
     pi_test = 0.5
 
-    pred_p_paired, _, _, _, balanced_logits = trainer._predict_pair_batch(
+    pred_p_paired, _, balanced_logits = trainer._predict_pair_batch(
         c1,
         c2,
-        torch.ones(2, dtype=torch.bool),
+        torch.eye(2),
         pi_test=pi_test,
     )
-    training_logits = torch.tensor([[0.0], [0.0], [-1.0], [1.0]])
+    training_logits = torch.tensor([[0.0, -1.0], [1.0, 0.0]])
     expected_pmi = discriminator.pmi(training_logits)
 
     torch.testing.assert_close(balanced_logits, expected_pmi)

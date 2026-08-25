@@ -1,8 +1,10 @@
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import partial
 
+import torch
 from monai.data import MetaTensor
+from monai.transforms import Compose, RandomizableTransform
 from torch.utils.data import Dataset, default_collate
 
 from monai_npy.backend import ScipyLazyBackend
@@ -14,6 +16,22 @@ class SpacingBatchIndex:
     spacing: tuple[float, float, float]
 
 
+class ApplySampleTransformsB:
+    """apply one ordinary sample-transform sequence across a batch list."""
+
+    def __init__(self, transforms):
+        self.transforms = list(transforms)
+        self.transform = Compose(self.transforms, lazy=None)
+        self.lazy = None
+
+    def __call__(self, batch_list):
+        return [self.transform(sample) for sample in batch_list]
+
+    def set_random_state(self, seed=None, state=None):
+        self.transform.set_random_state(seed=seed, state=state)
+        return self
+
+
 class BatchTransformCompose:
     """
     we need this because the monai one resolves lazy transforms at end of compose
@@ -23,9 +41,18 @@ class BatchTransformCompose:
         self.transforms = list(transforms)
         self.lazy = None
 
-    def __call__(self, batch_list):
-        for transform in self.transforms:
-            batch_list = transform(batch_list)
+    def __call__(self, batch_list, sample_transform_context=None):
+        with ExitStack() as stack:
+            sample_context_open = False
+            for transform in self.transforms:
+                if (
+                    isinstance(transform, ApplySampleTransformsB)
+                    and sample_transform_context is not None
+                    and not sample_context_open
+                ):
+                    stack.enter_context(sample_transform_context(batch_list))
+                    sample_context_open = True
+                batch_list = transform(batch_list)
         return batch_list
 
     def set_random_state(self, seed=None, state=None):
@@ -33,6 +60,44 @@ class BatchTransformCompose:
             if hasattr(transform, "set_random_state"):
                 transform.set_random_state(seed=seed, state=state)
         return self
+
+
+class AddDerangementPartnerIndicesB(RandomizableTransform):
+    """assign one no-fixed-point partner index inside each group."""
+
+    def __init__(self, group_key, partner_index_key):
+        super().__init__()
+        self.group_key = group_key
+        self.partner_index_key = partner_index_key
+
+    def random_derangement(self, indices):
+        n_samples = len(indices)
+        assert n_samples > 1, "derangement requires at least two samples per group"
+        local_indices = list(range(n_samples))
+        while True:
+            permutation = self.R.permutation(n_samples).tolist()
+            if all(
+                index != partner
+                for index, partner in zip(local_indices, permutation)
+            ):
+                return [indices[position] for position in permutation]
+
+    def __call__(self, batch_list):
+        groups = {}
+        for index, sample in enumerate(batch_list):
+            groups.setdefault(sample[self.group_key], []).append(index)
+
+        partner_indices = {}
+        for group_indices in groups.values():
+            derangement = self.random_derangement(group_indices)
+            partner_indices.update(dict(zip(group_indices, derangement)))
+
+        for index, sample in enumerate(batch_list):
+            sample[self.partner_index_key] = torch.as_tensor(
+                partner_indices[index],
+                dtype=torch.long,
+            )
+        return batch_list
 
 
 def _count_npy_accesses(batch_list):
@@ -52,8 +117,24 @@ def collate(
     scipy_lazy,
     resolve_io,
 ):
+    def sample_transform_context(samples):
+        return (
+            ScipyLazyBackend(
+                resolve_io=resolve_io,
+                cache_counts=_count_npy_accesses(samples),
+            )
+            if scipy_lazy
+            else nullcontext()
+        )
+
     if batch_transform is not None:
-        batch_list = batch_transform(batch_list)
+        if isinstance(batch_transform, BatchTransformCompose):
+            batch_list = batch_transform(
+                batch_list,
+                sample_transform_context=sample_transform_context,
+            )
+        else:
+            batch_list = batch_transform(batch_list)
 
     cache_counts = _count_npy_accesses(batch_list)
     context = (
@@ -79,8 +160,7 @@ class BatchTransformDataset(Dataset):
     ):
         """
         wraps a base dataset with optional pre, batch, and post transforms.
-        batch and post run inside the dataloader worker collate_fn, so each worker
-        builds one full lazy-resolved batch independently.
+        batch and post run inside the dataloader worker collate function.
         """
         self.base_dataset = base_dataset
         self.pre_transform = pre_transform

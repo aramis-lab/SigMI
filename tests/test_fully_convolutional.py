@@ -32,16 +32,11 @@ def _model(
     )
 
 
-def _negative_sampling_cfg(micro_batch_size=8, n_copies_per_positive=0):
+def _negative_sampling_cfg(micro_batch_size=8):
     return OmegaConf.create(
         {
             "train": {
                 "micro_batch_size": micro_batch_size,
-                "data_pipeline": {
-                    "deformed_negative_pairs": {
-                        "n_copies_per_positive": n_copies_per_positive,
-                    },
-                },
             }
         }
     )
@@ -227,6 +222,31 @@ def test_logit_uses_siglip_temp_dot_product_and_siglip_bias_at_any_shape():
     torch.testing.assert_close(logits, 2.5 * expected_dot_product - 0.75)
 
 
+def test_logit_matrix_scores_all_embeddings_without_flat_pair_indices():
+    model = _model(embedding_dim=3)
+    with torch.no_grad():
+        model.siglip_log_temp.fill_(math.log(2.5))
+        model.siglip_bias.fill_(-0.75)
+    first_embeddings = torch.randn(2, 3, 1, 1, 1)
+    second_embeddings = torch.randn(3, 3, 1, 1, 1)
+
+    logits = model.logit_matrix(first_embeddings, second_embeddings)
+    expected = torch.stack(
+        [
+            torch.stack(
+                [
+                    model.logit(first[None], second[None]).squeeze(0)
+                    for second in second_embeddings
+                ]
+            )
+            for first in first_embeddings
+        ]
+    ).squeeze(2)
+
+    assert logits.shape == (2, 3, 1, 1, 1)
+    torch.testing.assert_close(logits, expected)
+
+
 def test_pmi_removes_training_prior_log_odds():
     model = _model(n_negatives_per_positive=31)
     logits = torch.tensor([-4.0, 0.0, 2.0])
@@ -299,12 +319,6 @@ def test_infer_negatives_per_positive(micro_batch_size, expected_negatives):
         infer_negatives_per_positive(_negative_sampling_cfg(micro_batch_size))
         == expected_negatives
     )
-
-
-def test_infer_negatives_per_positive_includes_direct_deformed_negatives():
-    cfg = _negative_sampling_cfg(micro_batch_size=8, n_copies_per_positive=2)
-
-    assert infer_negatives_per_positive(cfg) == 9
 
 
 def test_center_embedding_is_byte_identical_under_different_outer_padding():

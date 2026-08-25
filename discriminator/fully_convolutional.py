@@ -6,17 +6,8 @@ import torch.nn.functional as F
 
 
 def infer_negatives_per_positive(cfg):
-    """infer the training class ratio from the configured pair construction.
-
-    this keeps the sampling prior next to the model that uses it for PMI.
-    every other microbatch sample is a negative, plus direct deformed copies.
-    """
-    n_constructed_negatives = int(cfg.train.micro_batch_size) - 1
-
-    n_direct_negatives = int(
-        cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive
-    )
-    n_negatives = n_constructed_negatives + n_direct_negatives
+    """infer the fixed training prior from the pair matrix size."""
+    n_negatives = int(cfg.train.micro_batch_size) - 1
     assert n_negatives >= 1, "SigLIP requires at least one negative per positive"
     return n_negatives
 
@@ -199,10 +190,22 @@ class FullyConvolutional3DSigLIP(nn.Module):
         )
         return self.siglip_temp * dot_product + self.siglip_bias
 
+    def logit_matrix(self, first_embeddings, second_embeddings):
+        """score every first embedding against every second embedding."""
+        assert first_embeddings.shape[1:] == second_embeddings.shape[1:]
+        first_embeddings = F.normalize(first_embeddings, dim=1)
+        second_embeddings = F.normalize(second_embeddings, dim=1)
+        dot_product = torch.einsum(
+            "bcxyz,dcxyz->bdxyz",
+            first_embeddings,
+            second_embeddings,
+        )
+        return self.siglip_temp * dot_product + self.siglip_bias
+
     def pmi(self, logits):
         """PMI estimate (log density ratio of joint vs product of marginals).
 
-        pi_train removes the positive-to-negative sampling ratio used during training.
+        pi_train removes the fixed one-positive-per-column training prior.
         """
         return logits - torch.log(
             self.pi_train / (1.0 - self.pi_train)

@@ -56,47 +56,25 @@ def _build_lr_scheduler(lr_scheduler_cfg, optimizer):
     raise ValueError(f"Unsupported lr scheduler type: {lr_scheduler_cfg.type}")
 
 
-def _build_pairs(left, right, is_positive_pair):
-    """
-    direct pairs keep their explicit labels.
-    every other positive sample in the microbatch becomes a negative per anchor.
-    """
-    batch_size = left.shape[0]
-    indices = torch.arange(batch_size, device=right.device)
-    is_positive_pair = is_positive_pair.to(
-        device=right.device,
-        dtype=torch.bool,
-    )
-    assert is_positive_pair.shape == (batch_size,), (
-        "is_positive_pair must have shape B"
-    )
-    positive_indices = indices[is_positive_pair]
+def _mixup_target_matrix(alpha, partner_indices):
+    """build the B by B soft targets for one two-way c2 mixture per column."""
+    batch_size = alpha.shape[0]
+    assert alpha.shape == partner_indices.shape == (batch_size,)
+    assert alpha.dtype == torch.float32
+    assert partner_indices.dtype == torch.long
+    assert torch.all((0.0 <= alpha) & (alpha <= 1.0))
+    assert torch.all((0 <= partner_indices) & (partner_indices < batch_size))
 
-    anchor_grid, negative_grid = torch.meshgrid(
-        positive_indices,
-        positive_indices,
-        indexing="ij",
+    columns = torch.arange(batch_size, device=alpha.device)
+    targets = torch.zeros(
+        (batch_size, batch_size),
+        device=alpha.device,
+        dtype=torch.float32,
     )
-    negative_mask = anchor_grid != negative_grid
-    negative_indices_1 = anchor_grid[negative_mask]
-    negative_indices_2 = negative_grid[negative_mask]
-
-    indices_1 = torch.cat([indices, negative_indices_1], dim=0)
-    indices_2 = torch.cat([indices, negative_indices_2], dim=0)
-    left = left[indices_1]
-    right = right[indices_2]
-    labels = torch.cat(
-        [
-            is_positive_pair.to(dtype=torch.float32).unsqueeze(1),
-            torch.zeros(
-                (negative_indices_1.shape[0], 1),
-                device=left.device,
-                dtype=torch.float32,
-            ),
-        ],
-        dim=0,
-    )
-    return left, right, labels, indices_1, indices_2
+    targets[columns, columns] = alpha
+    targets[partner_indices, columns] += 1.0 - alpha
+    assert torch.allclose(targets.sum(dim=0), torch.ones_like(alpha))
+    return targets
 
 
 def _compute_binary_metrics(pred_p_paired, labels):
@@ -198,78 +176,30 @@ class DiscriminatorTrainer(L.LightningModule):
         self,
         c1,
         c2,
-        is_positive_pair,
+        pair_targets,
         pi_test,
     ):
-        emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
-        left, right, labels, indices_1, indices_2 = _build_pairs(
-            emb_c1,
-            emb_c2,
-            is_positive_pair,
-        )
-        training_logits = self.discriminator.logit(left, right).flatten(
-            start_dim=1
-        )
-        assert training_logits.shape == labels.shape
+        training_logits = self._score_pair_matrix(c1, c2)
         pmi = self.discriminator.pmi(training_logits)
         test_prior_log_odds = math.log(pi_test / (1.0 - pi_test))
         logits = pmi + test_prior_log_odds
         pred_p_paired = p_joint(pmi, pi_test)
-        return (
-            pred_p_paired,
-            labels,
-            indices_1,
-            indices_2,
-            logits,
-        )
+        return pred_p_paired, pair_targets, logits
 
-    def _log_deformation_stats(self, batch, batch_size):
-        if "deform_sigma" not in batch:
-            return
-
-        n_deformed_negative_copies = (
-            self.cfg.train.data_pipeline.deformed_negative_pairs.n_copies_per_positive
+    def _score_pair_matrix(
+        self,
+        c1,
+        c2,
+    ):
+        """encode both batches and return the raw B by B logit matrix."""
+        emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
+        logit_matrix = self.discriminator.logit_matrix(
+            emb_c1,
+            emb_c2,
         )
-        deformation_mask = (
-            ~batch["is_positive_pair"]
-            if n_deformed_negative_copies > 0
-            else torch.ones_like(batch["is_positive_pair"], dtype=torch.bool)
-        )
-        metrics = {
-            "train/deform_sigma": (
-                batch["deform_sigma"][deformation_mask].float().mean()
-            ),
-        }
-        if n_deformed_negative_copies == 0:
-            deform_failed = batch["deform_failed"][deformation_mask].float()
-            metrics.update(
-                {
-                    "train/deform_n_attempts": (
-                        batch["deform_n_attempts"][deformation_mask]
-                        .float()
-                        .mean()
-                    ),
-                    "train/deform_failure_rate": deform_failed.mean(),
-                    "train/deform_overlap": (
-                        batch["deform_overlap"][deformation_mask]
-                        .float()
-                        .mean()
-                    ),
-                    "train/deform_mean_tried_overlap": (
-                        batch["deform_mean_tried_overlap"][deformation_mask]
-                        .float()
-                        .mean()
-                    ),
-                }
-            )
-        self.log_dict(
-            metrics,
-            on_step=True,
-            on_epoch=False,
-            prog_bar=False,
-            logger=True,
-            batch_size=batch_size,
-        )
+        batch_size = c1.shape[0]
+        assert logit_matrix.shape == (batch_size, batch_size, 1, 1, 1)
+        return logit_matrix.reshape(batch_size, batch_size)
 
     def _batch_viz_due(self, split):
         if split == "train":
@@ -288,22 +218,28 @@ class DiscriminatorTrainer(L.LightningModule):
         split,
         labels,
         pred_p_paired,
-        indices_1,
-        indices_2,
     ):
         due, iteration = self._batch_viz_due(split)
         if not due:
             return
 
         pred_label = (pred_p_paired >= 0.5).float()
+        target_label = (labels >= 0.5).float()
+        batch_size = labels.shape[0]
+        batch_indices = torch.arange(batch_size, device=labels.device)
+        indices_1 = batch_indices[:, None].expand(-1, batch_size).reshape(-1)
+        indices_2 = batch_indices[None, :].expand(batch_size, -1).reshape(-1)
+        pair_c2 = batch["c2"][indices_2]
         samplewise_info = {
             "indices_1": indices_1,
             "indices_2": indices_2,
+            "pair_c2": pair_c2,
             "metrics": {
-                "label": labels,
-                "pred_p_paired": pred_p_paired,
-                "pred_label": pred_label,
-                "is_correct": (pred_label == labels).float(),
+                "label": labels.reshape(-1),
+                "pred_p_paired": pred_p_paired.reshape(-1),
+                "pred_label": pred_label.reshape(-1),
+                "absolute_error": (pred_p_paired - labels).abs().reshape(-1),
+                "is_correct": (pred_label == target_label).float().reshape(-1),
             },
         }
         log_batch_viz(
@@ -323,33 +259,31 @@ class DiscriminatorTrainer(L.LightningModule):
         )
 
     def training_step(self, batch, batch_idx):
-        is_positive_pair = batch["is_positive_pair"].bool()
-        batch_size = int(is_positive_pair.sum().item())
+        batch_size = batch["c1"].shape[0]
         assert batch_size == self.cfg.train.micro_batch_size, (
-            f"sampler produced {batch_size} positive patches, expected "
+            f"sampler produced {batch_size} patches, expected "
             f"{self.cfg.train.micro_batch_size}"
         )
 
         c1 = batch["c1"]
         c2 = batch["c2"]
-
-        (
-            pred_p_paired,
-            labels,
-            indices_1,
-            indices_2,
-            logits,
-        ) = self._predict_pair_batch(
-            c1,
-            c2,
-            is_positive_pair,
-            pi_test=self.pi_train,
+        alpha = batch["mixup_alpha"]
+        partner_indices = batch["mixup_partner_index"]
+        pair_targets = _mixup_target_matrix(
+            alpha=alpha,
+            partner_indices=partner_indices,
         )
+        mixup_alpha_mean = (
+            alpha.mean() if alpha.shape[0] > 0 else c1.new_tensor(0.0)
+        )
+
+        training_logits = self._score_pair_matrix(c1, c2)
         loss, _ = _siglip_loss(
-            logits,
-            labels,
+            training_logits,
+            pair_targets,
             batch_size,
         )
+        pred_p_paired = torch.sigmoid(training_logits)
         self.log(
             "train/siglip_loss",
             loss,
@@ -370,15 +304,19 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
-        self._log_deformation_stats(batch=batch, batch_size=batch_size)
-
+        self.log(
+            "train/mixup_alpha",
+            mixup_alpha_mean,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
         self._maybe_log_batch_viz(
             batch=batch,
             split="train",
-            labels=labels,
+            labels=pair_targets,
             pred_p_paired=pred_p_paired,
-            indices_1=indices_1,
-            indices_2=indices_2,
         )
 
         return loss
@@ -387,22 +325,15 @@ class DiscriminatorTrainer(L.LightningModule):
         c1 = batch["c1"]
         c2 = batch["c2"]
         batch_size = c1.shape[0]
-        is_positive_pair = torch.ones(
+        pair_targets = torch.eye(
             batch_size,
             device=c1.device,
-            dtype=torch.bool,
+            dtype=torch.float32,
         )
-
-        (
-            pred_p_paired,
-            labels,
-            indices_1,
-            indices_2,
-            logits,
-        ) = self._predict_pair_batch(
+        pred_p_paired, labels, logits = self._predict_pair_batch(
             c1,
             c2,
-            is_positive_pair,
+            pair_targets,
             pi_test=0.5,
         )
         loss, per_pair_siglip_loss = _siglip_loss(
@@ -411,17 +342,23 @@ class DiscriminatorTrainer(L.LightningModule):
             batch_size,
         )
 
-        labels_int = labels.long()
-        self.val_accuracy(pred_p_paired, labels_int)
-        self.val_precision(pred_p_paired, labels_int)
-        self.val_recall(pred_p_paired, labels_int)
-        self.val_auroc(pred_p_paired, labels_int)
+        labels_int = labels.long().reshape(-1)
+        pred_flat = pred_p_paired.reshape(-1)
+        self.val_accuracy(pred_flat, labels_int)
+        self.val_precision(pred_flat, labels_int)
+        self.val_recall(pred_flat, labels_int)
+        self.val_auroc(pred_flat, labels_int)
+        pair_spacing = batch["spacing"][:, None, :].expand(
+            batch_size,
+            batch_size,
+            -1,
+        )
         self.val_spacing_outputs.append(
             {
-                "pred_p_paired": pred_p_paired.detach().cpu(),
-                "labels": labels.detach().cpu(),
-                "per_pair_siglip_loss": per_pair_siglip_loss.detach().cpu(),
-                "spacing": batch["spacing"][indices_1].detach().cpu(),
+                "pred_p_paired": pred_flat.detach().cpu(),
+                "labels": labels.reshape(-1).detach().cpu(),
+                "per_pair_siglip_loss": per_pair_siglip_loss.reshape(-1).detach().cpu(),
+                "spacing": pair_spacing.reshape(-1, 3).detach().cpu(),
             }
         )
 
@@ -460,8 +397,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 split="val",
                 labels=labels,
                 pred_p_paired=pred_p_paired,
-                indices_1=indices_1,
-                indices_2=indices_2,
             )
 
         return loss
