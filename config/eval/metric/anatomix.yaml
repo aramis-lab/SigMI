@@ -18,6 +18,7 @@ local_cost:
 
 # source: upstream Anatomix instance_optimization.py MIND-SSC arguments.
 mind:
+  enabled: true
   radius: 1
   dilation: 2
   # source: literal masked-feature constants in upstream ConvexAdam/Anatomix.

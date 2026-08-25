@@ -29,9 +29,9 @@ def _minmax(image, clip):
 
 
 class AnatomixMetric(Metric):
-    """combine published anatomix features with MIND-SSC.
+    """construct the configured published anatomix representation.
 
-    the configured feature scale reproduces the paper's SSD representation.
+    MIND inclusion and network scaling select the paper's solver-specific form.
     """
 
     name = "anatomix"
@@ -42,12 +42,15 @@ class AnatomixMetric(Metric):
         self.metric_cfg = metric_cfg
         self.radius = int(metric_cfg.mind.radius)
         self.dilation = int(metric_cfg.mind.dilation)
+        self.include_mind = bool(metric_cfg.mind.enabled)
         self.mask_erosion_kernel_size = int(
             metric_cfg.mind.mask.erosion_kernel_size
         )
         self.mask_erosion_threshold = float(metric_cfg.mind.mask.erosion_threshold)
         self.mask_downsample_factor = int(metric_cfg.mind.mask.downsample_factor)
-        self.preprocess_spatial_multiple = self.mask_downsample_factor
+        self.preprocess_spatial_multiple = (
+            self.mask_downsample_factor if self.include_mind else 1
+        )
         self.loss_scale = float(metric_cfg.loss_scale)
         self.feature_scale = float(metric_cfg.feature_scale)
         self.roi_size = tuple(int(value) for value in metric_cfg.sliding_window.roi_size)
@@ -83,7 +86,7 @@ class AnatomixMetric(Metric):
         mapping_filter,
         output_coordinate_system=None,
     ):
-        """filter the image, then construct Anatomix and MIND features."""
+        """filter the image, then construct the configured features."""
         image = mapping_filter(image)
         values, mask = mapping_values_and_mask(image)
         assert values.ndim == 5 and values.shape[0] == 1, (
@@ -110,24 +113,27 @@ class AnatomixMetric(Metric):
                 mode=self.sliding_window_mode,
                 sigma_scale=self.sigma_scale,
             )
-            mind_input = fill_masked_image(
-                values,
-                mask,
-                erosion_kernel_size=self.mask_erosion_kernel_size,
-                erosion_threshold=self.mask_erosion_threshold,
-                downsample_factor=self.mask_downsample_factor,
-            )
-            mind_features = MINDSSC(
-                mind_input,
-                radius=self.radius,
-                dilation=self.dilation,
-                device=values.device,
-            )
             network_features = network_features * mask.to(network_features.dtype)
-            features = torch.cat(
-                [mind_features, self.feature_scale * network_features],
-                dim=1,
-            )
+            if self.include_mind:
+                mind_input = fill_masked_image(
+                    values,
+                    mask,
+                    erosion_kernel_size=self.mask_erosion_kernel_size,
+                    erosion_threshold=self.mask_erosion_threshold,
+                    downsample_factor=self.mask_downsample_factor,
+                )
+                mind_features = MINDSSC(
+                    mind_input,
+                    radius=self.radius,
+                    dilation=self.dilation,
+                    device=values.device,
+                )
+                features = torch.cat(
+                    [mind_features, self.feature_scale * network_features],
+                    dim=1,
+                )
+            else:
+                features = self.feature_scale * network_features
         prepared = mapping_from_values(features, image, mask)
         if output_coordinate_system is not None:
             prepared = resample_mapping(prepared, output_coordinate_system)

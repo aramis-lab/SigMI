@@ -973,6 +973,7 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
             "loss_scale": 12.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
             "mind": {
+                "enabled": True,
                 "radius": 1,
                 "dilation": 2,
                 "mask": {
@@ -1035,6 +1036,61 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
         atol=1e-6,
         rtol=0.0,
     )
+
+
+def test_parameterized_anatomix_metric_reproduces_ants_ours_channels():
+    checkpoint = (
+        Path(__file__).parents[1]
+        / "third_party"
+        / "anatomix"
+        / "model-weights"
+        / "anatomix.pth"
+    )
+    cfg = OmegaConf.create(
+        {
+            "name": "anatomix",
+            "checkpoint_path": str(checkpoint),
+            "fixed_clip": [-0.5, 0.5],
+            "moving_clip": None,
+            "feature_scale": 1.0,
+            "loss_scale": 1.0,
+            "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
+            "mind": {
+                "enabled": False,
+                "radius": 1,
+                "dilation": 2,
+                "mask": {
+                    "erosion_kernel_size": 3,
+                    "erosion_threshold": 0.9,
+                    "downsample_factor": 2,
+                },
+            },
+            "model": {
+                "num_downs": 4,
+                "channel_multiplier": 16,
+                "output_channels": 16,
+                "norm": "batch",
+                "interpolation": "nearest",
+                "pooling": "Max",
+            },
+            "sliding_window": {
+                "roi_size": [32, 32, 32],
+                "batch_size": 2,
+                "overlap": 0.8,
+                "sigma_scale": 0.25,
+                "mode": "gaussian",
+            },
+        }
+    )
+    image = torch.linspace(-1.0, 1.0, 32**3).reshape(1, 1, 32, 32, 32)
+    metric = AnatomixMetric(cfg)
+
+    actual = mapping_values(_preprocess(metric, image, role="fixed"))
+    with torch.no_grad():
+        expected = metric.model(_minmax(image, (-0.5, 0.5)))
+
+    assert actual.shape == (1, 16, 32, 32, 32)
+    torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)
 
 
 @pytest.mark.parametrize(

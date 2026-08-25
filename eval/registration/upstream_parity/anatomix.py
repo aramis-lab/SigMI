@@ -40,6 +40,7 @@ def _metric_cfg(checkpoint_path):
             "loss_scale": 12.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
             "mind": {
+                "enabled": True,
                 "radius": 1,
                 "dilation": 2,
                 "mask": {

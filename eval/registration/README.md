@@ -124,6 +124,16 @@ Both image and deformation smoothing are solver operations. They remain
 distinct: MultiResSVF's Gaussian image filtering prepares a pyramid level, while
 the deformation-smoothing settings act on transformation parameters or fields.
 
+`ANTsSyNSolver` reproduces the ANTs protocol in Anatomix Appendix B.4. It calls
+the compiled `antsRegistration` entrypoint through ANTsPy without a subprocess.
+The baseline arm applies one Mattes mutual-information metric to the raw input
+volumes. Feature arms apply one MeanSquares metric per prepared feature channel.
+All arms share the paper's deformable-only SyN transform, masks, iterations,
+pyramid, and interpolation settings. The returned LPS physical warp is converted
+to the evaluator's XYZ moving-voxel displacement convention. The modular
+metric's own loss is diagnostic and is evaluated only for the initial and final
+history rows.
+
 ## Metric interface
 
 `../metrics/interface.py` contains the behavior-free shared `Metric`
