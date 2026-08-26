@@ -53,13 +53,11 @@ def _trainer_cfg():
         {
             "seed": 42,
             "train": {
-                "effective_train_batch_size": 2,
                 "micro_batch_size": 2,
+                "dataset_batches_per_step": {"synthetic": 1},
                 "train_loader_kwargs": {
                 },
-                "trainer_kwargs": {
-                    "accumulate_grad_batches": 1,
-                },
+                "trainer_kwargs": {},
                 "optimizer": {
                     "type": "adam",
                     "kwargs": {
@@ -234,6 +232,7 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
 
     trainer.log = capture_log
     batch = {
+        "dataset_name": "synthetic",
         "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
         "c2": torch.tensor([1.5, 2.5]).view(2, 1, 1, 1, 1),
         "id": torch.tensor([0, 1]),
@@ -247,8 +246,11 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
     torch.testing.assert_close(loss, logged["train/siglip_loss"])
     assert set(logged) == {
         "train/siglip_loss",
+        "train/synthetic/siglip_loss",
         "train/source_volume_count",
+        "train/synthetic/source_volume_count",
         "train/mixup_alpha",
+        "train/synthetic/mixup_alpha",
     }
     assert logged["train/source_volume_count"] == 2.0
 
@@ -262,6 +264,7 @@ def test_training_step_uses_two_way_soft_targets_with_constant_prior():
     logged = {}
     trainer.log = lambda name, value, **kwargs: logged.update({name: value})
     batch = {
+        "dataset_name": "synthetic",
         "c1": torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1),
         "c2": torch.tensor([2.25, 1.75]).view(2, 1, 1, 1, 1),
         "id": torch.tensor([10, 10]),

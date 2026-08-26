@@ -2,16 +2,24 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
+import lightning as L
 import pytest
 import torch
 from hydra import compose, initialize_config_dir
 from lightning.fabric.plugins.io import TorchCheckpointIO
 from omegaconf import OmegaConf
 from torch.utils.data import default_collate
+from torchdata.stateful_dataloader import StatefulDataLoader
 
 from data.batch_transform import SpacingBatchIndex
+from train.multi_dataset import MultiDatasetTrainLoader
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
-from train_discriminator import _get_callbacks, _get_checkpoint, _get_dataloaders
+from train_discriminator import (
+    _get_callbacks,
+    _get_checkpoint,
+    _get_dataloaders,
+    _get_trainer_kwargs,
+)
 
 
 def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
@@ -90,10 +98,12 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert "drop_last" not in cfg.train.val_loader_kwargs
     assert cfg.train.num_validation_epochs == 50
     assert cfg.train.trainer_kwargs.max_steps == 100000
-    assert cfg.train.trainer_kwargs.val_check_interval == (
+    trainer_kwargs = _get_trainer_kwargs(cfg)
+    assert trainer_kwargs["val_check_interval"] == (
         cfg.train.checkpoint.every_n_train_steps
-        * cfg.train.trainer_kwargs.accumulate_grad_batches
+        * trainer_kwargs["accumulate_grad_batches"]
     )
+    assert trainer_kwargs["accumulate_grad_batches"] == 4
     assert cfg.train.checkpoint.every_n_train_steps == (
         cfg.train.trainer_kwargs.max_steps // cfg.train.num_validation_epochs
     )
@@ -189,7 +199,6 @@ def test_siglip_bias_init_tracks_train_microbatch_size():
             overrides=[
                 "run.name=test",
                 "train.micro_batch_size=8",
-                "train.effective_train_batch_size=32",
             ],
         )
     OmegaConf.resolve(default_cfg)
@@ -283,7 +292,15 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
         {
             "seed": 3,
             "train": {
-                "data": {},
+                "validation_data": {},
+                "datasets": {
+                    "synthetic": {"name": "synthetic"},
+                    "synthetic_us": {"name": "synthetic-us"},
+                },
+                "dataset_batches_per_step": {
+                    "synthetic": 1,
+                    "synthetic_us": 1,
+                },
                 "micro_batch_size": 4,
                 "val_micro_batch_size": 4,
                 "val_patches_per_volume": 2,
@@ -328,11 +345,24 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
     )
 
     train_loader, val_loader = _get_dataloaders(cfg)
-    batch = next(iter(train_loader))
+    train_iterator = iter(train_loader)
+    synthetic_batch = next(train_iterator)
+    synthetic_us_batch = next(train_iterator)
 
-    assert isinstance(train_loader.batch_sampler, SpacingAwareBatchSampler)
-    assert batch["index"].shape == (2,)
-    assert torch.equal(batch["spacing"], torch.ones(2, 3))
+    assert isinstance(train_loader, MultiDatasetTrainLoader)
+    assert set(train_loader.loaders) == {"synthetic", "synthetic_us"}
+    assert (
+        train_loader.loaders["synthetic"]
+        is not train_loader.loaders["synthetic_us"]
+    )
+    assert train_loader.loaders["synthetic"].num_workers == 0
+    assert train_loader.loaders["synthetic_us"].num_workers == 0
+    synthetic_loader = train_loader.loaders["synthetic"]
+    assert isinstance(synthetic_loader.batch_sampler, SpacingAwareBatchSampler)
+    assert synthetic_batch["index"].shape == (2,)
+    assert torch.equal(synthetic_batch["spacing"], torch.ones(2, 3))
+    assert synthetic_batch["dataset_name"] == "synthetic"
+    assert synthetic_us_batch["dataset_name"] == "synthetic_us"
     assert isinstance(val_loader.batch_sampler, SpacingAwareBatchSampler)
     assert val_loader.batch_sampler.spacing_schedule == "round_robin"
     assert val_loader.batch_sampler.target_patch_count == 4
@@ -395,7 +425,7 @@ def test_original_spacing_ablation_keeps_shared_loader_and_backend():
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.data.backend.resolve_io == "full"
+    assert cfg.train.validation_data.backend.resolve_io == "full"
     assert cfg.train.train_loader_kwargs.num_workers == 16
     assert "prefetch_factor" not in cfg.train.train_loader_kwargs
 
@@ -541,35 +571,48 @@ def test_default_config_has_one_fixed_siglip_training_path():
     assert "grouping" not in cfg.train.data_pipeline
     assert cfg.train.micro_batch_size == 32
     assert cfg.train.val_micro_batch_size == 16
-    assert cfg.train.effective_train_batch_size == 128
-    assert cfg.train.trainer_kwargs.accumulate_grad_batches == 4
+    assert cfg.train.dataset_batches_per_step == {
+        "synthetic": 2,
+        "synthetic_us": 2,
+    }
+    trainer_kwargs = _get_trainer_kwargs(cfg)
+    assert trainer_kwargs["accumulate_grad_batches"] == 4
+    assert (
+        cfg.train.micro_batch_size * trainer_kwargs["accumulate_grad_batches"]
+        == 128
+    )
     assert "batch_size" not in cfg.train.train_loader_kwargs
     assert cfg.train.data_pipeline.patch_size == [33, 33, 33]
 
 
-def test_cate_mri_us_config_exposes_variant_modality_subsets():
+def test_synthetic_us_config_exposes_variant_modality_subsets():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(
             config_name="pipeline",
-            overrides=["run.name=test", "data@train.data=cate-mri-us"],
+            overrides=[
+                "run.name=test",
+                "data@train.validation_data=synthetic-us",
+            ],
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.data.name == "cate-mri-us"
-    assert cfg.train.data.root_dir == "ds/synthetic_us/synthetic_mri-us"
-    assert cfg.train.data.sample_variants.enabled is True
-    assert cfg.train.data.modality_sampling.c1 == ["flair", "t1", "t2"]
-    assert cfg.train.data.modality_sampling.c2 == [
+    assert cfg.train.validation_data.name == "synthetic-us"
+    assert cfg.train.validation_data.root_dir == "ds/synthetic_us/synthetic_mri-us"
+    assert cfg.train.validation_data.sample_variants.enabled is True
+    assert cfg.train.validation_data.modality_sampling.c1 == ["flair", "t1", "t2"]
+    assert cfg.train.validation_data.modality_sampling.c2 == [
         "us_0p3",
         "us_0p5",
         "us_0p7",
         "us_1p0",
     ]
-    assert cfg.train.data.metadata.file == "ds/synthetic_us/cate_mri_us.json"
-    assert cfg.train.data.preprocessing.foreground_mask.source_key == "us_0p3"
-    assert cfg.train.data.materialization.extra_keys == ["foreground_mask"]
-    modalities = {modality.name: modality for modality in cfg.train.data.modalities}
+    assert cfg.train.validation_data.metadata.file == "ds/synthetic_us/synthetic_us.json"
+    assert cfg.train.validation_data.preprocessing.foreground_mask.source_key == "us_0p3"
+    assert cfg.train.validation_data.materialization.extra_keys == ["foreground_mask"]
+    modalities = {
+        modality.name: modality for modality in cfg.train.validation_data.modalities
+    }
     assert "segmentations" not in modalities
 
 
@@ -596,14 +639,22 @@ def test_dataset_configs_map_named_modalities_to_c1_and_c2(
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(
             config_name="pipeline",
-            overrides=["run.name=test", f"data@train.data={data_name}"],
+            overrides=[
+                "run.name=test",
+                f"data@train.validation_data={data_name}",
+            ],
         )
     OmegaConf.resolve(cfg)
 
-    assert [modality.name for modality in cfg.train.data.modalities] == source_modalities
-    assert all("enabled" not in modality for modality in cfg.train.data.modalities)
-    assert cfg.train.data.modality_sampling.c1 == c1_modalities
-    assert cfg.train.data.modality_sampling.c2 == c2_modalities
+    assert [
+        modality.name for modality in cfg.train.validation_data.modalities
+    ] == source_modalities
+    assert all(
+        "enabled" not in modality
+        for modality in cfg.train.validation_data.modalities
+    )
+    assert cfg.train.validation_data.modality_sampling.c1 == c1_modalities
+    assert cfg.train.validation_data.modality_sampling.c2 == c2_modalities
 
 
 @pytest.mark.parametrize(
@@ -663,7 +714,7 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
     ("dataset_ablation", "data_name"),
     [
         ("synthetic", "synthetic"),
-        ("cate_mri_us", "cate-mri-us"),
+        ("cate_mri_us", "synthetic-us"),
     ],
 )
 def test_training_dataset_ablation_pairs_validation_and_registration_data(
@@ -681,12 +732,163 @@ def test_training_dataset_ablation_pairs_validation_and_registration_data(
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.data.name == data_name
+    assert cfg.train.validation_data.name == data_name
+    active_dataset_names = [
+        dataset_name
+        for dataset_name, count in cfg.train.dataset_batches_per_step.items()
+        if count > 0
+    ]
+    assert len(active_dataset_names) == 1
+    assert cfg.train.datasets[active_dataset_names[0]].name == data_name
     extensive_cfg = cfg.train.extensive_validation
     assert extensive_cfg.registration.data.name == data_name
     assert extensive_cfg.registration.dataset.split == "val"
     assert extensive_cfg.controlled_deformation.data.name == data_name
     assert extensive_cfg.controlled_deformation.dataset.split == "val"
+
+
+def test_combined_training_dataset_ablation_uses_both_datasets():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "+ablations/training_dataset=combined",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.train.validation_data.name == "synthetic"
+    assert cfg.train.validation_data.splits == {
+        "train": 0.85,
+        "val": 0.05,
+        "test": 0.10,
+    }
+    assert cfg.train.datasets.synthetic.name == "synthetic"
+    assert cfg.train.datasets.synthetic_us.name == "synthetic-us"
+    assert cfg.train.dataset_batches_per_step == {
+        "synthetic": 2,
+        "synthetic_us": 2,
+    }
+    extensive_cfg = cfg.train.extensive_validation
+    assert extensive_cfg.registration.data.name == "synthetic"
+    assert extensive_cfg.controlled_deformation.data.name == "synthetic"
+
+
+def _make_named_stateful_loader(dataset_name, length):
+    return StatefulDataLoader(
+        [
+            {
+                "value": torch.tensor(index),
+                "source": dataset_name,
+            }
+            for index in range(length)
+        ],
+        batch_size=None,
+        num_workers=0,
+    )
+
+
+def _make_multi_dataset_loader():
+    return MultiDatasetTrainLoader(
+        loaders={
+            "synthetic": _make_named_stateful_loader("synthetic", 3),
+            "synthetic_us": _make_named_stateful_loader("synthetic_us", 2),
+        },
+        dataset_batches_per_step={
+            "synthetic": 2,
+            "synthetic_us": 1,
+        },
+    )
+
+
+def test_multi_dataset_loader_emits_dataset_pure_accumulation_groups():
+    loader = _make_multi_dataset_loader()
+
+    batches = list(loader)
+    dataset_schedule = [batch["dataset_name"] for batch in batches]
+
+    assert len(batches) % 3 == 0
+    assert all(
+        dataset_schedule[index : index + 3]
+        == ["synthetic", "synthetic", "synthetic_us"]
+        for index in range(0, len(dataset_schedule), 3)
+    )
+    assert all(batch["dataset_name"] == batch["source"] for batch in batches)
+
+
+def test_multi_dataset_loader_restores_each_loader_and_schedule_position():
+    loader = _make_multi_dataset_loader()
+    iterator = iter(loader)
+    next(iterator)
+    next(iterator)
+    next(iterator)
+    next(iterator)
+    state = loader.state_dict()
+    expected = [
+        (batch["dataset_name"], int(batch["value"]))
+        for batch in iterator
+    ]
+
+    restored = _make_multi_dataset_loader()
+    restored.load_state_dict(state)
+    actual = [
+        (batch["dataset_name"], int(batch["value"]))
+        for batch in restored
+    ]
+
+    assert actual == expected
+
+
+class _OptimizerStepRecorder(L.LightningModule):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.tensor(1.0))
+        self.dataset_names = []
+
+    def training_step(self, batch, batch_idx):
+        self.dataset_names.append(batch["dataset_name"])
+        return self.weight.square() * batch["value"].float()
+
+    def configure_optimizers(self):
+        return torch.optim.SGD(self.parameters(), lr=0.01)
+
+
+def test_lightning_optimizer_steps_align_with_complete_dataset_schedule():
+    loader = MultiDatasetTrainLoader(
+        loaders={
+            "synthetic": _make_named_stateful_loader("synthetic", 8),
+            "synthetic_us": _make_named_stateful_loader("synthetic_us", 8),
+        },
+        dataset_batches_per_step={
+            "synthetic": 2,
+            "synthetic_us": 1,
+        },
+    )
+    model = _OptimizerStepRecorder()
+    trainer = L.Trainer(
+        accelerator="cpu",
+        devices=1,
+        max_steps=2,
+        accumulate_grad_batches=3,
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+
+    trainer.fit(model, train_dataloaders=loader)
+
+    assert trainer.global_step == 2
+    assert model.dataset_names == [
+        "synthetic",
+        "synthetic",
+        "synthetic_us",
+        "synthetic",
+        "synthetic",
+        "synthetic_us",
+    ]
 
 
 def test_extensive_validation_checkpoint_is_not_a_model_checkpoint_callback(tmp_path):

@@ -22,6 +22,7 @@ from train.csv_logging import ResumableCSVLogger
 from train.trainer import DiscriminatorTrainer
 from train.local_logging import LocalCurvePlotCallback
 from train.datasets import get_train_ds, get_val_ds, val_pixdim_choices
+from train.multi_dataset import MultiDatasetTrainLoader, accumulation_batches
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
 from utils.determinism import (
     make_torch_generator,
@@ -40,10 +41,16 @@ _HPC_CHECKPOINT_PATTERN = re.compile(r"hpc_ckpt_(?P<version>\d+)\.ckpt")
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
-def _get_spacing_batch_sampler(train_cfg, seed, dataset_size):
+def _get_spacing_batch_sampler(
+    train_cfg,
+    data_cfg,
+    seed,
+    generator_offset,
+    dataset_size,
+):
     spacing_cfg = train_cfg.data_pipeline.spacing.train
     geometries = get_sampling_geometries(
-        train_cfg.data,
+        data_cfg,
         seed=seed,
         split="train",
     )
@@ -78,13 +85,13 @@ def _get_spacing_batch_sampler(train_cfg, seed, dataset_size):
         ),
         patch_count=train_cfg.data_pipeline.patching.count,
         target_patch_count=train_cfg.micro_batch_size,
-        generator=make_torch_generator(seed, offset=100),
+        generator=make_torch_generator(seed, offset=generator_offset),
     )
 
 
-def _get_val_batch_sampler(train_cfg, seed, dataset_size):
+def _get_val_batch_sampler(train_cfg, data_cfg, seed, dataset_size):
     geometries = get_sampling_geometries(
-        train_cfg.data,
+        data_cfg,
         seed=seed,
         split="val",
     )
@@ -109,44 +116,82 @@ def _get_val_batch_sampler(train_cfg, seed, dataset_size):
 
 def _get_dataloaders(cfg):
     train_cfg = cfg.train
+    accumulation_batches(train_cfg.dataset_batches_per_step)
 
-    reset_cache(train_cfg.data)
-
-    # datasets
-    train_ds = get_train_ds(
-        train_cfg,
-        seed=cfg.seed,
-        split="train",
+    active_dataset_names = [
+        dataset_name
+        for dataset_name, batch_count in train_cfg.dataset_batches_per_step.items()
+        if batch_count > 0
+    ]
+    assert set(active_dataset_names) <= set(train_cfg.datasets), (
+        "every active training dataset must have a dataset config"
     )
-    val_ds = get_val_ds(train_cfg, seed=cfg.seed, split="val")
-    seed_dataset_transforms(train_ds, seed=cfg.seed + 1000)
+
+    reset_cache(train_cfg.validation_data)
+    for dataset_name in active_dataset_names:
+        reset_cache(train_cfg.datasets[dataset_name])
+
+    # validation stays on the configured reference dataset. training datasets
+    # each get their own dataset, sampler, loader, workers, and random state.
+    validation_cfg = train_cfg.copy()
+    validation_cfg.data = train_cfg.validation_data
+    val_ds = get_val_ds(validation_cfg, seed=cfg.seed, split="val")
     seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 
     train_loader_kwargs = OmegaConf.to_container(
         cfg.train.train_loader_kwargs, resolve=True
+    )
+    total_train_workers = train_loader_kwargs.pop("num_workers")
+    assert total_train_workers % len(active_dataset_names) == 0, (
+        "train num_workers must be divisible by the active dataset count"
+    )
+    train_loader_kwargs["num_workers"] = (
+        total_train_workers // len(active_dataset_names)
     )
     val_loader_kwargs = OmegaConf.to_container(
         cfg.train.val_loader_kwargs, resolve=True
     )
 
     # dataloaders (stateful since we might checkpoint mid epoch)
-    batch_sampler = _get_spacing_batch_sampler(
-        train_cfg=train_cfg,
-        seed=cfg.seed,
-        dataset_size=len(train_ds),
-    )
-    train_loader = StatefulDataLoader(
-        train_ds,
-        batch_sampler=batch_sampler,
-        collate_fn=train_ds.get_collate_fn(),
-        generator=make_torch_generator(cfg.seed, offset=101),
-        worker_init_fn=make_worker_init_fn(),
-        **train_loader_kwargs,
+    train_loaders = {}
+    for dataset_index, dataset_name in enumerate(active_dataset_names):
+        dataset_train_cfg = train_cfg.copy()
+        dataset_train_cfg.data = train_cfg.datasets[dataset_name]
+        train_ds = get_train_ds(
+            dataset_train_cfg,
+            seed=cfg.seed,
+            split="train",
+        )
+        seed_dataset_transforms(
+            train_ds,
+            seed=cfg.seed + 1000 + 100 * dataset_index,
+        )
+        train_loaders[dataset_name] = StatefulDataLoader(
+            train_ds,
+            batch_sampler=_get_spacing_batch_sampler(
+                train_cfg=train_cfg,
+                data_cfg=train_cfg.datasets[dataset_name],
+                seed=cfg.seed,
+                generator_offset=100 + 100 * dataset_index,
+                dataset_size=len(train_ds),
+            ),
+            collate_fn=train_ds.get_collate_fn(),
+            generator=make_torch_generator(
+                cfg.seed,
+                offset=101 + 100 * dataset_index,
+            ),
+            worker_init_fn=make_worker_init_fn(),
+            **train_loader_kwargs,
+        )
+    train_loader = MultiDatasetTrainLoader(
+        loaders=train_loaders,
+        dataset_batches_per_step=train_cfg.dataset_batches_per_step,
     )
     val_loader = StatefulDataLoader(
         val_ds,
         batch_sampler=_get_val_batch_sampler(
             train_cfg=train_cfg,
+            data_cfg=train_cfg.validation_data,
             seed=cfg.seed,
             dataset_size=len(val_ds),
         ),
@@ -157,6 +202,24 @@ def _get_dataloaders(cfg):
     )
 
     return train_loader, val_loader
+
+
+def _get_trainer_kwargs(cfg):
+    """derive accumulation and validation cadence from the dataset schedule."""
+    trainer_kwargs = OmegaConf.to_container(
+        cfg.train.trainer_kwargs,
+        resolve=True,
+    )
+    assert "accumulate_grad_batches" not in trainer_kwargs
+    assert "val_check_interval" not in trainer_kwargs
+    accumulation_count = accumulation_batches(
+        cfg.train.dataset_batches_per_step
+    )
+    trainer_kwargs["accumulate_grad_batches"] = accumulation_count
+    trainer_kwargs["val_check_interval"] = (
+        cfg.train.checkpoint.every_n_train_steps * accumulation_count
+    )
+    return trainer_kwargs
 
 
 def _get_model(cfg):
@@ -355,7 +418,7 @@ def main(cfg):
         profiler = _get_profiler(cfg, output_dir)
 
         trainer = L.Trainer(
-            **cfg.train.trainer_kwargs,
+            **_get_trainer_kwargs(cfg),
             default_root_dir=output_dir,
             callbacks=callbacks,
             logger=loggers,

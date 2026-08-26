@@ -1,0 +1,13 @@
+# @package _global_
+
+defaults:
+  - override /data@train.validation_data: synthetic
+  - override /data@train.datasets.synthetic: synthetic
+  - override /data@train.datasets.synthetic_us: synthetic-us
+  - override /data@train.extensive_validation.registration.data: synthetic
+  - override /data@train.extensive_validation.controlled_deformation.data: synthetic
+
+train:
+  dataset_batches_per_step:
+    synthetic: 2
+    synthetic_us: 2

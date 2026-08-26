@@ -1,5 +1,6 @@
-effective_train_batch_size: 8
-micro_batch_size: ${oc.eval:${train.effective_train_batch_size} // ${train.trainer_kwargs.accumulate_grad_batches}}
+micro_batch_size: 8
+dataset_batches_per_step:
+  synthetic: 1
 val_micro_batch_size: 16 # one spacing per microbatch: 4 volumes * 4 patches
 val_patches_per_volume: 4 # negatives: 3 within vs 4 cross-volume candidates per anchor
 num_validation_epochs: 2
@@ -19,9 +20,7 @@ val_loader_kwargs:
 trainer_kwargs:
   max_steps: 20
   check_val_every_n_epoch: null # step based instead of epoch based
-  accumulate_grad_batches: 1
-  # approximate target; integer division and the final step can add one validation epoch
-  val_check_interval: ${oc.eval:${train.trainer_kwargs.max_steps} * ${train.trainer_kwargs.accumulate_grad_batches} // ${train.num_validation_epochs}}
+  # accumulation and validation intervals are derived from dataset_batches_per_step
   log_every_n_steps: 2
   accelerator: gpu
   devices: 1

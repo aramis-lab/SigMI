@@ -30,6 +30,7 @@ from eval.registration.controlled_deformation_evaluator import (
     evaluate_controlled_deformations,
 )
 from eval.registration.evaluator import run_registration_eval
+from train.multi_dataset import accumulation_batches
 from utils.spacing import spacing_to_name
 
 logger = logging.getLogger(__name__)
@@ -135,19 +136,9 @@ class DiscriminatorTrainer(L.LightningModule):
         self.val_auroc = BinaryAUROC()
         self.val_spacing_outputs = []
 
-        assert (
-            cfg.train.trainer_kwargs.accumulate_grad_batches >= 1
-        ), "accumulate_grad_batches must be >= 1"
-        assert (
-            cfg.train.effective_train_batch_size
-            % cfg.train.trainer_kwargs.accumulate_grad_batches
-            == 0
-        ), "effective_train_batch_size must be divisible by accumulate_grad_batches"
-        assert (
-            cfg.train.micro_batch_size
-            == cfg.train.effective_train_batch_size
-            // cfg.train.trainer_kwargs.accumulate_grad_batches
-        ), "micro_batch_size must match effective_train_batch_size // accumulate_grad_batches"
+        self.accumulation_batches = accumulation_batches(
+            cfg.train.dataset_batches_per_step
+        )
         assert cfg.train.micro_batch_size > 1, "micro_batch_size must be > 1"
         assert (
             cfg.train.batch_viz.max_samples <= cfg.train.micro_batch_size
@@ -171,6 +162,11 @@ class DiscriminatorTrainer(L.LightningModule):
             if trainer_logger.__class__.__name__ == "WandbLogger":
                 return trainer_logger.experiment
         raise ValueError("Expected a WandbLogger in trainer.loggers")
+
+    def on_fit_start(self):
+        assert (
+            self.trainer.accumulate_grad_batches == self.accumulation_batches
+        ), "trainer accumulation must match dataset_batches_per_step"
 
     def _predict_pair_batch(
         self,
@@ -218,6 +214,7 @@ class DiscriminatorTrainer(L.LightningModule):
         split,
         labels,
         pred_p_paired,
+        dataset_name=None,
     ):
         due, iteration = self._batch_viz_due(split)
         if not due:
@@ -245,7 +242,11 @@ class DiscriminatorTrainer(L.LightningModule):
         log_batch_viz(
             samplewise_info=samplewise_info,
             batch=batch,
-            key_prefix=f"{split}/batch_viz",
+            key_prefix=(
+                f"{split}/{dataset_name}/batch_viz"
+                if dataset_name is not None
+                else f"{split}/batch_viz"
+            ),
             wandb_run=self.wandb_run,
             global_step=self.global_step,
             iteration=iteration,
@@ -259,6 +260,9 @@ class DiscriminatorTrainer(L.LightningModule):
         )
 
     def training_step(self, batch, batch_idx):
+        dataset_name = batch["dataset_name"]
+        assert dataset_name in self.cfg.train.dataset_batches_per_step
+        assert self.cfg.train.dataset_batches_per_step[dataset_name] > 0
         batch_size = batch["c1"].shape[0]
         assert batch_size == self.cfg.train.micro_batch_size, (
             f"sampler produced {batch_size} patches, expected "
@@ -292,12 +296,28 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        self.log(
+            f"train/{dataset_name}/siglip_loss",
+            loss,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
         source_volume_count = batch["source_volume_count"]
         assert torch.all(source_volume_count == source_volume_count[0]), (
             "source_volume_count must match across the microbatch"
         )
         self.log(
             "train/source_volume_count",
+            source_volume_count[0].float(),
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            f"train/{dataset_name}/source_volume_count",
             source_volume_count[0].float(),
             on_step=True,
             prog_bar=False,
@@ -312,11 +332,20 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        self.log(
+            f"train/{dataset_name}/mixup_alpha",
+            mixup_alpha_mean,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
         self._maybe_log_batch_viz(
             batch=batch,
             split="train",
             labels=pair_targets,
             pred_p_paired=pred_p_paired,
+            dataset_name=dataset_name,
         )
 
         return loss

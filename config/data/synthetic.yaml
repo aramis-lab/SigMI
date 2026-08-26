@@ -17,7 +17,7 @@ sample_regex_pattern: "(?P<category_code>[a-z]+)_Sim_Suj_(?P<orig_index>\\d+)_(?
 
 # out
 metadata:
-  file: ds/synthetic_romain.json
+  file: ds/synthetic.json
   force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
@@ -45,9 +45,9 @@ registration:
   visualization_landmarks: 16
   visualization_landmark_radius_vox: 2
 splits:
-  train: 0.6
-  val: 0.2
-  test: 0.2
+  train: 0.85
+  val: 0.05
+  test: 0.10
 
 categories:
   - name: allen
