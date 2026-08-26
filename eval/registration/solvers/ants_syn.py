@@ -31,7 +31,10 @@ def _ants_channels(reference, values):
 def _ants_mask(reference, mask):
     """copy one project xyz validity mask into the ANTs reference geometry."""
     assert mask.ndim == 5 and tuple(mask.shape) == (1, 1, *reference.shape)
-    return reference.new_image_like(mask[0, 0].float().cpu().numpy())
+    mask_image = reference.new_image_like(
+        mask[0, 0].float().cpu().numpy()
+    )
+    return mask_image != 0
 
 
 def _metric_arguments(solver_cfg, fixed_images, moving_images):

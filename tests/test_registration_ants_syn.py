@@ -11,6 +11,7 @@ from eval.registration.mapping_utils import sample_image_pair_and_valid_mask
 import eval.registration.solvers.ants_syn as ants_syn_module
 from eval.registration.solvers.ants_syn import (
     ANTsSyNSolver,
+    _ants_mask,
     _evaluator_displacement_from_ants_warp,
     _run_ants_registration,
     _warp_values,
@@ -108,6 +109,20 @@ def _sample(tmp_path, spatial_shape=(24, 26, 28)):
         "moving_path": moving_path,
         "initial_affine": identity_affine(),
     }
+
+
+def test_ants_mask_is_a_binary_mask_image():
+    reference = ants.from_numpy(np.zeros((3, 4, 5), dtype=np.float32))
+    mask = torch.zeros((1, 1, 3, 4, 5), dtype=torch.bool)
+    mask[:, :, 1:, 2:, 3:] = True
+
+    mask_image = _ants_mask(reference, mask)
+
+    assert mask_image.pixeltype == "unsigned char"
+    np.testing.assert_array_equal(
+        mask_image.numpy(),
+        mask[0, 0].numpy().astype(np.uint8),
+    )
 
 
 def test_ants_syn_builds_literal_anatomix_paper_arguments(monkeypatch, tmp_path):
