@@ -65,7 +65,7 @@ CONVEX_ADAM_SOLVER_SPACE = {
     "lambda_weight": ("float", 1.0e-2, 1.0, True),
     "grid_spacing": ("int", 2, 6, False),
     "displacement_half_width": ("int", 1, 5, False),
-    "deformation_learning_rate": ("float", 1.0e-1, 2.0, True),
+    "deformation_learning_rate": ("float", 1.0e-2, 1.0e1, True),
 }
 
 MULTIRES_SVF_SOLVER_SPACE = {

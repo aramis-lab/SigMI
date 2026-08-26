@@ -32,10 +32,11 @@ search_space:
     low: 1
     high: 5
     log: false
-  # Upstream ConvexAdam/Anatomix use 1.0. Search 0.1..2.0 around that reference.
+  # Shared range widened after completed studies favored both previous boundaries.
+  # It retains the upstream 1.0 reference for this 80-step refinement.
   deformation_learning_rate:
     path: eval.registration.solver.learning_rate
     distribution: float
-    low: 1.0e-1
-    high: 2.0
+    low: 1.0e-2
+    high: 1.0e1
     log: true
