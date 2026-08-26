@@ -112,13 +112,13 @@ def _train_non_spatial_aug_transforms(cfg, image_keys):
     ]
 
 
-def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
+def get_train_ds(cfg, data_cfg, seed, split: Literal["train", "val", "test"]):
     """
     dataset for training a discriminator
     """
 
     base_ds, image_keys = get_persistent_dataset(
-        cfg.data,
+        data_cfg,
         seed=seed,
         split=split,
         resample_each_access=True,
@@ -281,8 +281,8 @@ def get_train_ds(cfg, seed, split: Literal["train", "val", "test"]):
         pre_transform=None,
         batch_transform=batch_transform,
         post_transform=masking_transform,
-        scipy_lazy=cfg.data.backend.scipy_lazy,
-        resolve_io=cfg.data.backend.resolve_io,
+        scipy_lazy=data_cfg.backend.scipy_lazy,
+        resolve_io=data_cfg.backend.resolve_io,
         spacing_request_key="requested_spacing",
     )
 
@@ -297,12 +297,12 @@ def val_pixdim_choices(cfg):
     ).tolist()
 
 
-def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
+def get_val_ds(cfg, data_cfg, seed, split: Literal["train", "val", "test"]):
     """
     dataset for validation during training of a discriminator
     """
     base_ds, image_keys = get_persistent_dataset(
-        cfg.data,
+        data_cfg,
         seed=seed,
         split=split,
         resample_each_access=False,
@@ -358,7 +358,7 @@ def get_val_ds(cfg, seed, split: Literal["train", "val", "test"]):
             ]
         ),
         post_transform=None,
-        scipy_lazy=cfg.data.backend.scipy_lazy,
-        resolve_io=cfg.data.backend.resolve_io,
+        scipy_lazy=data_cfg.backend.scipy_lazy,
+        resolve_io=data_cfg.backend.resolve_io,
         spacing_request_key="requested_spacing",
     )

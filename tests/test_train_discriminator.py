@@ -272,11 +272,11 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
     monkeypatch.setattr("train_discriminator.reset_cache", lambda data_cfg: None)
     monkeypatch.setattr(
         "train_discriminator.get_train_ds",
-        lambda train_cfg, seed, split: TrainDataset(),
+        lambda train_cfg, data_cfg, seed, split: TrainDataset(),
     )
     monkeypatch.setattr(
         "train_discriminator.get_val_ds",
-        lambda train_cfg, seed, split: ValDataset(),
+        lambda train_cfg, data_cfg, seed, split: ValDataset(),
     )
     monkeypatch.setattr(
         "train_discriminator.get_sampling_geometries",

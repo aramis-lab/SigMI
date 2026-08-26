@@ -768,7 +768,6 @@ def _minimal_cfg(scipy_lazy: bool):
 
 
 def _training_cfg(cfg):
-    cfg.train.data = cfg.data
     return cfg.train
 
 
@@ -1755,6 +1754,7 @@ def test_train_ds_backend_and_compose_lazy_policy(
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -1796,6 +1796,7 @@ def test_train_aug_keeps_spatial_aug_lazy_until_intensity_aug(tmp_path, monkeypa
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -1946,6 +1947,7 @@ def test_train_collate_assigns_same_source_derangement_partners(
     _stub_base_ds(monkeypatch)
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -1983,6 +1985,7 @@ def test_train_collate_applies_masking_after_per_sample_transforms(
     _stub_base_ds(monkeypatch)
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2145,6 +2148,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
 
     independent_ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2161,6 +2165,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
     cfg.train.data_pipeline.train_aug.non_spatial_sampling = "shared"
     shared_ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2186,6 +2191,7 @@ def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2208,6 +2214,7 @@ def test_val_ds_backend_and_compose_lazy_policy(
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="val",
     )
@@ -2235,6 +2242,7 @@ def test_val_ds_samples_adjacent_patches(tmp_path, monkeypatch):
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="val",
     )
@@ -2272,6 +2280,7 @@ def test_train_ds_applies_sampler_requested_spacing(tmp_path, monkeypatch):
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2306,6 +2315,7 @@ def test_train_ds_original_spacing_is_unchanged(tmp_path, monkeypatch):
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2343,6 +2353,7 @@ def test_val_ds_uses_sampler_requested_spacing(tmp_path, monkeypatch):
 
     ds = get_val_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="val",
     )
@@ -2419,11 +2430,13 @@ def test_microbatch_sizes_follow_train_cfg(tmp_path, monkeypatch):
 
     train_ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
     val_ds = get_val_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="val",
     )
@@ -2453,6 +2466,7 @@ def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypa
     with pytest.raises(AssertionError, match="at least two source volumes"):
         get_train_ds(
             cfg=_training_cfg(cfg),
+            data_cfg=cfg.data,
             seed=cfg.seed,
             split="train",
         )
@@ -2465,6 +2479,7 @@ def test_train_ds_wires_single_microbatch(tmp_path, monkeypatch):
 
     ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
@@ -2499,6 +2514,7 @@ def test_train_ds_patch_group_requires_two_source_volumes(tmp_path, monkeypatch)
     with pytest.raises(AssertionError, match="at least two source volumes"):
         get_train_ds(
             cfg=_training_cfg(cfg),
+            data_cfg=cfg.data,
             seed=cfg.seed,
             split="train",
         )
@@ -2511,11 +2527,13 @@ def test_train_and_val_ds_use_all_against_all_negatives(tmp_path, monkeypatch):
 
     train_ds = get_train_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="train",
     )
     val_ds = get_val_ds(
         cfg=_training_cfg(cfg),
+        data_cfg=cfg.data,
         seed=cfg.seed,
         split="val",
     )

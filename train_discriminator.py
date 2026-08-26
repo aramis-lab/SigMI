@@ -133,9 +133,12 @@ def _get_dataloaders(cfg):
 
     # validation stays on the configured reference dataset. training datasets
     # each get their own dataset, sampler, loader, workers, and random state.
-    validation_cfg = train_cfg.copy()
-    validation_cfg.data = train_cfg.validation_data
-    val_ds = get_val_ds(validation_cfg, seed=cfg.seed, split="val")
+    val_ds = get_val_ds(
+        train_cfg,
+        data_cfg=train_cfg.validation_data,
+        seed=cfg.seed,
+        split="val",
+    )
     seed_dataset_transforms(val_ds, seed=cfg.seed + 2000)
 
     train_loader_kwargs = OmegaConf.to_container(
@@ -155,10 +158,9 @@ def _get_dataloaders(cfg):
     # dataloaders (stateful since we might checkpoint mid epoch)
     train_loaders = {}
     for dataset_index, dataset_name in enumerate(active_dataset_names):
-        dataset_train_cfg = train_cfg.copy()
-        dataset_train_cfg.data = train_cfg.datasets[dataset_name]
         train_ds = get_train_ds(
-            dataset_train_cfg,
+            train_cfg,
+            data_cfg=train_cfg.datasets[dataset_name],
             seed=cfg.seed,
             split="train",
         )
