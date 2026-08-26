@@ -89,6 +89,9 @@ class AddDerangementPartnerIndicesB(RandomizableTransform):
 
         partner_indices = {}
         for group_indices in groups.values():
+            if len(group_indices) == 1:
+                partner_indices[group_indices[0]] = group_indices[0]
+                continue
             derangement = self.random_derangement(group_indices)
             partner_indices.update(dict(zip(group_indices, derangement)))
 

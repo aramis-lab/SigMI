@@ -1858,6 +1858,7 @@ def test_derangement_partners_and_mixup_use_passed_keys():
             (20.0, 1),
             (30.0, 2),
             (40.0, 2),
+            (50.0, 3),
         )
     ]
 
@@ -1866,17 +1867,18 @@ def test_derangement_partners_and_mixup_use_passed_keys():
 
     torch.testing.assert_close(
         torch.stack([sample["image"] for sample in mixed]),
-        torch.tensor([[17.5], [12.5], [37.5], [32.5]]),
+        torch.tensor([[17.5], [12.5], [37.5], [32.5], [50.0]]),
     )
     assert [sample["partner_index"].item() for sample in mixed] == [
         1,
         0,
         3,
         2,
+        4,
     ]
     torch.testing.assert_close(
         torch.stack([sample["alpha"] for sample in mixed]),
-        torch.full((4,), 0.25),
+        torch.tensor([0.25, 0.25, 0.25, 0.25, 1.0]),
     )
 
 

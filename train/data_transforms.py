@@ -344,6 +344,9 @@ class MixupB(RandomizableTransform):
                 int(sample[self.partner_index_key].item())
                 for sample in batch_list
             ]
+            for index, partner_index in enumerate(partner_indices):
+                if index == partner_index:
+                    alphas[index] = 1.0
         else:
             alphas = np.ones(batch_size, dtype=np.float32)
             partner_indices = list(range(batch_size))
