@@ -3,7 +3,10 @@ from pathlib import Path
 
 import torch
 
-from data.dataset import ensure_metadata
+from data.dataset import (
+    ensure_metadata,
+    pooled_nonzero_mask,
+)
 from data.registration import ensure_registration_dataset
 from data.registration_transforms import (
     identity_affine,
@@ -83,6 +86,34 @@ def _has_ground_truth(row):
     return has_label_maps or has_landmarks
 
 
+def _modality_masks(data_cfg, row, fixed, moving):
+    """derive masks from modalities that declare a mask format."""
+    sources = []
+    for modality_cfg in data_cfg.modalities:
+        mask_format = str(modality_cfg.mask_format)
+        if mask_format == "none":
+            continue
+        modality_code = str(modality_cfg.code)
+        if modality_code == str(row["fixed_modality_id"]):
+            sources.append(("fixed", modality_cfg, fixed))
+        if modality_code == str(row["moving_modality_id"]):
+            sources.append(("moving", modality_cfg, moving))
+    fixed_mask = None
+    moving_mask = None
+    for role, modality_cfg, image in sources:
+        assert str(modality_cfg.mask_format) == "pooled_nonzero"
+        mask = pooled_nonzero_mask(
+            image[0],
+            pool_size=int(modality_cfg.mask_pool_size),
+            threshold=float(modality_cfg.mask_pool_threshold),
+        ).unsqueeze(0)
+        if role == "fixed":
+            fixed_mask = mask
+        else:
+            moving_mask = mask
+    return fixed_mask, moving_mask
+
+
 class RegistrationDataset:
     """load registration pairs and their optional evaluation annotations.
 
@@ -90,6 +121,7 @@ class RegistrationDataset:
     """
 
     def __init__(self, data_cfg, selection_cfg, seed):
+        self.data_cfg = data_cfg
         self.synthesize_moving_image = selection_cfg.synthesize_moving_image
         if self.synthesize_moving_image:
             self.rows = _generated_registration_rows(
@@ -170,8 +202,12 @@ class RegistrationDataset:
             fixed_mask = load_foreground_mask(row["fixed_mask_path"])
             moving_mask = load_foreground_mask(row["moving_mask_path"])
         else:
-            fixed_mask = None
-            moving_mask = None
+            fixed_mask, moving_mask = _modality_masks(
+                self.data_cfg,
+                row,
+                fixed,
+                moving,
+            )
 
         sample = {
             "sample_id": row["sample_id"],

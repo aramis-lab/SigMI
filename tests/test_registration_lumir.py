@@ -185,6 +185,7 @@ def test_lumir_dataset_loads_one_fixed_pair_without_materialization(tmp_path):
     data_cfg = OmegaConf.create(
         {
             "root_dir": str(tmp_path),
+            "modalities": [],
             "metadata": {
                 "file": str(metadata_path),
                 "generate": False,

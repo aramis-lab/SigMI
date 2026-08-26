@@ -181,6 +181,11 @@ def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
         displacement_mesh=displacement_candidates,
         sampling_spacing=grid_sp,
     )
+    cost_volume = _mask_convex_cost_volume(
+        cost_volume=cost_volume,
+        fixed=fixed_stage,
+        sampling_spacing=grid_sp,
+    )
     cost_argmin = cost_volume.argmin(dim=0)
     coupled_convex_function = {
         "convex_adam": coupled_convex,
@@ -201,6 +206,11 @@ def _initial_displacement(metric, fixed, moving, solver_cfg, dtype):
             fixed=moving_stage,
             moving=fixed_stage,
             displacement_mesh=displacement_candidates,
+            sampling_spacing=grid_sp,
+        )
+        reverse_cost_volume = _mask_convex_cost_volume(
+            cost_volume=reverse_cost_volume,
+            fixed=moving_stage,
             sampling_spacing=grid_sp,
         )
         reverse_argmin = reverse_cost_volume.argmin(dim=0)
@@ -255,6 +265,22 @@ def _cost_volume(
     )
     assert cost_volume.ndim == 4
     return cost_volume
+
+
+def _mask_convex_cost_volume(
+    cost_volume,
+    fixed,
+    sampling_spacing,
+):
+    """apply the mapping's validity mask on the convex lattice."""
+    _, fixed_mask = mapping_values_and_mask(fixed)
+    pooled_mask = F.avg_pool3d(
+        fixed_mask.float(),
+        sampling_spacing,
+        stride=sampling_spacing,
+    ) > 0.5
+    assert tuple(cost_volume.shape[1:]) == tuple(pooled_mask.shape[2:])
+    return cost_volume * pooled_mask[0, 0].to(cost_volume.dtype)
 
 
 def _maybe_smooth_displacement(displacement, kernel_size, n_passes):
@@ -319,8 +345,7 @@ class ConvexAdamSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         solver_cfg = self.registration_cfg.solver
-        assert (sample["fixed_mask"] is None) == (sample["moving_mask"] is None)
-        use_masks = bool(solver_cfg.use_masks) and sample["fixed_mask"] is not None
+        use_masks = bool(solver_cfg.use_masks)
         fixed_nifti_affine = sample["fixed_nifti_affine"]
         moving_nifti_affine = sample["moving_nifti_affine"]
         preprocess_spatial_multiple = lcm(

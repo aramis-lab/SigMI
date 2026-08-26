@@ -9,6 +9,10 @@ from eval.registration import datasets
 from eval.registration.datasets import RegistrationDataset
 
 
+def _data_cfg(modalities=()):
+    return SimpleNamespace(modalities=list(modalities))
+
+
 def test_registration_dataset_keeps_native_xyz_tensor_order(
     tmp_path,
     monkeypatch,
@@ -40,7 +44,7 @@ def test_registration_dataset_keeps_native_xyz_tensor_order(
     )
 
     sample = RegistrationDataset(
-        data_cfg=SimpleNamespace(),
+        data_cfg=_data_cfg(),
         selection_cfg=selection_cfg,
         seed=42,
     )[0]
@@ -92,7 +96,7 @@ def test_registration_dataset_keeps_each_image_voxel_to_world_affine(
     )
 
     sample = RegistrationDataset(
-        data_cfg=SimpleNamespace(),
+        data_cfg=_data_cfg(),
         selection_cfg=selection_cfg,
         seed=42,
     )[0]
@@ -145,7 +149,7 @@ def test_registration_dataset_loads_selected_synthetic_pair(
         n_samples=None,
         sample_ids=None,
     )
-    data_cfg = SimpleNamespace()
+    data_cfg = _data_cfg()
     monkeypatch.setattr(
         datasets,
         "ensure_registration_dataset",
@@ -196,13 +200,72 @@ def test_fixed_registration_pair_has_no_ground_truth_moving_image(
     )
 
     sample = RegistrationDataset(
-        data_cfg=SimpleNamespace(),
+        data_cfg=_data_cfg(),
         selection_cfg=selection_cfg,
         seed=42,
     )[0]
 
     assert "ground_truth_moving" not in sample
     assert sample["moving"].shape == (1, 1, 3, 3, 3)
+
+
+def test_fixed_registration_pair_derives_pooled_nonzero_modality_mask(
+    tmp_path,
+    monkeypatch,
+):
+    fixed_values = np.zeros((6, 6, 6), dtype=np.float32)
+    fixed_values[:2, :2, :2] = 1.0
+    fixed_values[3:, 3:, 3:] = 2.0
+    moving_values = np.ones_like(fixed_values)
+    fixed_path = tmp_path / "fixed.nii.gz"
+    moving_path = tmp_path / "moving.nii.gz"
+    nib.save(nib.Nifti1Image(fixed_values, np.eye(4)), fixed_path)
+    nib.save(nib.Nifti1Image(moving_values, np.eye(4)), moving_path)
+    monkeypatch.setattr(
+        datasets,
+        "_fixed_registration_rows",
+        lambda data_cfg, selection_cfg, seed: [
+            {
+                "sample_id": "implicit-masks",
+                "orig_id": "implicit-masks",
+                "category": "test",
+                "transform_type": "fixed",
+                "fixed_modality_id": "0000",
+                "moving_modality_id": "0001",
+                "fixed_path": str(fixed_path),
+                "moving_path": str(moving_path),
+            }
+        ],
+    )
+    selection_cfg = SimpleNamespace(
+        synthesize_moving_image=False,
+        annotated_only=False,
+        n_samples=None,
+        sample_ids=None,
+    )
+
+    data_cfg = _data_cfg(
+        modalities=(
+            SimpleNamespace(
+                code="0000",
+                mask_format="pooled_nonzero",
+                mask_pool_size=3,
+                mask_pool_threshold=0.5,
+            ),
+            SimpleNamespace(
+                code="0001",
+                mask_format="pooled_nonzero",
+                mask_pool_size=3,
+                mask_pool_threshold=0.5,
+            ),
+        )
+    )
+    sample = RegistrationDataset(data_cfg, selection_cfg, seed=42)[0]
+
+    expected = torch.zeros_like(sample["fixed"], dtype=torch.bool)
+    expected[:, :, 3:, 3:, 3:] = True
+    assert torch.equal(sample["fixed_mask"], expected)
+    assert sample["moving_mask"].all()
 
 
 def test_registration_dataset_selects_explicit_ids_in_configured_order(
@@ -226,7 +289,7 @@ def test_registration_dataset_selects_explicit_ids_in_configured_order(
     )
 
     dataset = RegistrationDataset(
-        data_cfg=SimpleNamespace(),
+        data_cfg=_data_cfg(),
         selection_cfg=selection_cfg,
         seed=42,
     )
@@ -261,7 +324,7 @@ def test_registration_dataset_selects_only_annotated_rows(monkeypatch):
     )
 
     dataset = RegistrationDataset(
-        data_cfg=SimpleNamespace(),
+        data_cfg=_data_cfg(),
         selection_cfg=selection_cfg,
         seed=42,
     )

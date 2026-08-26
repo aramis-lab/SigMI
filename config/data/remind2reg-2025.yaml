@@ -32,13 +32,19 @@ categories:
 modalities:
   - name: ius
     code: "0000"
-    mask_format: none
+    mask_format: pooled_nonzero
+    mask_pool_size: 6
+    mask_pool_threshold: 0.5
   - name: cet1
     code: "0001"
-    mask_format: none
+    mask_format: pooled_nonzero
+    mask_pool_size: 6
+    mask_pool_threshold: 0.5
   - name: t2
     code: "0002"
-    mask_format: none
+    mask_format: pooled_nonzero
+    mask_pool_size: 6
+    mask_pool_threshold: 0.5
 
 limit_samples:
   train: null

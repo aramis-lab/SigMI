@@ -31,6 +31,10 @@ _UPSTREAM_HASHES = {
         "eff3835345e798d6d386b7c802d51ea4"
         "0c552536f0e9b5239e4788e3e1c5c4b3"
     ),
+    "run_convexadam.py": (
+        "58b4bcca8dfa35c9d661e0607dd41bd1"
+        "d3539f71d60d664bf1d0450d787d8ab1"
+    ),
 }
 
 
@@ -163,6 +167,10 @@ def test_remind2reg_config_selects_official_metrics_and_export():
     )
     assert registration_cfg.dataset.synthesize_moving_image is False
     assert registration_cfg.dataset.annotated_only is True
+    for modality_cfg in registration_cfg.data.modalities:
+        assert modality_cfg.mask_format == "pooled_nonzero"
+        assert modality_cfg.mask_pool_size == 6
+        assert modality_cfg.mask_pool_threshold == 0.5
     assert registration_cfg.dataset.split == "test"
     assert registration_cfg.evaluation.format == "remind2reg_2025"
     assert registration_cfg.evaluation.skip_missing_annotations is False
@@ -170,12 +178,12 @@ def test_remind2reg_config_selects_official_metrics_and_export():
     assert registration_cfg.exports.lumir_learn2reg_2025.enabled is False
 
 
-def test_remind2reg_adapter_uses_official_tre_and_jacobian(tmp_path):
-    shape = (7, 8, 9)
+def test_remind2reg_adapter_uses_official_tre_rigid_fit_and_jacobian(tmp_path):
+    shape = (12, 12, 12)
     affine = np.diag([0.5, 0.5, 0.5, 1.0]).astype(np.float32)
     fixed_path = tmp_path / "fixed.nii.gz"
     moving_path = tmp_path / "moving.nii.gz"
-    image = np.zeros(shape, dtype=np.float32)
+    image = np.ones(shape, dtype=np.float32)
     _save_nifti(fixed_path, image, affine)
     _save_nifti(moving_path, image, affine)
     reference_landmarks = torch.tensor(
@@ -191,6 +199,7 @@ def test_remind2reg_adapter_uses_official_tre_and_jacobian(tmp_path):
     }
     metrics = evaluate(
         sample={
+            "fixed_mask": torch.ones((1, 1, *shape), dtype=torch.bool),
             "fixed_path": fixed_path,
             "moving_path": moving_path,
             "reference_landmarks": reference_landmarks,
@@ -202,12 +211,20 @@ def test_remind2reg_adapter_uses_official_tre_and_jacobian(tmp_path):
 
     assert metrics["remind2reg_2025_tre_mean_mm"] == pytest.approx(0.0)
     assert metrics["remind2reg_2025_tre_detailed_mm"] == [0.0, 0.0]
+    assert metrics["remind2reg_2025_tre_rigid_mean_mm"] == pytest.approx(
+        0.0,
+        abs=1e-5,
+    )
     assert metrics["remind2reg_2025_n_landmarks"] == 2
     assert metrics["remind2reg_2025_log_jac_det_std"] == pytest.approx(0.0)
     assert metrics["remind2reg_2025_num_foldings"] == 0.0
     aggregated = aggregate([metrics, metrics])
     assert aggregated["remind2reg_2025_tre_mean_mm_mean"] == 0.0
     assert aggregated["remind2reg_2025_tre_mean_mm_std"] == 0.0
+    assert aggregated["remind2reg_2025_tre_rigid_mean_mm_mean"] == pytest.approx(
+        0.0,
+        abs=1e-5,
+    )
 
 
 def test_remind2reg_export_uses_official_full_filename(tmp_path):

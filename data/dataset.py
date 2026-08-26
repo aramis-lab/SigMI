@@ -3,12 +3,14 @@ import json
 import random
 import re
 import shutil
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
 import monai.transforms as mT
 import nibabel as nib
 import numpy as np
+import torch.nn.functional as F
 from filelock import FileLock
 from monai.transforms import MapTransform
 from omegaconf import OmegaConf
@@ -382,8 +384,30 @@ def _nonzero_labelmap_mask(value):
     return value != 0
 
 
-def _nonzero_intensity_mask(value):
+def nonzero_intensity_mask(value):
     return value > 0
+
+
+def pooled_nonzero_mask(value, pool_size, threshold):
+    """expand a pooled nonzero-majority mask back onto the image grid."""
+    assert value.ndim == 4 and value.shape[0] == 1
+    spatial_shape = tuple(int(size) for size in value.shape[1:])
+    pooled = F.avg_pool3d(
+        nonzero_intensity_mask(value).float(),
+        kernel_size=pool_size,
+        stride=pool_size,
+    ) > threshold
+    expanded = pooled
+    for dimension in (-3, -2, -1):
+        expanded = expanded.repeat_interleave(pool_size, dim=dimension)
+    padding = tuple(
+        value
+        for size, expanded_size in reversed(
+            tuple(zip(spatial_shape, expanded.shape[1:]))
+        )
+        for value in (0, size - expanded_size)
+    )
+    return F.pad(expanded, padding, value=False)
 
 
 class CreateForegroundMaskd(MapTransform):
@@ -512,7 +536,24 @@ def _get_modality_sampling_dataset(
             )
         elif mask_format == "nonzero_intensity":
             transforms.append(
-                mT.Lambdad(keys=[foreground_source], func=_nonzero_intensity_mask)
+                mT.Lambdad(keys=[foreground_source], func=nonzero_intensity_mask)
+            )
+        elif mask_format == "pooled_nonzero":
+            transforms.append(
+                mT.Lambdad(
+                    keys=[foreground_source],
+                    func=partial(
+                        pooled_nonzero_mask,
+                        pool_size=int(
+                            modality_configs[foreground_source].mask_pool_size
+                        ),
+                        threshold=float(
+                            modality_configs[
+                                foreground_source
+                            ].mask_pool_threshold
+                        ),
+                    ),
+                )
             )
         elif mask_format != "none":
             raise ValueError(f"Unsupported mask format: {mask_format}")

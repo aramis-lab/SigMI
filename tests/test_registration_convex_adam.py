@@ -40,6 +40,7 @@ from eval.registration.solvers.convex_adam import (
     ConvexAdamSolver,
     _cost_volume,
     _evaluator_displacement,
+    _mask_convex_cost_volume,
     _pad_registration_sample,
     _upstream_displacement_candidates,
     _initial_displacement,
@@ -700,6 +701,48 @@ def test_locor_static_fit_then_reinitializes_for_joint_optimization():
         not torch.equal(before, after)
         for before, after in zip(reinitialized, jointly_updated)
     )
+
+
+def test_convex_stage_uses_attached_mapping_mask():
+    fixed_values = torch.ones((1, 1, 4, 4, 4))
+    fixed_mask = torch.zeros_like(fixed_values, dtype=torch.bool)
+    fixed_mask[:, :, :2, :2, :2] = True
+    fixed = tensor_to_mapping(
+        image=fixed_values,
+        mask=fixed_mask,
+        nifti_affine=torch.eye(4, dtype=torch.float64),
+    )
+    cost_volume = torch.ones((27, 2, 2, 2))
+
+    masked = _mask_convex_cost_volume(
+        cost_volume=cost_volume,
+        fixed=fixed,
+        sampling_spacing=2,
+    )
+
+    assert masked[:, 0, 0, 0].eq(1).all()
+    assert masked[:, 1:, :, :].eq(0).all()
+    assert masked[:, :, 1:, :].eq(0).all()
+    assert masked[:, :, :, 1:].eq(0).all()
+
+
+def test_remind2reg_convex_and_mindssc_variants_match_publisher_settings():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "eval/registration/solver=remind2reg_convex_adam",
+                "eval/metric@eval.registration.metric=remind2reg_mindssc",
+            ],
+        )
+
+    assert cfg.eval.registration.solver.grid_spacing == 6
+    assert cfg.eval.registration.solver.displacement_half_width == 6
+    assert cfg.eval.registration.solver.n_iterations == 0
+    assert cfg.eval.registration.solver.inverse_consistency_iterations == 5
+    assert cfg.eval.registration.metric.radius == 3
+    assert cfg.eval.registration.metric.dilation == 3
 
 
 def test_convex_adam_mindssc_override_composes_default_metric_settings():
