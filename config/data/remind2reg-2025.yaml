@@ -1,0 +1,46 @@
+defaults:
+  - base
+  - _self_
+
+name: remind2reg-2025
+
+root_dir: ${project_root}/ds/remind2reg_2025
+
+metadata:
+  # produced explicitly by utils.scripts.convert_remind2reg_2025_metadata
+  dir: ${..root_dir}
+  filename: dataset_metadata.json
+  file: ${.dir}/${.filename}
+  generate: false
+  force_overwrite: false
+
+registration_integration:
+  synthesize_moving_image: false
+  annotated_only: true
+  evaluation_format: remind2reg_2025
+  skip_missing_annotations: false
+  default_split: test
+  exports:
+    lumir_learn2reg_2025: false
+    remind2reg_2025: true
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+modalities:
+  - name: ius
+    code: "0000"
+    mask_format: none
+  - name: cet1
+    code: "0001"
+    mask_format: none
+  - name: t2
+    code: "0002"
+    mask_format: none
+
+limit_samples:
+  train: null
+  val: null
+  test: null

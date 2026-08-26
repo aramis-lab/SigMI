@@ -169,6 +169,9 @@ extensive_validation:
       lumir_learn2reg_2025:
         enabled: ${train.extensive_validation.registration.data.registration_integration.exports.lumir_learn2reg_2025}
         output_dir: exports/lumir_learn2reg_2025
+      remind2reg_2025:
+        enabled: ${train.extensive_validation.registration.data.registration_integration.exports.remind2reg_2025}
+        output_dir: exports/remind2reg_2025
 
     # Every selected case gets the same artifacts as standalone registration eval.
     visualization:

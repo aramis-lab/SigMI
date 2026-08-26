@@ -12,6 +12,7 @@ registration_integration:
   skip_missing_annotations: false
   exports:
     lumir_learn2reg_2025: false
+    remind2reg_2025: false
 
 sample_variants:
   enabled: false

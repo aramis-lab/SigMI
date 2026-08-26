@@ -2,6 +2,7 @@ from eval.registration.evaluations import (
     landmark_tre,
     learn2reg_abdomen_mrct_2021,
     lumir_learn2reg_2025,
+    remind2reg_2025,
 )
 
 
@@ -23,6 +24,12 @@ _IMPLEMENTATIONS = {
         learn2reg_abdomen_mrct_2021.aggregate,
         learn2reg_abdomen_mrct_2021.REQUIRED_SAMPLE_KEYS,
         learn2reg_abdomen_mrct_2021.CURVE_METRIC,
+    ),
+    "remind2reg_2025": (
+        remind2reg_2025.evaluate,
+        remind2reg_2025.aggregate,
+        remind2reg_2025.REQUIRED_SAMPLE_KEYS,
+        remind2reg_2025.CURVE_METRIC,
     ),
 }
 

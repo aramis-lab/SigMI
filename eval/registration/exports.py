@@ -42,11 +42,42 @@ def _export_lumir_learn2reg_2025(output_dir, sample, solution):
     )
 
 
+def _remind2reg_2025_filename(sample):
+    metadata = sample["metadata"]
+    return (
+        f"disp_{metadata['fixed_subject_id']}_{metadata['fixed_modality_id']}_"
+        f"{metadata['moving_subject_id']}_{metadata['moving_modality_id']}.nii.gz"
+    )
+
+
+def _export_remind2reg_2025(output_dir, sample, solution):
+    displacement = solution["displacement"].detach().cpu().float()
+    assert displacement.ndim == 4 and displacement.shape[0] == 3, (
+        "ReMIND2Reg export needs displacement shaped (3,x,y,z)"
+    )
+    displacement_xyzc = displacement.permute(1, 2, 3, 0).numpy()
+    fixed_image = nib.load(sample["fixed_path"])
+    header = fixed_image.header.copy()
+    header.set_data_dtype(np.float32)
+    header.set_data_shape(displacement_xyzc.shape)
+    output_path = output_dir / _remind2reg_2025_filename(sample)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    nib.save(
+        nib.Nifti1Image(
+            displacement_xyzc.astype(np.float32),
+            fixed_image.affine,
+            header,
+        ),
+        output_path,
+    )
+
+
 def export_registration_solution(exports_cfg, artifact_dir, sample, solution):
     """write every enabled registration interchange format to an unzipped tree."""
     artifact_dir = Path(artifact_dir)
     exporters = {
         "lumir_learn2reg_2025": _export_lumir_learn2reg_2025,
+        "remind2reg_2025": _export_remind2reg_2025,
     }
     for export_name, export_cfg in exports_cfg.items():
         if not export_cfg.enabled:
