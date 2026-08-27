@@ -1,3 +1,6 @@
+from pathlib import Path
+
+from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 import pytest
 import torch
@@ -12,6 +15,9 @@ from eval.registration.solvers.multires_svf import (
     MultiResSVFSolver,
     _require_nonempty_stage_mask,
 )
+
+
+CONFIG_DIR = Path(__file__).parents[1] / "config"
 
 
 def _metric_cfg():
@@ -86,6 +92,56 @@ def test_factory_builds_multires_svf_solver():
     )
 
     assert isinstance(solver, MultiResSVFSolver)
+
+
+def test_remind2reg_multires_svf_and_locor_profiles_match_configurable_settings():
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "eval/registration/solver=remind2reg_multires_svf",
+                "eval/metric@eval.registration.metric=remind2reg_locor",
+            ],
+        )
+
+    solver_cfg = cfg.eval.registration.solver
+    assert solver_cfg.name == "multires_svf"
+    assert solver_cfg.use_masks is True
+    assert solver_cfg.affine.n_iterations == 500
+    assert solver_cfg.affine.transformation_learning_rate == 0.005
+    assert solver_cfg.affine.image_sampling_spacing_multiplier == 2.0
+    assert solver_cfg.base_dense_learning_rate == 0.005
+    assert solver_cfg.regularization_base_weight == 100.0
+    assert [stage.n_iterations for stage in solver_cfg.dense_stages] == [200, 200]
+    assert [
+        stage.deformation_learning_rate_multiplier
+        for stage in solver_cfg.dense_stages
+    ] == [1.0, 1.0]
+    assert [
+        stage.spline_grid_spacing_multiplier for stage in solver_cfg.dense_stages
+    ] == [4.0, 4.0]
+    assert [
+        stage.deformation_sampling_spacing_multiplier
+        for stage in solver_cfg.dense_stages
+    ] == [2.0, 2.0]
+    assert [
+        stage.image_sampling_spacing_multiplier for stage in solver_cfg.dense_stages
+    ] == [2.0, 1.0]
+    assert [stage.sampling_coordinates_padding for stage in solver_cfg.dense_stages] == [
+        10,
+        10,
+    ]
+
+    metric_cfg = cfg.eval.registration.metric
+    assert metric_cfg.name == "locor"
+    assert metric_cfg.channel_mode == "all"
+    assert metric_cfg.feature_extractor.n_features == 5
+    assert metric_cfg.feature_extractor.n_hidden_features == [32, 32]
+    assert metric_cfg.feature_extractor.learning_rate == 0.01
+    assert metric_cfg.local_least_squares.window_std == 1.4
+    assert metric_cfg.local_least_squares.window_stride == 3
+    assert metric_cfg.static_feature_extractor_fit.enabled is False
 
 
 def test_empty_stage_masks_raise_project_specific_overlap_error():

@@ -1,0 +1,38 @@
+defaults:
+  - multires_svf
+  - _self_
+
+# source: third_party/locor_remind2reg_submission_code/config_final.py.
+name: multires_svf
+use_masks: true
+visualization_step_indices: [499, 699, 899]
+learning_rate_multiplier: 1.0
+bidirectional_for_symmetric_metrics: false
+base_dense_learning_rate: 0.005
+# Closest current approximation. At ReMIND2Reg's 0.5 mm spacing this gives
+# the submitted first-stage scalar of 100, but the second stage becomes 25
+# instead of 50. Exact parity also requires the submitted diffusion loss.
+regularization_base_weight: 100.0
+n_scalings_and_squarings: 6
+image_smoothing_truncate: 4.0
+
+affine:
+  enabled: true
+  n_iterations: 500
+  transformation_learning_rate: 0.005
+  image_sampling_spacing_multiplier: 2.0
+  sampling_coordinates_padding: null
+
+dense_stages:
+  - n_iterations: 200
+    deformation_learning_rate_multiplier: 1.0
+    spline_grid_spacing_multiplier: 4.0
+    deformation_sampling_spacing_multiplier: 2.0
+    image_sampling_spacing_multiplier: 2.0
+    sampling_coordinates_padding: 10
+  - n_iterations: 200
+    deformation_learning_rate_multiplier: 1.0
+    spline_grid_spacing_multiplier: 4.0
+    deformation_sampling_spacing_multiplier: 2.0
+    image_sampling_spacing_multiplier: 1.0
+    sampling_coordinates_padding: 10
