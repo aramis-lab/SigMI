@@ -1,0 +1,95 @@
+padding:
+  resampling_mode: zeros # samples outside the available source volume are zero
+  patch_mode: constant # fill undersized patches with a constant
+  patch_value: 0.0
+
+patching:
+  count: 16
+  strategy: adjacent # random_non_overlapping | adjacent
+
+spacing:
+  train:
+    mode: cont # original | const | disc | cont
+    const:
+      pixdim: [2.0, 2.0, 2.0]
+    disc:
+      pixdims:
+        - [0.75, 0.75, 0.75]
+        - [1.0, 1.0, 1.0]
+        - [1.5, 1.5, 1.5]
+        - [2.0, 2.0, 2.0]
+        - [3.0, 3.0, 3.0]
+        - [4.0, 4.0, 4.0]
+        - [5.0, 5.0, 5.0]
+        - [8.0, 8.0, 8.0]
+    cont:
+      pixdim_min: [1.5, 1.5, 1.5]
+      pixdim_max: [3.0, 3.0, 3.0]
+      isotropic: true
+      distribution: uniform # uniform | log_uniform
+  val:
+    pixdim_min: [1.5, 1.5, 1.5]
+    pixdim_max: [3.0, 3.0, 3.0]
+    num_spacings: 3
+
+patch_size: [33, 33, 33]
+
+train_aug:
+  non_spatial_sampling: independent # shared | independent (augment contrasts independently or not)
+  masking:
+    prob: 0.3
+    scenario_probabilities:
+      same_both: 0.0
+      one: 0.0
+      different_both: 1.0
+    fill_value: 0.0
+    minimum_intersection_fraction: 0.25
+    max_resample_attempts: 16
+    anchor:
+      scale_min: 0.20
+      scale_max: 0.95
+      scale_power: 0.60
+      radius_coupling: 0.65
+    radii:
+      normal_min: 1.25
+      normal_max: 8.00
+      tangent_min: 0.75
+      tangent_max: 8.00
+      power: 0.70
+    nonlinear_deformation:
+      amplitude_min: 0.15
+      amplitude_max: 3.00
+      amplitude_power: 1.50
+  flip:
+    prob: 0.5
+  rotate90:
+    prob: 0.5
+    max_k: 3
+  affine:
+    prob: 0.5
+    rotate_range: [0.523599, 0.523599, 0.523599] # radians
+    shear_range: [0.15, 0.15, 0.15, 0.15, 0.15, 0.15]
+    translate_range: [5.0, 5.0, 5.0] # voxels
+    scale_range: [0.25, 0.25, 0.25]
+    mode: bilinear
+    padding_mode: ${...padding.resampling_mode}
+  gaussian_noise:
+    prob: 0.5
+    mean: 0.0
+    std: 0.1
+    sample_std: true
+  adjust_contrast:
+    prob: 0.0
+    gamma: [0.5, 2.0]
+    invert_image: false
+    retain_stats: false
+  gaussian_smooth:
+    prob: 0.5
+    sigma_x: [0.25, 1.5]
+    sigma_y: [0.25, 1.5]
+    sigma_z: [0.25, 1.5]
+    approx: erf
+  bias_field:
+    prob: 0.5
+    degree: 3
+    coeff_range: [-0.1, 0.1]
