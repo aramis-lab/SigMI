@@ -226,7 +226,12 @@ def test_default_config_uses_separate_dataset_pipeline_instances():
     assert synthetic_pipeline.spacing.train.cont.pixdim_min == [1.5, 1.5, 1.5]
     assert synthetic_pipeline.spacing.train.cont.pixdim_max == [3.0, 3.0, 3.0]
     assert synthetic_pipeline.spacing.train.cont.distribution == "uniform"
-    assert synthetic_us_pipeline == synthetic_pipeline
+    assert synthetic_us_pipeline.spacing.train.mode == "cont"
+    assert synthetic_us_pipeline.spacing.train.cont.pixdim_min == [1.0, 1.0, 1.0]
+    assert synthetic_us_pipeline.spacing.train.cont.pixdim_max == [2.0, 2.0, 2.0]
+    assert synthetic_us_pipeline.spacing.train.cont.distribution == "uniform"
+    assert synthetic_us_pipeline.spacing.val.pixdim_min == [1.0, 1.0, 1.0]
+    assert synthetic_us_pipeline.spacing.val.pixdim_max == [2.0, 2.0, 2.0]
     assert cfg.train.datasets.synthetic_us.splits == {
         "train": 0.85,
         "val": 0.05,

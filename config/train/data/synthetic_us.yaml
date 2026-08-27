@@ -11,25 +11,20 @@ spacing:
   train:
     mode: cont # original | const | disc | cont
     const:
-      pixdim: [2.0, 2.0, 2.0]
+      pixdim: [1.0, 1.0, 1.0]
     disc:
       pixdims:
-        - [0.75, 0.75, 0.75]
         - [1.0, 1.0, 1.0]
         - [1.5, 1.5, 1.5]
         - [2.0, 2.0, 2.0]
-        - [3.0, 3.0, 3.0]
-        - [4.0, 4.0, 4.0]
-        - [5.0, 5.0, 5.0]
-        - [8.0, 8.0, 8.0]
     cont:
-      pixdim_min: [1.5, 1.5, 1.5]
-      pixdim_max: [3.0, 3.0, 3.0]
+      pixdim_min: [1.0, 1.0, 1.0]
+      pixdim_max: [2.0, 2.0, 2.0]
       isotropic: true
       distribution: uniform # uniform | log_uniform
   val:
-    pixdim_min: [1.5, 1.5, 1.5]
-    pixdim_max: [3.0, 3.0, 3.0]
+    pixdim_min: [1.0, 1.0, 1.0]
+    pixdim_max: [2.0, 2.0, 2.0]
     num_spacings: 3
 
 patch_size: [33, 33, 33]
