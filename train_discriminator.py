@@ -306,7 +306,29 @@ def _latest_hpc_checkpoint(output_dir: Path) -> Path | None:
     return max(checkpoints)[1]
 
 
-def _get_checkpoint(cfg, output_dir):
+def _load_discriminator_weights(model, checkpoint_path):
+    """initialize only the discriminator from a training checkpoint.
+
+    optimizer, scheduler, trainer, callback, and dataloader state start fresh.
+    """
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location="cpu",
+        weights_only=False,
+    )
+    prefix = "discriminator."
+    discriminator_state = {
+        key.removeprefix(prefix): value
+        for key, value in checkpoint["state_dict"].items()
+        if key.startswith(prefix)
+    }
+    assert discriminator_state, (
+        f"checkpoint has no discriminator state: {checkpoint_path}"
+    )
+    model.discriminator.load_state_dict(discriminator_state)
+
+
+def _get_checkpoint(cfg, output_dir, model=None):
     hpc_checkpoint = _latest_hpc_checkpoint(output_dir)
     if hpc_checkpoint is not None:
         logger.info(f"Resuming from Lightning HPC checkpoint {hpc_checkpoint}")
@@ -316,8 +338,17 @@ def _get_checkpoint(cfg, output_dir):
     if not cfg.train.resume.enabled:
         return None
 
-    # if no modifications are needed, just return the old run's checkpoint path
     cp_path = Path(cfg.train.resume.ckpt_path)
+    if cfg.train.resume.model_weights_only:
+        assert model is not None, "model is required for weights-only initialization"
+        assert not cfg.train.resume.reinit_earlystopping, (
+            "weights-only initialization cannot reinitialize early stopping"
+        )
+        logger.info(f"Initializing discriminator weights from {cp_path}")
+        _load_discriminator_weights(model, cp_path)
+        return None
+
+    # if no modifications are needed, just return the old run's checkpoint path
     if not cfg.train.resume.reinit_earlystopping:
         return str(cp_path)
 
@@ -418,7 +449,7 @@ def main(cfg):
         train_loader, val_loader = _get_dataloaders(cfg)
         model = _get_model(cfg)
         callbacks = _get_callbacks(cfg, output_dir)
-        resume_ckpt_path = _get_checkpoint(cfg, output_dir)
+        resume_ckpt_path = _get_checkpoint(cfg, output_dir, model=model)
         profiler = _get_profiler(cfg, output_dir)
 
         trainer = L.Trainer(

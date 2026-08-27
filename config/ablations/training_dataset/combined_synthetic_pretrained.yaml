@@ -1,0 +1,16 @@
+# @package _global_
+
+defaults:
+  - combined
+  - _self_
+
+train:
+  dataset_batches_per_step:
+    synthetic: 2
+    synthetic_us: 2
+  resume:
+    enabled: true
+    ckpt_path: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/outputs_multirun/20260820_233456_fullyconv_siglip_100k/0_20260820_233456_fullyconv_siglip_100k/checkpoints/last-100000.ckpt
+    model_weights_only: true
+    wandb_run_id: null
+    reinit_earlystopping: false

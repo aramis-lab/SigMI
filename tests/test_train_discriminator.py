@@ -19,6 +19,7 @@ from train_discriminator import (
     _get_checkpoint,
     _get_dataloaders,
     _get_trainer_kwargs,
+    _load_discriminator_weights,
 )
 
 
@@ -61,6 +62,7 @@ def test_get_checkpoint_prefers_latest_lightning_hpc_checkpoint(tmp_path):
             resume=SimpleNamespace(
                 enabled=True,
                 ckpt_path=str(original_checkpoint),
+                model_weights_only=True,
                 reinit_earlystopping=False,
             )
         )
@@ -76,12 +78,72 @@ def test_get_checkpoint_uses_configured_resume_without_hpc_checkpoint(tmp_path):
             resume=SimpleNamespace(
                 enabled=True,
                 ckpt_path=str(original_checkpoint),
+                model_weights_only=False,
                 reinit_earlystopping=False,
             )
         )
     )
 
     assert _get_checkpoint(cfg, tmp_path) == str(original_checkpoint)
+
+
+def test_load_discriminator_weights_ignores_other_lightning_state(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    target = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                **{
+                    f"discriminator.{key}": value
+                    for key, value in source.state_dict().items()
+                },
+                "val_accuracy.unrelated_state": torch.tensor(3.0),
+            },
+            "optimizer_states": [{"ignored": True}],
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    model = SimpleNamespace(discriminator=target)
+
+    _load_discriminator_weights(model, checkpoint_path)
+
+    assert torch.equal(target.weight, source.weight)
+    assert torch.equal(target.bias, source.bias)
+
+
+def test_get_checkpoint_loads_only_model_weights(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    target = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    cfg = SimpleNamespace(
+        train=SimpleNamespace(
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(checkpoint_path),
+                model_weights_only=True,
+                reinit_earlystopping=False,
+            )
+        )
+    )
+    model = SimpleNamespace(discriminator=target)
+
+    resume_checkpoint = _get_checkpoint(cfg, tmp_path, model=model)
+
+    assert resume_checkpoint is None
+    assert torch.equal(target.weight, source.weight)
+    assert torch.equal(target.bias, source.bias)
 
 
 def test_default_config_resolves_validation_sampling_and_schedule():
@@ -181,6 +243,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.mixup.distribution == "uniform"
     assert cfg.train.mixup.alpha_min == pytest.approx(0.0)
     assert cfg.train.mixup.alpha_max == pytest.approx(1.0)
+    assert cfg.train.resume.model_weights_only is False
     masking_cfg = cfg.train.datasets.synthetic.data_pipeline.train_aug.masking
     assert masking_cfg.prob == pytest.approx(0.3)
     assert masking_cfg.scenario_probabilities.same_both == pytest.approx(0.0)
@@ -822,6 +885,36 @@ def test_combined_training_dataset_ablation_uses_both_datasets():
     extensive_cfg = cfg.train.extensive_validation
     assert extensive_cfg.registration.data.name == "synthetic"
     assert extensive_cfg.controlled_deformation.data.name == "synthetic"
+
+
+def test_pretrained_combined_ablation_loads_only_model_weights():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "+ablations/training_dataset=combined_synthetic_pretrained",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    assert cfg.discriminator.embedding_dim == 128
+    assert cfg.train.micro_batch_size == 32
+    assert cfg.train.mixup.enabled is False
+    assert cfg.train.dataset_batches_per_step == {
+        "synthetic": 2,
+        "synthetic_us": 2,
+    }
+    assert cfg.train.resume.enabled is True
+    assert cfg.train.resume.model_weights_only is True
+    assert cfg.train.resume.wandb_run_id is None
+    assert cfg.train.resume.reinit_earlystopping is False
+    assert cfg.train.resume.ckpt_path.endswith(
+        "/20260820_233456_fullyconv_siglip_100k/"
+        "0_20260820_233456_fullyconv_siglip_100k/"
+        "checkpoints/last-100000.ckpt"
+    )
 
 
 def _make_named_stateful_loader(dataset_name, length):
