@@ -1,5 +1,0 @@
-# @package _global_
-
-defaults:
-  - override /eval/metric@eval.registration.metric: locor
-  - override /eval/registration/solver: multires_svf

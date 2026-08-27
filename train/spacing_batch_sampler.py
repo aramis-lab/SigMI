@@ -89,7 +89,8 @@ class _SpacingAwareBatchIterator:
 class SpacingAwareBatchSampler(Sampler):
     def __init__(
         self,
-        geometries,
+        variant_geometries,
+        variant_schedule,
         spacing_mode,
         discrete_spacings=None,
         const_spacing=(1.0, 1.0, 1.0),
@@ -108,7 +109,10 @@ class SpacingAwareBatchSampler(Sampler):
         spacing_schedule draws each planned batch spacing randomly ("random")
         or cycles through the discrete spacings in order ("round_robin").
         """
-        self.geometries = list(geometries)
+        self.variant_geometries = [
+            list(geometries) for geometries in variant_geometries
+        ]
+        self.variant_schedule = str(variant_schedule)
         self.spacing_mode = str(spacing_mode)
         self.discrete_spacings = [
             tuple(float(value) for value in spacing)
@@ -132,16 +136,25 @@ class SpacingAwareBatchSampler(Sampler):
         self.spacing_schedule = str(spacing_schedule)
         self.plan = None
         self.plan_consumed = False
-        self.geometry_keys = [
-            (
-                tuple(geometry["spatial_size"]),
-                tuple(np.asarray(geometry["affine"]).reshape(-1).tolist()),
-            )
-            for geometry in self.geometries
-        ]
         self.fixed_capacity_cache = {}
 
-        assert self.geometries, "spacing-aware batching requires dataset geometry"
+        assert self.variant_geometries, (
+            "spacing-aware batching requires dataset geometry"
+        )
+        assert all(self.variant_geometries), (
+            "each logical sample requires at least one variant geometry"
+        )
+        assert self.variant_schedule in ["random", "fixed"], (
+            f"unsupported variant schedule {self.variant_schedule}"
+        )
+        self.fixed_variant_indices = (
+            None
+            if self.variant_schedule == "random"
+            else [
+                self._sample_variant_index(index)
+                for index in range(len(self.variant_geometries))
+            ]
+        )
         assert self.spacing_mode in ["original", "const", "disc", "cont"], (
             f"unsupported spacing-aware batching mode {self.spacing_mode}"
         )
@@ -232,12 +245,32 @@ class SpacingAwareBatchSampler(Sampler):
             ]
         return self._sample_spacing()
 
+    def _sample_variant_index(self, index):
+        return int(
+            torch.randint(
+                len(self.variant_geometries[index]),
+                size=(),
+                generator=self.generator,
+            ).item()
+        )
+
+    def _variant_index(self, index):
+        if self.fixed_variant_indices is not None:
+            return self.fixed_variant_indices[index]
+        return self._sample_variant_index(index)
+
+    def _geometry_key(self, geometry):
+        return (
+            tuple(geometry["spatial_size"]),
+            tuple(np.asarray(geometry["affine"]).reshape(-1).tolist()),
+        )
+
     def _build_plan(self):
         if self.spacing_schedule == "round_robin":
-            order = list(range(len(self.geometries)))
+            order = list(range(len(self.variant_geometries)))
         else:
             order = torch.randperm(
-                len(self.geometries),
+                len(self.variant_geometries),
                 generator=self.generator,
             ).tolist()
         batches = []
@@ -259,23 +292,31 @@ class SpacingAwareBatchSampler(Sampler):
             ):
                 index = order[position]
                 position += 1
+                variant_index = self._variant_index(index)
+                geometry = self.variant_geometries[index][variant_index]
                 spacing = (
-                    original_spacing(self.geometries[index])
+                    original_spacing(geometry)
                     if self.spacing_mode == "original"
                     else batch_spacing
                 )
-                batch.append(SpacingBatchIndex(index=index, spacing=spacing))
-                cache_key = (self.geometry_keys[index], spacing)
+                batch.append(
+                    SpacingBatchIndex(
+                        index=index,
+                        variant_index=variant_index,
+                        spacing=spacing,
+                    )
+                )
+                cache_key = (self._geometry_key(geometry), spacing)
                 if cache_key not in capacity_cache:
                     if self.spacing_mode == "original":
                         capacity_cache[cache_key] = original_patch_capacity(
-                            geometry=self.geometries[index],
+                            geometry=geometry,
                             patch_size=self.patch_size,
                             patch_count=self.patch_count,
                         )
                     else:
                         capacity_cache[cache_key] = patch_capacity(
-                            geometry=self.geometries[index],
+                            geometry=geometry,
                             spacing=spacing,
                             patch_size=self.patch_size,
                             patch_count=self.patch_count,

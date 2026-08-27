@@ -28,7 +28,7 @@ preprocessing:
 
 # out
 metadata:
-  file: ds/synthetic_us/synthetic_us.json
+  file: ds/synthetic_us/synthetic_us_85-5-10.json
   force_overwrite: false
 cache:
   dir: ${oc.env:SCRATCH}/cache/synthetic_us
@@ -57,9 +57,9 @@ registration:
   visualization_landmark_radius_vox: 2
 
 splits:
-  train: 0.6
-  val: 0.2
-  test: 0.2
+  train: 0.85
+  val: 0.05
+  test: 0.1
 
 categories:
   - name: default

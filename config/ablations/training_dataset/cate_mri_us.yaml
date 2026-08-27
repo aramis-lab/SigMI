@@ -2,7 +2,9 @@
 
 defaults:
   - override /data@train.validation_data: synthetic-us
+  - override /train/data@train.validation_data.data_pipeline: synthetic_us
   - override /data@train.datasets.synthetic_us: synthetic-us
+  - override /train/data@train.datasets.synthetic_us.data_pipeline: synthetic_us
   - override /data@train.extensive_validation.registration.data: synthetic-us
   - override /data@train.extensive_validation.controlled_deformation.data: synthetic-us
 

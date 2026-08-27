@@ -1,9 +1,0 @@
-# @package _global_
-
-train:
-  data_pipeline:
-    spacing:
-      train:
-        mode: const
-        const:
-          pixdim: [2.0, 2.0, 2.0]

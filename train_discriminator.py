@@ -48,18 +48,19 @@ def _get_spacing_batch_sampler(
     generator_offset,
     dataset_size,
 ):
-    spacing_cfg = train_cfg.data_pipeline.spacing.train
-    geometries = get_sampling_geometries(
+    spacing_cfg = data_cfg.data_pipeline.spacing.train
+    variant_geometries = get_sampling_geometries(
         data_cfg,
         seed=seed,
         split="train",
     )
-    assert len(geometries) == dataset_size, (
-        f"sampling geometry count {len(geometries)} does not match "
+    assert len(variant_geometries) == dataset_size, (
+        f"sampling geometry count {len(variant_geometries)} does not match "
         f"dataset size {dataset_size}"
     )
     return SpacingAwareBatchSampler(
-        geometries=geometries,
+        variant_geometries=variant_geometries,
+        variant_schedule="random",
         spacing_mode=spacing_cfg.mode,
         const_spacing=OmegaConf.to_container(
             spacing_cfg.const.pixdim,
@@ -80,31 +81,32 @@ def _get_spacing_batch_sampler(
         continuous_isotropic=spacing_cfg.cont.isotropic,
         continuous_distribution=spacing_cfg.cont.distribution,
         patch_size=OmegaConf.to_container(
-            train_cfg.data_pipeline.patch_size,
+            data_cfg.data_pipeline.patch_size,
             resolve=True,
         ),
-        patch_count=train_cfg.data_pipeline.patching.count,
+        patch_count=data_cfg.data_pipeline.patching.count,
         target_patch_count=train_cfg.micro_batch_size,
         generator=make_torch_generator(seed, offset=generator_offset),
     )
 
 
 def _get_val_batch_sampler(train_cfg, data_cfg, seed, dataset_size):
-    geometries = get_sampling_geometries(
+    variant_geometries = get_sampling_geometries(
         data_cfg,
         seed=seed,
         split="val",
     )
-    assert len(geometries) == dataset_size, (
-        f"sampling geometry count {len(geometries)} does not match "
+    assert len(variant_geometries) == dataset_size, (
+        f"sampling geometry count {len(variant_geometries)} does not match "
         f"dataset size {dataset_size}"
     )
     return SpacingAwareBatchSampler(
-        geometries=geometries,
+        variant_geometries=variant_geometries,
+        variant_schedule="fixed",
         spacing_mode="disc",
-        discrete_spacings=val_pixdim_choices(train_cfg),
+        discrete_spacings=val_pixdim_choices(data_cfg),
         patch_size=OmegaConf.to_container(
-            train_cfg.data_pipeline.patch_size,
+            data_cfg.data_pipeline.patch_size,
             resolve=True,
         ),
         patch_count=train_cfg.val_patches_per_volume,

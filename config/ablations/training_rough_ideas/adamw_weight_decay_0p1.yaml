@@ -1,7 +1,0 @@
-# @package _global_
-
-train:
-  optimizer:
-    type: adamw
-    kwargs:
-      weight_decay: 0.1

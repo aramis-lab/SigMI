@@ -1,6 +1,0 @@
-# @package _global_
-
-defaults:
-  - override /eval/metric@eval.registration.metric: ssd
-  - override /eval/registration/solver: ants_syn
-

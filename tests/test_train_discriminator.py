@@ -30,6 +30,7 @@ def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
             "global_step": 1000,
             "batch_index": SpacingBatchIndex(
                 index=3,
+                variant_index=2,
                 spacing=(1.0, 2.0, 3.0),
             ),
         },
@@ -43,6 +44,7 @@ def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
 
     assert checkpoint["batch_index"] == SpacingBatchIndex(
         index=3,
+        variant_index=2,
         spacing=(1.0, 2.0, 3.0),
     )
 
@@ -90,9 +92,10 @@ def test_default_config_resolves_validation_sampling_and_schedule():
 
     assert cfg.train.val_micro_batch_size == 16
     assert cfg.train.val_micro_batch_size % cfg.train.val_patches_per_volume == 0
-    assert cfg.train.data_pipeline.spacing.val.pixdim_min == [1.5, 1.5, 1.5]
-    assert cfg.train.data_pipeline.spacing.val.pixdim_max == [3.0, 3.0, 3.0]
-    assert cfg.train.data_pipeline.spacing.val.num_spacings == 3
+    validation_pipeline = cfg.train.validation_data.data_pipeline
+    assert validation_pipeline.spacing.val.pixdim_min == [1.5, 1.5, 1.5]
+    assert validation_pipeline.spacing.val.pixdim_max == [3.0, 3.0, 3.0]
+    assert validation_pipeline.spacing.val.num_spacings == 3
     assert cfg.train.val_patches_per_volume == 8
     assert "batch_size" not in cfg.train.val_loader_kwargs
     assert "drop_last" not in cfg.train.val_loader_kwargs
@@ -178,7 +181,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.mixup.distribution == "uniform"
     assert cfg.train.mixup.alpha_min == pytest.approx(0.0)
     assert cfg.train.mixup.alpha_max == pytest.approx(1.0)
-    masking_cfg = cfg.train.data_pipeline.train_aug.masking
+    masking_cfg = cfg.train.datasets.synthetic.data_pipeline.train_aug.masking
     assert masking_cfg.prob == pytest.approx(0.3)
     assert masking_cfg.scenario_probabilities.same_both == pytest.approx(0.0)
     assert masking_cfg.scenario_probabilities.one == pytest.approx(0.0)
@@ -210,21 +213,31 @@ def test_siglip_bias_init_tracks_train_microbatch_size():
     )
 
 
-def test_default_config_uses_uniform_1p5_3_spacing_without_contrast():
+def test_default_config_uses_separate_dataset_pipeline_instances():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     OmegaConf.resolve(cfg)
 
-    spacing_cfg = cfg.train.data_pipeline.spacing.train
-    assert spacing_cfg.mode == "cont"
-    assert spacing_cfg.cont.pixdim_min == [1.5, 1.5, 1.5]
-    assert spacing_cfg.cont.pixdim_max == [3.0, 3.0, 3.0]
-    assert spacing_cfg.cont.distribution == "uniform"
-    assert cfg.train.data_pipeline.spacing.val.pixdim_min == [1.5, 1.5, 1.5]
-    assert cfg.train.data_pipeline.spacing.val.pixdim_max == [3.0, 3.0, 3.0]
-    assert cfg.train.data_pipeline.spacing.val.num_spacings == 3
-    assert cfg.train.data_pipeline.train_aug.adjust_contrast.prob == 0.0
+    synthetic_pipeline = cfg.train.datasets.synthetic.data_pipeline
+    synthetic_us_pipeline = cfg.train.datasets.synthetic_us.data_pipeline
+    assert "data_pipeline" not in cfg.train
+    assert synthetic_pipeline.spacing.train.mode == "cont"
+    assert synthetic_pipeline.spacing.train.cont.pixdim_min == [1.5, 1.5, 1.5]
+    assert synthetic_pipeline.spacing.train.cont.pixdim_max == [3.0, 3.0, 3.0]
+    assert synthetic_pipeline.spacing.train.cont.distribution == "uniform"
+    assert synthetic_us_pipeline == synthetic_pipeline
+    assert cfg.train.datasets.synthetic_us.splits == {
+        "train": 0.85,
+        "val": 0.05,
+        "test": 0.1,
+    }
+    assert cfg.train.datasets.synthetic_us.metadata.file.endswith(
+        "synthetic_us_85-5-10.json"
+    )
+    assert synthetic_pipeline is not synthetic_us_pipeline
+    assert synthetic_pipeline.train_aug.adjust_contrast.prob == 0.0
+    assert synthetic_us_pipeline.train_aug.adjust_contrast.prob == 0.0
 
 
 def test_train_config_only_exposes_spacing_aware_source_batching(
@@ -238,8 +251,8 @@ def test_train_config_only_exposes_spacing_aware_source_batching(
     OmegaConf.resolve(cfg)
 
     assert "batch_size" not in cfg.train.train_loader_kwargs
-    assert "fill_mode" not in cfg.train.data_pipeline.patching
-    assert "refill" not in cfg.train.data_pipeline.patching
+    assert "fill_mode" not in cfg.train.datasets.synthetic.data_pipeline.patching
+    assert "refill" not in cfg.train.datasets.synthetic.data_pipeline.patching
 
 
 def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
@@ -281,10 +294,12 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
     monkeypatch.setattr(
         "train_discriminator.get_sampling_geometries",
         lambda data_cfg, seed, split: [
-            {
-                "spatial_size": [16, 16, 16],
-                "affine": torch.eye(4).tolist(),
-            }
+            [
+                {
+                    "spatial_size": [16, 16, 16],
+                    "affine": torch.eye(4).tolist(),
+                }
+            ]
             for _ in range(8)
         ],
     )
@@ -343,6 +358,20 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
             },
         }
     )
+    shared_pipeline = cfg.train.data_pipeline
+    cfg.train.validation_data.data_pipeline = OmegaConf.create(
+        OmegaConf.to_container(shared_pipeline, resolve=True)
+    )
+    for data_cfg in cfg.train.datasets.values():
+        data_cfg.data_pipeline = OmegaConf.create(
+            OmegaConf.to_container(shared_pipeline, resolve=True)
+        )
+    cfg.train.datasets.synthetic_us.data_pipeline.spacing.train.const.pixdim = [
+        0.5,
+        0.5,
+        0.5,
+    ]
+    del cfg.train.data_pipeline
 
     train_loader, val_loader = _get_dataloaders(cfg)
     train_iterator = iter(train_loader)
@@ -363,6 +392,10 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
     assert torch.equal(synthetic_batch["spacing"], torch.ones(2, 3))
     assert synthetic_batch["dataset_name"] == "synthetic"
     assert synthetic_us_batch["dataset_name"] == "synthetic_us"
+    assert torch.equal(
+        synthetic_us_batch["spacing"],
+        torch.full((2, 3), 0.5),
+    )
     assert isinstance(val_loader.batch_sampler, SpacingAwareBatchSampler)
     assert val_loader.batch_sampler.spacing_schedule == "round_robin"
     assert val_loader.batch_sampler.target_patch_count == 4
@@ -406,11 +439,12 @@ def test_train_augmentation_ablations_disable_one_augmentation(
     if disabled_augmentation is not None:
         expected_probabilities[disabled_augmentation] = 0.0
 
-    for augmentation, expected_probability in expected_probabilities.items():
-        assert cfg.train.data_pipeline.train_aug[augmentation].prob == (
-            expected_probability
-        )
-    assert cfg.train.data_pipeline.spacing.train.mode == spacing_mode
+    for data_cfg in cfg.train.datasets.values():
+        for augmentation, expected_probability in expected_probabilities.items():
+            assert data_cfg.data_pipeline.train_aug[augmentation].prob == (
+                expected_probability
+            )
+        assert data_cfg.data_pipeline.spacing.train.mode == spacing_mode
 
 
 def test_original_spacing_ablation_keeps_shared_loader_and_backend():
@@ -466,10 +500,10 @@ def test_combined_train_augmentation_ablations_compose(
         expected_probability = (
             0.0 if augmentation in disabled_augmentations else base_probability
         )
-        assert (
-            cfg.train.data_pipeline.train_aug[augmentation].prob
-            == expected_probability
-        )
+        for data_cfg in cfg.train.datasets.values():
+            assert data_cfg.data_pipeline.train_aug[augmentation].prob == (
+                expected_probability
+            )
 
 
 @pytest.mark.parametrize(
@@ -497,7 +531,10 @@ def test_spacing_ablations_inherit_no_contrast_and_no_extensive_validation(
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.data_pipeline.train_aug.adjust_contrast.prob == 0.0
+    assert all(
+        data_cfg.data_pipeline.train_aug.adjust_contrast.prob == 0.0
+        for data_cfg in cfg.train.datasets.values()
+    )
     assert cfg.train.extensive_validation.registration.enabled is False
     assert cfg.train.extensive_validation.controlled_deformation.enabled is False
 
@@ -507,17 +544,17 @@ def test_spacing_ablations_inherit_no_contrast_and_no_extensive_validation(
     [
         (
             "weak_contrast",
-            "train.data_pipeline.train_aug.adjust_contrast.gamma",
+            "train.datasets.synthetic.data_pipeline.train_aug.adjust_contrast.gamma",
             [0.75, 1.3333333333333333],
         ),
         (
             "weak_smoothing",
-            "train.data_pipeline.train_aug.gaussian_smooth.sigma_x",
+            "train.datasets.synthetic.data_pipeline.train_aug.gaussian_smooth.sigma_x",
             [0.25, 1.0],
         ),
         (
             "constant_spacing_2mm",
-            "train.data_pipeline.spacing.train.mode",
+            "train.datasets.synthetic.data_pipeline.spacing.train.mode",
             "const",
         ),
     ],
@@ -540,11 +577,11 @@ def test_followup_train_augmentation_strength_ablations(
 
     assert OmegaConf.select(cfg, config_path) == expected
     if ablation == "weak_smoothing":
-        smooth_cfg = cfg.train.data_pipeline.train_aug.gaussian_smooth
+        smooth_cfg = cfg.train.datasets.synthetic.data_pipeline.train_aug.gaussian_smooth
         assert smooth_cfg.sigma_y == expected
         assert smooth_cfg.sigma_z == expected
     if ablation == "constant_spacing_2mm":
-        assert cfg.train.data_pipeline.spacing.train.const.pixdim == [2.0, 2.0, 2.0]
+        assert cfg.train.datasets.synthetic.data_pipeline.spacing.train.const.pixdim == [2.0, 2.0, 2.0]
 
 
 def test_batch_visualizations_log_the_first_fixed_batch_counts():
@@ -568,7 +605,10 @@ def test_default_config_has_one_fixed_siglip_training_path():
     OmegaConf.resolve(cfg)
 
     assert "loss" not in cfg.train
-    assert "grouping" not in cfg.train.data_pipeline
+    assert all(
+        "grouping" not in data_cfg.data_pipeline
+        for data_cfg in cfg.train.datasets.values()
+    )
     assert cfg.train.micro_batch_size == 32
     assert cfg.train.val_micro_batch_size == 16
     assert cfg.train.dataset_batches_per_step == {
@@ -582,7 +622,10 @@ def test_default_config_has_one_fixed_siglip_training_path():
         == 128
     )
     assert "batch_size" not in cfg.train.train_loader_kwargs
-    assert cfg.train.data_pipeline.patch_size == [33, 33, 33]
+    assert all(
+        data_cfg.data_pipeline.patch_size == [33, 33, 33]
+        for data_cfg in cfg.train.datasets.values()
+    )
 
 
 def test_synthetic_us_config_exposes_variant_modality_subsets():

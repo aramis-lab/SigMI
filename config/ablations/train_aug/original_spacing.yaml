@@ -1,7 +1,0 @@
-# @package _global_
-
-train:
-  data_pipeline:
-    spacing:
-      train:
-        mode: original

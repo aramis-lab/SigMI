@@ -28,14 +28,25 @@ class VariantDataset:
         self.resample_each_access = resample_each_access
         self.transform = RandomChoice()
         self.transform.set_random_state(seed=seed)
-        self.static_selections = (
-            None
-            if resample_each_access
-            else [self._sample_selection(variants) for variants in sample_variants]
-        )
+        if resample_each_access:
+            self.static_variant_selections = None
+            self.static_selections = None
+        else:
+            self.static_variant_selections = [
+                [
+                    (variant, self._sample_modalities(variant))
+                    for variant in variants
+                ]
+                for variants in sample_variants
+            ]
+            self.static_selections = [
+                selections[0]
+                if len(selections) == 1
+                else self.transform(selections)
+                for selections in self.static_variant_selections
+            ]
 
-    def _sample_selection(self, variants):
-        variant = variants[0] if len(variants) == 1 else self.transform(variants)
+    def _sample_modalities(self, variant):
         available_by_target = {
             target_modality: [
                 modality
@@ -70,15 +81,13 @@ class VariantDataset:
             if len(c2_candidates) == 1
             else self.transform(c2_candidates)
         )
-        selections = {"c1": c1_modality, "c2": c2_modality}
-        return variant, selections
+        return {"c1": c1_modality, "c2": c2_modality}
 
-    def __getitem__(self, index):
-        if self.static_selections is None:
-            variant, selections = self._sample_selection(self.sample_variants[index])
-        else:
-            variant, selections = self.static_selections[index]
+    def _sample_selection(self, variants):
+        variant = variants[0] if len(variants) == 1 else self.transform(variants)
+        return variant, self._sample_modalities(variant)
 
+    def _load_selection(self, variant, selections):
         selected_modalities = list(dict.fromkeys(selections.values()))
         tensor_keys = list(
             dict.fromkeys([*selected_modalities, *self.extra_tensor_keys])
@@ -96,6 +105,21 @@ class VariantDataset:
             result[target_modality] = sample[source_modality]
             result[f"modality_{target_modality}"] = source_modality
         return result
+
+    def __getitem__(self, index):
+        if self.static_selections is None:
+            variant, selections = self._sample_selection(self.sample_variants[index])
+        else:
+            variant, selections = self.static_selections[index]
+        return self._load_selection(variant, selections)
+
+    def get_variant(self, index, variant_index):
+        if self.static_variant_selections is None:
+            variant = self.sample_variants[index][variant_index]
+            selections = self._sample_modalities(variant)
+        else:
+            variant, selections = self.static_variant_selections[index][variant_index]
+        return self._load_selection(variant, selections)
 
     def __len__(self):
         return len(self.sample_variants)

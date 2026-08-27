@@ -1,9 +1,0 @@
-# @package _global_
-
-train:
-  data_pipeline:
-    train_aug:
-      gaussian_noise:
-        prob: 0.0
-      affine:
-        prob: 0.0

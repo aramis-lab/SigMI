@@ -1,7 +1,0 @@
-# @package _global_
-
-train:
-  data_pipeline:
-    train_aug:
-      bias_field:
-        prob: 0.0

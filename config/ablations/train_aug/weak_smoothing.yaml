@@ -1,9 +1,0 @@
-# @package _global_
-
-train:
-  data_pipeline:
-    train_aug:
-      gaussian_smooth:
-        sigma_x: [0.25, 1.0]
-        sigma_y: [0.25, 1.0]
-        sigma_z: [0.25, 1.0]

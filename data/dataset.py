@@ -337,7 +337,7 @@ def _modality_dataset_rows(
 
 
 def get_sampling_geometries(data_cfg, seed, split: Split):
-    """return canonical sample geometries in logical dataset index order."""
+    """return each variant geometry in logical dataset index order."""
     assert not data_cfg.preprocessing.crop_foreground.enabled, (
         "spacing-aware batching does not support crop_foreground"
     )
@@ -362,22 +362,10 @@ def get_sampling_geometries(data_cfg, seed, split: Split):
         modality_subsets,
         include_sampling_geometry=True,
     )
-    geometries = []
-    for sample_rows in rows_by_sample:
-        first_geometry = sample_rows[0]["sampling_geometry"]
-        first_shape = first_geometry["spatial_size"]
-        first_affine = np.asarray(first_geometry["affine"], dtype=np.float64)
-        for row in sample_rows[1:]:
-            geometry = row["sampling_geometry"]
-            assert geometry["spatial_size"] == first_shape, (
-                "all variants of one logical sample must have matching shapes"
-            )
-            assert np.array_equal(
-                np.asarray(geometry["affine"], dtype=np.float64),
-                first_affine,
-            ), "all variants of one logical sample must have matching affines"
-        geometries.append(first_geometry)
-    return geometries
+    return [
+        [row["sampling_geometry"] for row in sample_rows]
+        for sample_rows in rows_by_sample
+    ]
 
 
 def _nonzero_labelmap_mask(value):

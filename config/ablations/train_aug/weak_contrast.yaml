@@ -1,7 +1,0 @@
-# @package _global_
-
-train:
-  data_pipeline:
-    train_aug:
-      adjust_contrast:
-        gamma: [0.75, 1.3333333333333333]

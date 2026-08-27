@@ -693,7 +693,7 @@ def _minimal_cfg(scipy_lazy: bool):
                             "translate_range": [1.0, 1.0, 1.0],
                             "scale_range": [0.1, 0.1, 0.1],
                             "mode": "bilinear",
-                            "padding_mode": "${train.data_pipeline.padding.resampling_mode}",
+                            "padding_mode": "${...padding.resampling_mode}",
                         },
                         "bspline_ffd": {
                             "enabled": False,
@@ -762,7 +762,7 @@ def _minimal_cfg(scipy_lazy: bool):
             "margin": 0,
         },
     }
-    cfg.train.data_pipeline = cfg.data.processing
+    cfg.data.data_pipeline = cfg.data.processing
     del cfg.data.processing
     return cfg
 
@@ -773,7 +773,7 @@ def _training_cfg(cfg):
 
 def _cbr_cfg(cfg):
     cfg.eval.cbr.data = cfg.data
-    cfg.eval.cbr.patch_size = cfg.train.data_pipeline.patch_size
+    cfg.eval.cbr.patch_size = cfg.data.data_pipeline.patch_size
     return cfg.eval.cbr
 
 
@@ -1187,6 +1187,78 @@ def test_sampling_geometry_requires_current_metadata(tmp_path):
         get_sampling_geometries(cfg, seed=0, split="train")
 
 
+def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
+    metadata_path = tmp_path / "metadata.json"
+    geometry_a = {
+        "spatial_size": [192, 192, 96],
+        "affine": np.eye(4).tolist(),
+    }
+    geometry_b = {
+        "spatial_size": [192, 192, 128],
+        "affine": np.eye(4).tolist(),
+    }
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "categories": {
+                    "default": {
+                        "splits": {
+                            "train": {
+                                "samples": [
+                                    {
+                                        "id": 0,
+                                        "orig_id": "sample",
+                                        "category": "default",
+                                        "variant": "a",
+                                        "modality_relfiles": {
+                                            "flair": "a_flair.nii.gz",
+                                            "us": "a_us.nii.gz",
+                                        },
+                                        "sampling_geometry": geometry_a,
+                                    },
+                                    {
+                                        "id": 0,
+                                        "orig_id": "sample",
+                                        "category": "default",
+                                        "variant": "b",
+                                        "modality_relfiles": {
+                                            "flair": "b_flair.nii.gz",
+                                            "us": "b_us.nii.gz",
+                                        },
+                                        "sampling_geometry": geometry_b,
+                                    },
+                                ]
+                            },
+                            "val": {"samples": []},
+                            "test": {"samples": []},
+                        }
+                    }
+                }
+            }
+        )
+    )
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "metadata": {
+                "file": str(metadata_path),
+                "generate": False,
+                "force_overwrite": False,
+            },
+            "categories": [{"name": "default", "enabled": True}],
+            "modalities": [{"name": "flair"}, {"name": "us"}],
+            "modality_sampling": {"c1": ["flair"], "c2": ["us"]},
+            "sample_variants": {"enabled": True},
+            "limit_samples": {"train": None},
+            "preprocessing": {"crop_foreground": {"enabled": False}},
+        }
+    )
+
+    assert get_sampling_geometries(cfg, seed=0, split="train") == [
+        [geometry_a, geometry_b]
+    ]
+
+
 def test_sampling_geometry_matches_persistent_ras_orientation(tmp_path):
     image_path = tmp_path / "permuted.nii.gz"
     affine = np.asarray(
@@ -1521,6 +1593,10 @@ def test_variant_modality_dataset_fetches_only_the_two_sampled_modalities():
     assert len(dataset) == 1
     assert selected_variants == {"a", "b"}
 
+    forced_sample = dataset.get_variant(index=0, variant_index=1)
+    assert forced_sample["variant"] == "b"
+    assert base_dataset.calls[-1][0] == 1
+
 
 def test_static_variant_modality_sampling_is_frozen_at_dataset_creation():
     class FailingRandomChoice:
@@ -1588,6 +1664,8 @@ def test_static_variant_modality_sampling_is_frozen_at_dataset_creation():
         )
 
     assert len(set(selections)) == 1
+    assert dataset.get_variant(index=0, variant_index=0)["variant"] == "a"
+    assert dataset.get_variant(index=0, variant_index=1)["variant"] == "b"
 
 
 def test_modality_sampling_never_selects_the_same_source_for_c1_and_c2():
@@ -1712,6 +1790,10 @@ class _ListBaseDataset:
         self.data = data
 
     def __getitem__(self, index):
+        return self.data[index]
+
+    def get_variant(self, index, variant_index):
+        assert variant_index == 0
         return self.data[index]
 
     def __len__(self):
@@ -1942,7 +2024,7 @@ def test_train_collate_assigns_same_source_derangement_partners(
     cfg.train.mixup.enabled = True
     cfg.train.mixup.alpha_min = 0.25
     cfg.train.mixup.alpha_max = 0.25
-    cfg.train.data_pipeline.train_aug.masking.prob = 0.0
+    cfg.data.data_pipeline.train_aug.masking.prob = 0.0
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
     ds = get_train_ds(
@@ -1976,7 +2058,7 @@ def test_train_collate_applies_masking_after_per_sample_transforms(
     monkeypatch,
 ):
     cfg = _minimal_cfg(scipy_lazy=False)
-    masking_cfg = cfg.train.data_pipeline.train_aug.masking
+    masking_cfg = cfg.data.data_pipeline.train_aug.masking
     masking_cfg.prob = 1.0
     masking_cfg.scenario_probabilities.same_both = 1.0
     masking_cfg.scenario_probabilities.one = 0.0
@@ -2162,7 +2244,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
         if isinstance(transform, mT.RandGaussianNoised)
     ]
 
-    cfg.train.data_pipeline.train_aug.non_spatial_sampling = "shared"
+    cfg.data.data_pipeline.train_aug.non_spatial_sampling = "shared"
     shared_ds = get_train_ds(
         cfg=_training_cfg(cfg),
         data_cfg=cfg.data,
@@ -2185,7 +2267,7 @@ def test_train_non_spatial_aug_sampling_mode(tmp_path, monkeypatch):
 
 def test_train_ds_can_use_adjacent_patch_sampler(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.patching.strategy = "adjacent"
+    cfg.data.data_pipeline.patching.strategy = "adjacent"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -2274,7 +2356,7 @@ def test_val_ds_samples_adjacent_patches(tmp_path, monkeypatch):
 
 def test_train_ds_applies_sampler_requested_spacing(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.spacing.train.mode = "cont"
+    cfg.data.data_pipeline.spacing.train.mode = "cont"
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -2309,7 +2391,7 @@ def test_train_ds_applies_sampler_requested_spacing(tmp_path, monkeypatch):
 
 def test_train_ds_original_spacing_is_unchanged(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.spacing.train.mode = "original"
+    cfg.data.data_pipeline.spacing.train.mode = "original"
     _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -2383,13 +2465,16 @@ def test_val_ds_uses_sampler_requested_spacing(tmp_path, monkeypatch):
 
 def test_round_robin_sampler_cycles_spacings_per_batch():
     sampler = SpacingAwareBatchSampler(
-        geometries=[
-            {
-                "spatial_size": [64, 64, 64],
-                "affine": np.eye(4).tolist(),
-            }
+        variant_geometries=[
+            [
+                {
+                    "spatial_size": [64, 64, 64],
+                    "affine": np.eye(4).tolist(),
+                }
+            ]
             for _ in range(16)
         ],
+        variant_schedule="fixed",
         spacing_mode="disc",
         discrete_spacings=[[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]],
         patch_size=[16, 16, 16],
@@ -2459,7 +2544,7 @@ def test_microbatch_sizes_follow_train_cfg(tmp_path, monkeypatch):
 
 def test_train_ds_requires_two_source_volumes_per_patch_group(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.patching.count = cfg.train.micro_batch_size
+    cfg.data.data_pipeline.patching.count = cfg.train.micro_batch_size
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -2507,7 +2592,7 @@ def test_train_ds_wires_single_microbatch(tmp_path, monkeypatch):
 
 def test_train_ds_patch_group_requires_two_source_volumes(tmp_path, monkeypatch):
     cfg = _minimal_cfg(scipy_lazy=False)
-    cfg.train.data_pipeline.patching.count = 4
+    cfg.data.data_pipeline.patching.count = 4
     metadata_path = _write_dummy_metadata(tmp_path)
     _stub_base_ds(monkeypatch)
 
@@ -2654,15 +2739,18 @@ def _make_batch_transform_loader(num_workers, persistent_workers=False):
 
 
 def _make_spacing_sampler(generator_seed=0):
-    geometries = [
-        {
-            "spatial_size": [size, size, size],
-            "affine": np.eye(4).tolist(),
-        }
+    variant_geometries = [
+        [
+            {
+                "spatial_size": [size, size, size],
+                "affine": np.eye(4).tolist(),
+            }
+        ]
         for size in [64] * 10 + [32] * 10
     ]
     return SpacingAwareBatchSampler(
-        geometries=geometries,
+        variant_geometries=variant_geometries,
+        variant_schedule="random",
         spacing_mode="const",
         const_spacing=[2.0, 2.0, 2.0],
         discrete_spacings=[[2.0, 2.0, 2.0]],
@@ -2702,7 +2790,8 @@ def test_spacing_sampler_plans_original_resolution_without_resampling():
         "affine": np.diag([0.8, 1.2, 2.5, 1.0]).tolist(),
     }
     sampler = SpacingAwareBatchSampler(
-        geometries=[geometry] * 4,
+        variant_geometries=[[geometry] for _ in range(4)],
+        variant_schedule="fixed",
         spacing_mode="original",
         const_spacing=[2.0, 2.0, 2.0],
         discrete_spacings=[[2.0, 2.0, 2.0]],
@@ -2739,7 +2828,7 @@ def test_spacing_sampler_plans_minimal_complete_variable_source_batches():
         assert spacings == {(2.0, 2.0, 2.0)}
         capacities = [
             patch_capacity(
-                sampler.geometries[request.index],
+                sampler.variant_geometries[request.index][request.variant_index],
                 request.spacing,
                 sampler.patch_size,
                 sampler.patch_count,
@@ -2751,6 +2840,50 @@ def test_spacing_sampler_plans_minimal_complete_variable_source_batches():
         visited_indices.extend(request.index for request in batch)
 
     assert len(visited_indices) == len(set(visited_indices))
+
+
+def test_spacing_sampler_uses_the_selected_variant_geometry():
+    small_geometry = {
+        "spatial_size": [8, 8, 8],
+        "affine": np.eye(4).tolist(),
+    }
+    large_geometry = {
+        "spatial_size": [16, 16, 16],
+        "affine": np.eye(4).tolist(),
+    }
+    sampler = SpacingAwareBatchSampler(
+        variant_geometries=[
+            [small_geometry, large_geometry]
+            for _ in range(4)
+        ],
+        variant_schedule="fixed",
+        spacing_mode="disc",
+        discrete_spacings=[[1.0, 1.0, 1.0]],
+        patch_size=[8, 8, 8],
+        patch_count=3,
+        target_patch_count=4,
+        generator=torch.Generator().manual_seed(0),
+        spacing_schedule="round_robin",
+    )
+    sampler.fixed_variant_indices = [0, 1, 0, 1]
+
+    batches = list(sampler)
+
+    assert [[request.variant_index for request in batch] for batch in batches] == [
+        [0, 1],
+        [0, 1],
+    ]
+    for batch in batches:
+        capacities = [
+            patch_capacity(
+                sampler.variant_geometries[request.index][request.variant_index],
+                request.spacing,
+                sampler.patch_size,
+                sampler.patch_count,
+            )
+            for request in batch
+        ]
+        assert capacities == [1, 3]
 
 
 def test_spacing_sampler_is_unsized_and_consumes_each_variable_length_plan(
@@ -2771,6 +2904,7 @@ def test_spacing_sampler_is_unsized_and_consumes_each_variable_length_plan(
                 [
                     SpacingBatchIndex(
                         index=batch_index % 4,
+                        variant_index=0,
                         spacing=(2.0, 2.0, 2.0),
                     )
                 ]
@@ -2792,13 +2926,16 @@ def test_spacing_sampler_is_unsized_and_consumes_each_variable_length_plan(
 
 def test_spacing_sampler_draws_one_uniform_isotropic_spacing_per_batch():
     sampler = SpacingAwareBatchSampler(
-        geometries=[
-            {
-                "spatial_size": [160, 160, 160],
-                "affine": np.eye(4).tolist(),
-            }
+        variant_geometries=[
+            [
+                {
+                    "spatial_size": [160, 160, 160],
+                    "affine": np.eye(4).tolist(),
+                }
+            ]
             for _ in range(40)
         ],
+        variant_schedule="random",
         spacing_mode="cont",
         const_spacing=[2.0, 2.0, 2.0],
         discrete_spacings=[[2.0, 2.0, 2.0]],
@@ -2890,13 +3027,16 @@ def _make_adaptive_batch_transform_loader(num_workers, persistent_workers):
         spacing_request_key="requested_spacing",
     )
     sampler = SpacingAwareBatchSampler(
-        geometries=[
-            {
-                "spatial_size": [16, 16, 16],
-                "affine": np.eye(4).tolist(),
-            }
+        variant_geometries=[
+            [
+                {
+                    "spatial_size": [16, 16, 16],
+                    "affine": np.eye(4).tolist(),
+                }
+            ]
             for _ in base
         ],
+        variant_schedule="fixed",
         spacing_mode="const",
         const_spacing=[1.0, 1.0, 1.0],
         discrete_spacings=[[1.0, 1.0, 1.0]],
@@ -3235,12 +3375,15 @@ def test_sample_patches_copies_metatensor_wrappers_without_copying_storage():
 def test_round_robin_sampler_requires_disc_mode_and_two_volumes():
     with pytest.raises(AssertionError, match="cycles through the discrete spacings"):
         SpacingAwareBatchSampler(
-            geometries=[
-                {
-                    "spatial_size": [64, 64, 64],
-                    "affine": np.eye(4).tolist(),
-                }
+            variant_geometries=[
+                [
+                    {
+                        "spatial_size": [64, 64, 64],
+                        "affine": np.eye(4).tolist(),
+                    }
+                ]
             ],
+            variant_schedule="fixed",
             spacing_mode="cont",
             continuous_spacing_min=[1.0, 1.0, 1.0],
             continuous_spacing_max=[2.0, 2.0, 2.0],
@@ -3251,16 +3394,21 @@ def test_round_robin_sampler_requires_disc_mode_and_two_volumes():
         )
     with pytest.raises(AssertionError, match="at least two source volumes"):
         SpacingAwareBatchSampler(
-            geometries=[
-                {
-                    "spatial_size": [64, 64, 64],
-                    "affine": np.eye(4).tolist(),
-                },
-                {
-                    "spatial_size": [64, 64, 64],
-                    "affine": np.eye(4).tolist(),
-                },
+            variant_geometries=[
+                [
+                    {
+                        "spatial_size": [64, 64, 64],
+                        "affine": np.eye(4).tolist(),
+                    }
+                ],
+                [
+                    {
+                        "spatial_size": [64, 64, 64],
+                        "affine": np.eye(4).tolist(),
+                    }
+                ],
             ],
+            variant_schedule="fixed",
             spacing_mode="disc",
             discrete_spacings=[[1.0, 1.0, 1.0]],
             patch_size=[16, 16, 16],

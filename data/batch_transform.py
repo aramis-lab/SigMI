@@ -13,6 +13,7 @@ from monai_npy.backend import ScipyLazyBackend
 @dataclass(frozen=True)
 class SpacingBatchIndex:
     index: int
+    variant_index: int
     spacing: tuple[float, float, float]
 
 
@@ -172,8 +173,7 @@ class BatchTransformDataset(Dataset):
         self.scipy_lazy = scipy_lazy
         self.resolve_io = resolve_io
 
-    def __getitem__(self, index):
-        sample = self.base_dataset[index]
+    def _apply_pre_transform(self, sample):
         if self.pre_transform is not None:
             with (
                 ScipyLazyBackend(resolve_io=self.resolve_io)
@@ -182,6 +182,9 @@ class BatchTransformDataset(Dataset):
             ):
                 sample = self.pre_transform(sample)
         return sample
+
+    def __getitem__(self, index):
+        return self._apply_pre_transform(self.base_dataset[index])
 
     def __len__(self):
         return len(self.base_dataset)
@@ -206,6 +209,10 @@ class SpacingBatchTransformDataset(BatchTransformDataset):
         assert isinstance(request, SpacingBatchIndex), (
             f"expected SpacingBatchIndex, got {type(request)}"
         )
-        sample = super().__getitem__(request.index)
+        sample = self.base_dataset.get_variant(
+            index=request.index,
+            variant_index=request.variant_index,
+        )
+        sample = self._apply_pre_transform(sample)
         sample[self.spacing_request_key] = request.spacing
         return sample
