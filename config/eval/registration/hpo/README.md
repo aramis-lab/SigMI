@@ -1,10 +1,13 @@
 # Registration HPO contract
 
 The runnable profiles live in `config/ablations/registration_hpo/`. Each of the
-two datasets (`lumir` and `learn2reg_abdomen_mrct`) has these five profiles:
+two segmentation datasets (`lumir` and `learn2reg_abdomen_mrct`) has these five
+profiles:
 
 - ConvexAdam with DeepMI, MIND-SSC, or Anatomix
 - LoCoR with LoCoR or DeepMI
+
+ReMIND2Reg has MultiResSVF profiles for LoCoR and DeepMI.
 
 Each profile selects its data, solver, metric, objective, and reusable
 solver-metric search space directly; there is no separate
@@ -15,12 +18,12 @@ active/supported/enabled state.
 | Setting | Value | Reason |
 | --- | --- | --- |
 | sampler | HEBO | Same model-based optimizer used by the upstream LoCoR experiments. |
-| search trials | 100 | Matches the improved LoCoR arXiv v2 HEBO protocol for every study. We do not grow the budget exponentially with dimension. |
+| search trials | 50 | Shared affordable budget for every registration study. We do not grow the budget exponentially with dimension. |
 | search seed | 1001 | Existing reproducible registration-HPO seed. |
-| posterior candidates | 3 | Keeps candidate confirmation affordable after each 100-trial search. |
+| posterior candidates | 3 | Keeps candidate confirmation affordable after each 50-trial search. |
 | posterior GP repeats | 50 | Upstream LoCoR posterior-mean ranking protocol. These are cheap model fits, not registrations. |
 | validation repeat seeds | 1001, 1002, 1003 | Three full-validation confirmations per selected posterior candidate, using existing code only. |
-| objective | mean validation Dice | `lumir_public_dice_mean` or `learn2reg_abdomen_mrct_dice_mean`; folding is recorded but is not an HPO constraint. |
+| objective | task validation metric | Mean Dice for LuMIR/abdomen; mean TRE for ReMIND2Reg. Folding is recorded but is not an HPO constraint. |
 
 Every profile defaults to `dataset_metadata_fold_0.json` and the complete `val`
 split (`n_samples: null`). LuMIR has three category-aware folds with 9 annotated
@@ -28,7 +31,7 @@ validation pairs each. Abdomen has four folds with 2 validation pairs each.
 Select another fold by overriding only
 `eval.registration.data.metadata.filename=dataset_metadata_fold_<index>.json`.
 
-The 100-trial search plus 3 candidates x 3 repeat seeds means 109 complete
+The 50-trial search plus 3 candidates x 3 repeat seeds means 59 complete
 validation evaluations per profile and fold. No trial evaluates a validation
 subset.
 
@@ -107,8 +110,8 @@ dimensions respectively.
 
 ## Mask policy
 
-LuMIR is always unmasked (`solver.use_masks: false`). Abdomen appends one
-categorical parameter, `solver.use_masks in {false,true}`, to every study,
-corresponding exactly to no ROI masks versus both provided ROI masks. When a
-mask is active, DeepMI's network still sees the unmasked image and only the
-resulting dense descriptors are masked voxelwise afterward.
+LuMIR is always unmasked (`solver.use_masks: false`). Abdomen and ReMIND2Reg
+append one categorical parameter, `solver.use_masks in {false,true}`, to every
+available study. This compares no masks against the masks supplied by the
+dataset's common mask machinery. ReMIND2Reg derives the modality masks with
+`pooled_nonzero`; no metric-specific intensity-zeroing switch is used.

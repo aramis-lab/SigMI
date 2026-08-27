@@ -13,8 +13,6 @@ eval:
   registration:
     dataset:
       split: test
-    metric:
-      zero_outside_mask: false
     solver:
       use_masks: false
       adam_grid_spacing: 1

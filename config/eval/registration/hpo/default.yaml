@@ -14,10 +14,10 @@ sampler:
   seed: 42
 
 search:
-  n_trials: 100
+  n_trials: 50
   seed: 1001
 
 selection:
-  n_candidates: 5
+  n_candidates: 3
   posterior_repeats: 50
-  repeat_seeds: [1001, 1002, 1003, 1004, 1005]
+  repeat_seeds: [1001, 1002, 1003]

@@ -126,7 +126,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         "dataset_metadata_fold_0.json"
     )
     assert hpo_cfg.sampler.name == "hebo"
-    assert hpo_cfg.search.n_trials == 100
+    assert hpo_cfg.search.n_trials == 50
     assert hpo_cfg.selection.n_candidates == 3
     assert hpo_cfg.selection.posterior_repeats == 50
     assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
@@ -196,6 +196,32 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     }
     assert cfg.eval.registration.metric.cost_volume == "negative_pmi"
     assert cfg.eval.registration.metric.inference_dtype == "float32"
+
+
+@pytest.mark.parametrize("metric", ("locor", "deepmi"))
+def test_remind2reg_multires_svf_profiles_search_masks(metric):
+    cfg = _compose_profile("remind2reg_2025", "multires_svf", metric)
+    hpo_cfg = cfg.eval.registration.hpo
+    use_masks = hpo_cfg.search_space.use_masks
+
+    assert cfg.eval.registration.data.name == "remind2reg-2025"
+    assert cfg.eval.registration.metric.name == metric
+    assert cfg.eval.registration.solver.name == "multires_svf"
+    assert cfg.eval.registration.data.metadata.filename == (
+        "dataset_metadata_fold_0.json"
+    )
+    assert cfg.eval.registration.dataset.split == "val"
+    assert cfg.eval.registration.dataset.n_samples is None
+    assert cfg.eval.registration.dataset.sample_ids is None
+    assert hpo_cfg.objective.metric == "remind2reg_2025_tre_mean_mm_mean"
+    assert hpo_cfg.objective.direction == "minimize"
+    assert hpo_cfg.search.n_trials == 50
+    assert hpo_cfg.selection.n_candidates == 3
+    assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
+    assert str(use_masks.path) == "eval.registration.solver.use_masks"
+    assert list(use_masks.choices) == [False, True]
+    assert cfg.eval.registration.solver.use_masks is False
+    assert "zero_outside_mask" not in cfg.eval.registration.metric
 
 
 def test_multires_svf_solver_preserves_full_five_stage_schedule():
