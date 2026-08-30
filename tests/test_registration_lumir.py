@@ -80,6 +80,9 @@ def test_lumir_converter_keeps_pairs_without_ground_truth_for_export(tmp_path):
     assert splits["train"]["n_samples"] == 1
     assert splits["val"]["n_samples"] == 0
     assert splits["test"]["n_samples"] == 4
+    assert "size_stats" not in metadata
+    assert "size_stats" not in metadata["categories"]["default"]
+    assert "spatial_size" not in splits["train"]["samples"][0]
     assert metadata["registration_pairs"]["val"] == []
     assert len(metadata["registration_pairs"]["test"]) == 2
     landmark = metadata["registration_pairs"]["test"][0]

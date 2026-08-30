@@ -303,6 +303,13 @@ def test_default_config_uses_separate_dataset_pipeline_instances():
     assert cfg.train.datasets.synthetic_us.metadata.file.endswith(
         "synthetic_us_85-5-10.json"
     )
+    assert (
+        cfg.train.datasets.synthetic.preprocessing.crop_foreground.enabled is False
+    )
+    assert (
+        cfg.train.datasets.synthetic_us.preprocessing.crop_foreground.enabled is True
+    )
+    assert cfg.train.datasets.synthetic_us.preprocessing.crop_foreground.margin == 0
     assert synthetic_pipeline is not synthetic_us_pipeline
     assert synthetic_pipeline.train_aug.adjust_contrast.prob == 0.0
     assert synthetic_us_pipeline.train_aug.adjust_contrast.prob == 0.0
@@ -718,8 +725,14 @@ def test_synthetic_us_config_exposes_variant_modality_subsets():
         "us_0p7",
         "us_1p0",
     ]
-    assert cfg.train.validation_data.metadata.file == "ds/synthetic_us/synthetic_us.json"
-    assert cfg.train.validation_data.preprocessing.foreground_mask.source_key == "us_0p3"
+    assert cfg.train.validation_data.metadata.file == (
+        "ds/synthetic_us/synthetic_us_85-5-10.json"
+    )
+    assert (
+        cfg.train.validation_data.preprocessing.foreground_mask.source_key == "us_0p3"
+    )
+    assert cfg.train.validation_data.preprocessing.crop_foreground.enabled is True
+    assert cfg.train.validation_data.preprocessing.crop_foreground.margin == 0
     assert cfg.train.validation_data.materialization.extra_keys == ["foreground_mask"]
     modalities = {
         modality.name: modality for modality in cfg.train.validation_data.modalities

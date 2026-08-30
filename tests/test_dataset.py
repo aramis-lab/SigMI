@@ -1146,7 +1146,13 @@ def test_fixed_metadata_is_loaded_without_generation(tmp_path, monkeypatch):
     assert ensure_metadata(cfg, seed=42) == expected
 
 
-def test_sampling_geometry_requires_current_metadata(tmp_path):
+def test_sampling_geometry_is_derived_without_header_metadata(tmp_path):
+    image_path = tmp_path / "sample.nii.gz"
+    affine = np.diag([1.0, 2.0, 3.0, 1.0])
+    nib.save(
+        nib.Nifti1Image(np.zeros((8, 9, 10), dtype=np.float32), affine),
+        image_path,
+    )
     metadata_path = tmp_path / "metadata.json"
     metadata_path.write_text(
         json.dumps(
@@ -1179,24 +1185,44 @@ def test_sampling_geometry_requires_current_metadata(tmp_path):
                 "generate": False,
                 "force_overwrite": False,
             },
-            "preprocessing": {"crop_foreground": {"enabled": False}},
+            "root_dir": str(tmp_path),
+            "categories": [{"name": "default", "enabled": True}],
+            "modalities": [
+                {"name": "c1", "mask_format": "none"},
+                {"name": "c2", "mask_format": "none"},
+            ],
+            "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
+            "sample_variants": {"enabled": False},
+            "limit_samples": {"train": None},
+            "preprocessing": {
+                "foreground_mask": {"source_key": "c2"},
+                "crop_foreground": {"enabled": False},
+            },
         }
     )
 
-    with pytest.raises(AssertionError, match="regenerate"):
-        get_sampling_geometries(cfg, seed=0, split="train")
+    metadata = json.loads(metadata_path.read_text())
+    metadata["categories"]["default"]["splits"]["train"]["samples"][0][
+        "modality_relfiles"
+    ]["c2"] = "sample.nii.gz"
+    metadata_path.write_text(json.dumps(metadata))
+
+    assert get_sampling_geometries(cfg, seed=0, split="train") == [
+        [_sampling_geometry(nib.load(image_path))]
+    ]
 
 
 def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
     metadata_path = tmp_path / "metadata.json"
-    geometry_a = {
-        "spatial_size": [192, 192, 96],
-        "affine": np.eye(4).tolist(),
-    }
-    geometry_b = {
-        "spatial_size": [192, 192, 128],
-        "affine": np.eye(4).tolist(),
-    }
+    geometry_a = {"spatial_size": [12, 13, 14], "affine": np.eye(4).tolist()}
+    geometry_b = {"spatial_size": [15, 16, 17], "affine": np.eye(4).tolist()}
+    for prefix, geometry in (("a", geometry_a), ("b", geometry_b)):
+        image = nib.Nifti1Image(
+            np.zeros(geometry["spatial_size"], dtype=np.float32),
+            np.eye(4),
+        )
+        nib.save(image, tmp_path / f"{prefix}_flair.nii.gz")
+        nib.save(image, tmp_path / f"{prefix}_us.nii.gz")
     metadata_path.write_text(
         json.dumps(
             {
@@ -1214,7 +1240,6 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
                                             "flair": "a_flair.nii.gz",
                                             "us": "a_us.nii.gz",
                                         },
-                                        "sampling_geometry": geometry_a,
                                     },
                                     {
                                         "id": 0,
@@ -1225,7 +1250,6 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
                                             "flair": "b_flair.nii.gz",
                                             "us": "b_us.nii.gz",
                                         },
-                                        "sampling_geometry": geometry_b,
                                     },
                                 ]
                             },
@@ -1246,17 +1270,106 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
                 "force_overwrite": False,
             },
             "categories": [{"name": "default", "enabled": True}],
-            "modalities": [{"name": "flair"}, {"name": "us"}],
+            "modalities": [
+                {"name": "flair", "mask_format": "none"},
+                {"name": "us", "mask_format": "none"},
+            ],
             "modality_sampling": {"c1": ["flair"], "c2": ["us"]},
             "sample_variants": {"enabled": True},
             "limit_samples": {"train": None},
-            "preprocessing": {"crop_foreground": {"enabled": False}},
+            "preprocessing": {
+                "foreground_mask": {"source_key": "us"},
+                "crop_foreground": {"enabled": False},
+            },
         }
     )
 
     assert get_sampling_geometries(cfg, seed=0, split="train") == [
         [geometry_a, geometry_b]
     ]
+
+
+def test_cropped_sampling_geometry_matches_pre_cache_dataset(tmp_path):
+    affine = np.diag([1.0, 2.0, 3.0, 1.0])
+    c1 = np.ones((10, 11, 12), dtype=np.float32)
+    us = np.zeros_like(c1)
+    us[1:7, 2:8, 3:9] = 1.0
+    nib.save(nib.Nifti1Image(c1, affine), tmp_path / "sample_c1.nii.gz")
+    nib.save(nib.Nifti1Image(us, affine), tmp_path / "sample_us.nii.gz")
+    metadata_path = tmp_path / "metadata.json"
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "categories": {
+                    "default": {
+                        "splits": {
+                            "train": {
+                                "samples": [
+                                    {
+                                        "id": 0,
+                                        "orig_id": "sample",
+                                        "category": "default",
+                                        "modality_relfiles": {
+                                            "c1": "sample_c1.nii.gz",
+                                            "us": "sample_us.nii.gz",
+                                        },
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "cache": {"dir": str(tmp_path / "cache")},
+            "backend": {"scipy_lazy": False, "resolve_io": "full"},
+            "metadata": {
+                "file": str(metadata_path),
+                "generate": False,
+                "force_overwrite": False,
+            },
+            "categories": [{"name": "default", "enabled": True}],
+            "modalities": [
+                {"name": "c1", "mask_format": "none"},
+                {"name": "us", "mask_format": "none"},
+            ],
+            "modality_sampling": {"c1": ["c1"], "c2": ["us"]},
+            "sample_variants": {"enabled": False},
+            "limit_samples": {"train": None},
+            "preprocessing": {
+                "foreground_mask": {
+                    "source_key": "us",
+                    "apply_to_images": False,
+                },
+                "crop_foreground": {"enabled": True, "margin": 0},
+            },
+        }
+    )
+
+    geometries = get_sampling_geometries(cfg, seed=0, split="train")
+    dataset, _ = get_persistent_dataset(
+        cfg,
+        seed=0,
+        split="train",
+        resample_each_access=False,
+    )
+    sample = dataset.get_variant(index=0, variant_index=0)
+
+    assert geometries[0][0]["spatial_size"] == [6, 6, 6]
+    assert geometries[0][0]["spatial_size"] == list(sample["c1"].shape[1:])
+    np.testing.assert_allclose(
+        geometries[0][0]["affine"],
+        sample["c1"].affine.numpy(),
+    )
+    assert original_patch_capacity(
+        geometries[0][0],
+        patch_size=[3, 3, 3],
+        patch_count=16,
+    ) == 8
 
 
 def test_sampling_geometry_matches_persistent_ras_orientation(tmp_path):
@@ -1285,7 +1398,7 @@ def test_sampling_geometry_matches_persistent_ras_orientation(tmp_path):
     np.testing.assert_allclose(geometry["affine"], sample["c1"].affine.numpy())
 
 
-def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypatch):
+def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path):
     root = tmp_path / "NIfTI-files"
     unstripped_root = root / "images_structural_unstripped"
     brain_root = root / "images_structural"
@@ -1299,8 +1412,6 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
         for modality in ("T1", "T2", "T1GD", "FLAIR"):
             (brain_dir / f"{scan_id}_{modality}.nii.gz").write_text("")
 
-    dummy_image = nib.Nifti1Image(np.zeros((8, 9, 10)), np.eye(4))
-    monkeypatch.setattr("data.dataset.nib.load", lambda path: dummy_image)
     metadata_path = tmp_path / "upenn-gbm.json"
     cfg = OmegaConf.create(
         {
@@ -1358,11 +1469,11 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path, monkeypa
     metadata = json.loads(metadata_path.read_text())
     samples = metadata["categories"]["default"]["splits"]["train"]["samples"]
     assert metadata["total_n_samples"] == 1
+    assert "size_stats" not in metadata
+    assert "size_stats" not in metadata["categories"]["default"]
     assert samples[0]["orig_id"] == "UPENN-GBM-00001"
-    assert samples[0]["sampling_geometry"] == {
-        "spatial_size": [8, 9, 10],
-        "affine": np.eye(4).tolist(),
-    }
+    assert "spatial_size" not in samples[0]
+    assert "sampling_geometry" not in samples[0]
     assert samples[0]["modality_relfiles"] == {
         "t1": (
             "images_structural_unstripped/UPENN-GBM-00001_11/"

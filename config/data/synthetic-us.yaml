@@ -25,6 +25,9 @@ modality_sampling:
 preprocessing:
   foreground_mask:
     source_key: us_0p3
+  crop_foreground:
+    enabled: true
+    margin: 0
 
 # out
 metadata:

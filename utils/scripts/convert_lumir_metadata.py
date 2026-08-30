@@ -40,7 +40,7 @@ def _image_identity(relative_path):
     return match.groupdict()
 
 
-def _sample(relative_path, sample_id, category, spatial_size, root):
+def _sample(relative_path, sample_id, category, root):
     identity = _image_identity(relative_path)
     modality_relfiles = {"t1": relative_path}
     label_relative_path = _label_relative_path(relative_path)
@@ -51,7 +51,6 @@ def _sample(relative_path, sample_id, category, spatial_size, root):
         "orig_id": identity["subject_id"],
         "category": category,
         "modality_relfiles": modality_relfiles,
-        "spatial_size": spatial_size,
     }
 
 
@@ -85,8 +84,6 @@ def convert_lumir_metadata(source_path, output_path, evaluation_config_dir):
     output_path = Path(output_path)
     root = source_path.parent
     source = json.loads(source_path.read_text())
-    spatial_size = [int(value) for value in source["tensorImageShape"]["0"]]
-
     training_paths = [
         _relative_path(row["image"]) for row in source["training"]
     ]
@@ -115,7 +112,6 @@ def convert_lumir_metadata(source_path, output_path, evaluation_config_dir):
             relative_path=relative_path,
             sample_id=index,
             category="default",
-            spatial_size=spatial_size,
             root=root,
         )
         for index, relative_path in enumerate(training_paths)
@@ -125,7 +121,6 @@ def convert_lumir_metadata(source_path, output_path, evaluation_config_dir):
             relative_path=relative_path,
             sample_id=len(train_samples) + index,
             category="default",
-            spatial_size=spatial_size,
             root=root,
         )
         for index, relative_path in enumerate(validation_paths)
@@ -167,17 +162,9 @@ def convert_lumir_metadata(source_path, output_path, evaluation_config_dir):
             "release": source["release"],
         },
         "total_n_samples": len(train_samples) + len(test_samples),
-        "size_stats": {
-            "min_size": spatial_size,
-            "max_size": spatial_size,
-        },
         "categories": {
             "default": {
                 "category_n_samples": len(train_samples) + len(test_samples),
-                "size_stats": {
-                    "min_size": spatial_size,
-                    "max_size": spatial_size,
-                },
                 "splits": {
                     "train": _split(train_samples),
                     "val": _split([]),

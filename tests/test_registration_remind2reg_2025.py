@@ -116,6 +116,11 @@ def test_remind2reg_converter_and_folds_preserve_patient_pairs(tmp_path):
 
     pairs = metadata["registration_pairs"]["test"]
     assert metadata["total_n_samples"] == 15
+    assert "size_stats" not in metadata
+    assert "size_stats" not in metadata["categories"]["default"]
+    assert "spatial_size" not in (
+        metadata["categories"]["default"]["splits"]["test"]["samples"][0]
+    )
     assert len(pairs) == 10
     assert [pair["category"] for pair in pairs] == (
         ["cet1"] * 5 + ["t2"] * 5

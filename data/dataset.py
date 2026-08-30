@@ -60,19 +60,6 @@ def _variant_code(captures):
     return captures["variant_code"]
 
 
-def _update_size_stats(size_stats, spatial_size):
-    if size_stats["min_size"] is None:
-        size_stats["min_size"] = spatial_size.copy()
-        size_stats["max_size"] = spatial_size.copy()
-        return
-    size_stats["min_size"] = [
-        min(a, b) for a, b in zip(size_stats["min_size"], spatial_size)
-    ]
-    size_stats["max_size"] = [
-        max(a, b) for a, b in zip(size_stats["max_size"], spatial_size)
-    ]
-
-
 def _split_metadata(samples, sample_variants_enabled):
     split_metadata = {
         "n_samples": len({sample["id"] for sample in samples}),
@@ -84,7 +71,7 @@ def _split_metadata(samples, sample_variants_enabled):
 
 
 def _sampling_geometry(image):
-    """record canonical geometry needed to plan spacing-aware batches."""
+    """derive canonical geometry needed to plan spacing-aware batches."""
     image = nib.as_closest_canonical(image)
     assert len(image.shape) == 3, f"Expected 3D image shape, got {image.shape}"
     return {
@@ -156,23 +143,6 @@ def create_metadata(data_cfg, seed, metadata_path=None):
             samples_by_key[sample_key]["modality_relfiles"][modality_name] = relpath
 
     all_samples = list(samples_by_key.values())
-    dataset_size_stats = {"min_size": None, "max_size": None}
-    category_size_stats = {
-        category.name: {"min_size": None, "max_size": None}
-        for category in data_cfg.categories
-    }
-    for sample in all_samples:
-        relfile = next(iter(sample["modality_relfiles"].values()))
-        image = nib.load(root / relfile)
-        spatial_size = list(image.shape)
-        assert len(spatial_size) == 3, (
-            f"Expected 3D image shape, got {spatial_size} for {relfile}"
-        )
-        sample["spatial_size"] = spatial_size
-        sample["sampling_geometry"] = _sampling_geometry(image)
-        _update_size_stats(dataset_size_stats, spatial_size)
-        _update_size_stats(category_size_stats[sample["category"]], spatial_size)
-
     samples_by_category = {}
     for sample in all_samples:
         samples_by_category.setdefault(sample["category"], {}).setdefault(
@@ -203,7 +173,6 @@ def create_metadata(data_cfg, seed, metadata_path=None):
 
     metadata = {
         "total_n_samples": len(sample_id_by_key),
-        "size_stats": dataset_size_stats,
         "categories": {},
     }
     if data_cfg.sample_variants.enabled:
@@ -211,7 +180,6 @@ def create_metadata(data_cfg, seed, metadata_path=None):
     for category, splits in splits_per_category.items():
         metadata["categories"][category] = {
             "category_n_samples": len(samples_by_category[category]),
-            "size_stats": category_size_stats[category],
             "splits": {
                 split: _split_metadata(
                     samples,
@@ -283,7 +251,6 @@ def _modality_dataset_rows(
     metadata,
     split: Split,
     modality_subsets,
-    include_sampling_geometry=False,
 ):
     root = Path(data_cfg.root_dir)
     enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
@@ -326,8 +293,6 @@ def _modality_dataset_rows(
                 category=sample["category"],
                 variant=variant,
             )
-            if include_sampling_geometry:
-                row["sampling_geometry"] = sample["sampling_geometry"]
             category_rows.setdefault(sample["id"], []).append(row)
         rows_by_sample.extend(category_rows.values())
     limit = data_cfg.limit_samples[split]
@@ -337,20 +302,8 @@ def _modality_dataset_rows(
 
 
 def get_sampling_geometries(data_cfg, seed, split: Split):
-    """return each variant geometry in logical dataset index order."""
-    assert not data_cfg.preprocessing.crop_foreground.enabled, (
-        "spacing-aware batching does not support crop_foreground"
-    )
+    """derive each post-preprocessing geometry in logical dataset index order."""
     metadata = ensure_metadata(data_cfg, seed)
-    split_samples = [
-        sample
-        for category in metadata["categories"].values()
-        for sample in category["splits"][split]["samples"]
-    ]
-    assert all("sampling_geometry" in sample for sample in split_samples), (
-        "spacing-aware batching requires sampling_geometry; regenerate "
-        f"{data_cfg.metadata.file} with the current metadata creator"
-    )
     modality_subsets = OmegaConf.to_container(
         data_cfg.modality_sampling,
         resolve=True,
@@ -360,10 +313,28 @@ def get_sampling_geometries(data_cfg, seed, split: Split):
         metadata,
         split,
         modality_subsets,
-        include_sampling_geometry=True,
     )
+    crop_foreground = data_cfg.preprocessing.crop_foreground.enabled
+    foreground_source = data_cfg.preprocessing.foreground_mask.source_key
+    modality_configs = {modality.name: modality for modality in data_cfg.modalities}
+
+    def geometry(row):
+        if crop_foreground:
+            return _cropped_sampling_geometry(
+                row[foreground_source],
+                source_key=foreground_source,
+                preprocessing=data_cfg.preprocessing,
+                modality_cfg=modality_configs[foreground_source],
+            )
+        image_path = next(
+            row[modality.name]
+            for modality in data_cfg.modalities
+            if modality.name in row
+        )
+        return _sampling_geometry(nib.load(image_path))
+
     return [
-        [row["sampling_geometry"] for row in sample_rows]
+        [geometry(row) for row in sample_rows]
         for sample_rows in rows_by_sample
     ]
 
@@ -426,6 +397,112 @@ class ApplyForegroundMaskd(MapTransform):
         return result
 
 
+def _foreground_mask_transforms(source_key, modality_cfg):
+    """return the configured mask conversion and canonical mask transform."""
+    mask_format = modality_cfg.mask_format
+    transforms = []
+    if mask_format == "nonzero_labelmap":
+        transforms.append(mT.Lambdad(keys=[source_key], func=_nonzero_labelmap_mask))
+    elif mask_format == "nonzero_intensity":
+        transforms.append(mT.Lambdad(keys=[source_key], func=nonzero_intensity_mask))
+    elif mask_format == "pooled_nonzero":
+        transforms.append(
+            mT.Lambdad(
+                keys=[source_key],
+                func=partial(
+                    pooled_nonzero_mask,
+                    pool_size=int(modality_cfg.mask_pool_size),
+                    threshold=float(modality_cfg.mask_pool_threshold),
+                ),
+            )
+        )
+    elif mask_format != "none":
+        raise ValueError(f"Unsupported mask format: {mask_format}")
+    transforms.append(CreateForegroundMaskd(source_key=source_key))
+    return transforms
+
+
+def _needs_foreground_mask(preprocessing, requested_keys):
+    return (
+        preprocessing.foreground_mask.apply_to_images
+        or preprocessing.crop_foreground.enabled
+        or "foreground_mask" in requested_keys
+    )
+
+
+def _pre_cache_transforms(
+    source_modalities,
+    preprocessing,
+    modality_configs,
+    requested_keys=(),
+):
+    """build the single canonical preprocessing pipeline used before caching."""
+    needs_foreground_mask = _needs_foreground_mask(preprocessing, requested_keys)
+    foreground_source = preprocessing.foreground_mask.source_key
+    loaded_keys = list(source_modalities)
+    if needs_foreground_mask:
+        loaded_keys = list(dict.fromkeys([*loaded_keys, foreground_source]))
+    transforms = [
+        mT.LoadImaged(loaded_keys, allow_missing_keys=True),
+        mT.EnsureChannelFirstd(loaded_keys, allow_missing_keys=True),
+        mT.EnsureTyped(loaded_keys, track_meta=True, allow_missing_keys=True),
+        mT.Orientationd(loaded_keys, axcodes="RAS", allow_missing_keys=True),
+    ]
+    if needs_foreground_mask:
+        transforms.extend(
+            _foreground_mask_transforms(
+                foreground_source,
+                modality_configs[foreground_source],
+            )
+        )
+    if preprocessing.foreground_mask.apply_to_images:
+        transforms.append(
+            ApplyForegroundMaskd(
+                keys=source_modalities,
+                source_key="foreground_mask",
+                allow_missing_keys=True,
+            )
+        )
+    transforms.append(mT.ScaleIntensityd(source_modalities, allow_missing_keys=True))
+    if preprocessing.crop_foreground.enabled:
+        transforms.append(
+            mT.CropForegroundd(
+                keys=[*source_modalities, "foreground_mask"],
+                source_key="foreground_mask",
+                margin=preprocessing.crop_foreground.margin,
+                allow_missing_keys=True,
+            )
+        )
+    deleted_keys = []
+    if needs_foreground_mask and foreground_source not in source_modalities:
+        deleted_keys.append(foreground_source)
+    if needs_foreground_mask and "foreground_mask" not in requested_keys:
+        deleted_keys.append("foreground_mask")
+    if deleted_keys:
+        transforms.append(mT.DeleteItemsd(keys=deleted_keys))
+    return transforms
+
+
+def _cropped_sampling_geometry(
+    image_path,
+    source_key,
+    preprocessing,
+    modality_cfg,
+):
+    """derive geometry by running the canonical pre-cache pipeline."""
+    transforms = _pre_cache_transforms(
+        source_modalities=[source_key],
+        preprocessing=preprocessing,
+        modality_configs={source_key: modality_cfg},
+    )
+    image = mT.Compose(transforms)({source_key: image_path})[source_key]
+    assert image.ndim == 4, f"Expected channel-first 3D image, got {image.shape}"
+    return {
+        "spatial_size": [int(value) for value in image.shape[1:]],
+        "affine": np.asarray(image.affine, dtype=np.float64).tolist(),
+    }
+
+
 def _get_modality_sampling_dataset(
     data_cfg,
     metadata,
@@ -460,11 +537,7 @@ def _get_modality_sampling_dataset(
         assert modality_configs[modality].mask_format == "none", (
             f"Sampled modality '{modality}' must be an intensity image"
         )
-    needs_foreground_mask = (
-        preprocessing.foreground_mask.apply_to_images
-        or preprocessing.crop_foreground.enabled
-        or "foreground_mask" in requested_keys
-    )
+    needs_foreground_mask = _needs_foreground_mask(preprocessing, requested_keys)
     foreground_source = preprocessing.foreground_mask.source_key
     rows_by_sample = _modality_dataset_rows(
         data_cfg,
@@ -507,70 +580,12 @@ def _get_modality_sampling_dataset(
             )
         sample_variants.append(variants)
 
-    loaded_keys = list(source_modalities)
-    if needs_foreground_mask:
-        loaded_keys = list(dict.fromkeys([*loaded_keys, foreground_source]))
-    transforms = [
-        mT.LoadImaged(loaded_keys, allow_missing_keys=True),
-        mT.EnsureChannelFirstd(loaded_keys, allow_missing_keys=True),
-        mT.EnsureTyped(loaded_keys, track_meta=True, allow_missing_keys=True),
-        mT.Orientationd(loaded_keys, axcodes="RAS", allow_missing_keys=True),
-    ]
-    if needs_foreground_mask:
-        mask_format = modality_configs[foreground_source].mask_format
-        if mask_format == "nonzero_labelmap":
-            transforms.append(
-                mT.Lambdad(keys=[foreground_source], func=_nonzero_labelmap_mask)
-            )
-        elif mask_format == "nonzero_intensity":
-            transforms.append(
-                mT.Lambdad(keys=[foreground_source], func=nonzero_intensity_mask)
-            )
-        elif mask_format == "pooled_nonzero":
-            transforms.append(
-                mT.Lambdad(
-                    keys=[foreground_source],
-                    func=partial(
-                        pooled_nonzero_mask,
-                        pool_size=int(
-                            modality_configs[foreground_source].mask_pool_size
-                        ),
-                        threshold=float(
-                            modality_configs[
-                                foreground_source
-                            ].mask_pool_threshold
-                        ),
-                    ),
-                )
-            )
-        elif mask_format != "none":
-            raise ValueError(f"Unsupported mask format: {mask_format}")
-        transforms.append(CreateForegroundMaskd(source_key=foreground_source))
-    if preprocessing.foreground_mask.apply_to_images:
-        transforms.append(
-            ApplyForegroundMaskd(
-                keys=source_modalities,
-                source_key="foreground_mask",
-                allow_missing_keys=True,
-            )
-        )
-    transforms.append(mT.ScaleIntensityd(source_modalities, allow_missing_keys=True))
-    if preprocessing.crop_foreground.enabled:
-        transforms.append(
-            mT.CropForegroundd(
-                keys=[*source_modalities, "foreground_mask"],
-                source_key="foreground_mask",
-                margin=preprocessing.crop_foreground.margin,
-                allow_missing_keys=True,
-            )
-        )
-    deleted_keys = []
-    if needs_foreground_mask and foreground_source not in source_modalities:
-        deleted_keys.append(foreground_source)
-    if needs_foreground_mask and "foreground_mask" not in requested_keys:
-        deleted_keys.append("foreground_mask")
-    if deleted_keys:
-        transforms.append(mT.DeleteItemsd(keys=deleted_keys))
+    transforms = _pre_cache_transforms(
+        source_modalities=source_modalities,
+        preprocessing=preprocessing,
+        modality_configs=modality_configs,
+        requested_keys=requested_keys,
+    )
 
     transform_fingerprint = _fingerprint(
         {

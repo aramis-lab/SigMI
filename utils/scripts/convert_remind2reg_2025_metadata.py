@@ -54,7 +54,7 @@ def _landmarks(root, image_relative_path):
     return values.tolist()
 
 
-def _sample(relative_path, sample_id, spatial_size):
+def _sample(relative_path, sample_id):
     identity = _image_identity(relative_path)
     return {
         "id": sample_id,
@@ -65,7 +65,6 @@ def _sample(relative_path, sample_id, spatial_size):
         "modality_relfiles": {
             _MODALITY_NAMES[identity["modality_id"]]: relative_path,
         },
-        "spatial_size": spatial_size,
     }
 
 
@@ -85,7 +84,6 @@ def convert_remind2reg_2025_metadata(source_path, output_path):
     assert source["task_name"] == "ReMIND2Reg"
     expected_shape = [int(value) for value in source["expected_shape"]]
     assert len(expected_shape) == 4 and expected_shape[-1] == 3
-    spatial_size = expected_shape[:3]
 
     pairs = [
         {
@@ -114,7 +112,6 @@ def convert_remind2reg_2025_metadata(source_path, output_path):
         _sample(
             relative_path=relative_path,
             sample_id=index,
-            spatial_size=spatial_size,
         )
         for index, relative_path in enumerate(image_paths)
     ]
@@ -155,17 +152,9 @@ def convert_remind2reg_2025_metadata(source_path, output_path):
             "eval_config_version": source["eval_config_version"],
         },
         "total_n_samples": len(samples),
-        "size_stats": {
-            "min_size": spatial_size,
-            "max_size": spatial_size,
-        },
         "categories": {
             "default": {
                 "category_n_samples": len(samples),
-                "size_stats": {
-                    "min_size": spatial_size,
-                    "max_size": spatial_size,
-                },
                 "splits": {
                     "train": _split([]),
                     "val": _split([]),
