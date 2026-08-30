@@ -1631,6 +1631,82 @@ def test_modality_rows_group_variants_by_logical_sample(tmp_path):
     }
 
 
+def test_modality_rows_filter_variants_by_required_source_modalities(tmp_path):
+    metadata = {
+        "categories": {
+            "default": {
+                "splits": {
+                    "train": {
+                        "samples": [
+                            {
+                                "id": 3,
+                                "orig_id": "case",
+                                "category": "default",
+                                "variant": "FLAIR",
+                                "modality_relfiles": {
+                                    "flair": "flair.nii.gz",
+                                    "us": "flair_us.nii.gz",
+                                },
+                            },
+                            {
+                                "id": 3,
+                                "orig_id": "case",
+                                "category": "default",
+                                "variant": "T2",
+                                "modality_relfiles": {
+                                    "t2": "t2.nii.gz",
+                                    "us": "t2_us.nii.gz",
+                                },
+                            },
+                            {
+                                "id": 3,
+                                "orig_id": "case",
+                                "category": "default",
+                                "variant": "FLAIR-T2",
+                                "modality_relfiles": {
+                                    "flair": "flair_t2_flair.nii.gz",
+                                    "t2": "flair_t2_t2.nii.gz",
+                                    "us": "flair_t2_us.nii.gz",
+                                },
+                            },
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "categories": [{"name": "default", "enabled": True}],
+            "sample_variants": {
+                "enabled": True,
+                "required_modalities": ["t2"],
+            },
+            "modalities": [
+                {"name": "flair"},
+                {"name": "t2"},
+                {"name": "us"},
+            ],
+            "limit_samples": {"train": None},
+        }
+    )
+
+    rows_by_sample = _modality_dataset_rows(
+        cfg,
+        metadata,
+        split="train",
+        modality_subsets={
+            "c1": ["flair", "t2"],
+            "c2": ["us"],
+        },
+    )
+
+    assert len(rows_by_sample) == 1
+    assert [row["variant"] for row in rows_by_sample[0]] == ["T2", "FLAIR-T2"]
+    assert {"flair", "t2"}.issubset(rows_by_sample[0][1])
+
+
 def test_variant_modality_dataset_fetches_only_the_two_sampled_modalities():
     class TrackingDataset:
         def __init__(self):

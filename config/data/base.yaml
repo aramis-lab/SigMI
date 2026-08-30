@@ -16,6 +16,9 @@ registration_integration:
 
 sample_variants:
   enabled: false
+  # Keep only variants containing every listed source modality. This filters
+  # synthesizer inputs without forcing modality_sampling.c1 to select them.
+  required_modalities: []
 
 modality_sampling: {}
 

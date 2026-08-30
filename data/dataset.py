@@ -255,12 +255,25 @@ def _modality_dataset_rows(
     root = Path(data_cfg.root_dir)
     enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
     modality_keys = [modality.name for modality in data_cfg.modalities]
+    required_modalities = set(
+        OmegaConf.select(
+            data_cfg,
+            "sample_variants.required_modalities",
+            default=[],
+        )
+    )
+    unknown_modalities = required_modalities.difference(modality_keys)
+    assert not unknown_modalities, (
+        f"Unknown required variant modalities: {sorted(unknown_modalities)}"
+    )
     rows_by_sample = []
     for category in enabled_categories:
         samples = metadata["categories"][category]["splits"][split]["samples"]
         category_rows = {}
         for sample in samples:
             available_modalities = sample["modality_relfiles"]
+            if not required_modalities.issubset(available_modalities):
+                continue
             variant = (
                 sample["variant"] if data_cfg.sample_variants.enabled else "default"
             )
