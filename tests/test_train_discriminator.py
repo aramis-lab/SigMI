@@ -34,6 +34,22 @@ class ReferenceModelStub:
         self.pretrained_reference = reference_discriminator
 
 
+def _checkpoint_cfg(checkpoint_path, model_weights_only):
+    return SimpleNamespace(
+        train=SimpleNamespace(
+            aux_loss=SimpleNamespace(
+                pretrained_embedding_alignment=SimpleNamespace(enabled=False),
+            ),
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(checkpoint_path),
+                model_weights_only=model_weights_only,
+                reinit_earlystopping=False,
+            ),
+        )
+    )
+
+
 def _alignment_checkpoint_cfg(checkpoint_path):
     return SimpleNamespace(
         train=SimpleNamespace(
@@ -84,32 +100,14 @@ def test_get_checkpoint_prefers_latest_lightning_hpc_checkpoint(tmp_path):
     expected_checkpoint = tmp_path / "hpc_ckpt_10.ckpt"
     expected_checkpoint.touch()
     (tmp_path / "hpc_ckpt_invalid.ckpt").touch()
-    cfg = SimpleNamespace(
-        train=SimpleNamespace(
-            resume=SimpleNamespace(
-                enabled=True,
-                ckpt_path=str(original_checkpoint),
-                model_weights_only=True,
-                reinit_earlystopping=False,
-            )
-        )
-    )
+    cfg = _checkpoint_cfg(original_checkpoint, model_weights_only=True)
 
     assert _get_checkpoint(cfg, tmp_path) == str(expected_checkpoint)
 
 
 def test_get_checkpoint_uses_configured_resume_without_hpc_checkpoint(tmp_path):
     original_checkpoint = tmp_path / "original.ckpt"
-    cfg = SimpleNamespace(
-        train=SimpleNamespace(
-            resume=SimpleNamespace(
-                enabled=True,
-                ckpt_path=str(original_checkpoint),
-                model_weights_only=False,
-                reinit_earlystopping=False,
-            )
-        )
-    )
+    cfg = _checkpoint_cfg(original_checkpoint, model_weights_only=False)
 
     assert _get_checkpoint(cfg, tmp_path) == str(original_checkpoint)
 
@@ -154,16 +152,7 @@ def test_get_checkpoint_loads_only_model_weights(tmp_path):
         },
         checkpoint_path,
     )
-    cfg = SimpleNamespace(
-        train=SimpleNamespace(
-            resume=SimpleNamespace(
-                enabled=True,
-                ckpt_path=str(checkpoint_path),
-                model_weights_only=True,
-                reinit_earlystopping=False,
-            )
-        )
-    )
+    cfg = _checkpoint_cfg(checkpoint_path, model_weights_only=True)
     model = SimpleNamespace(discriminator=target)
 
     resume_checkpoint = _get_checkpoint(cfg, tmp_path, model=model)

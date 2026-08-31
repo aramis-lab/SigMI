@@ -366,13 +366,9 @@ def _load_pretrained_reference(model, checkpoint_path):
 
 
 def _get_checkpoint(cfg, output_dir, model=None):
-    aux_loss_cfg = getattr(cfg.train, "aux_loss", None)
-    alignment_cfg = getattr(
-        aux_loss_cfg,
-        "pretrained_embedding_alignment",
-        None,
+    alignment_enabled = (
+        cfg.train.aux_loss.pretrained_embedding_alignment.enabled
     )
-    alignment_enabled = alignment_cfg is not None and alignment_cfg.enabled
     if alignment_enabled:
         assert cfg.train.resume.enabled and cfg.train.resume.model_weights_only, (
             "pretrained embedding alignment requires weights-only "
