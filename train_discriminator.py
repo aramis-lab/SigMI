@@ -1,3 +1,4 @@
+import copy
 import logging
 import re
 from pathlib import Path
@@ -306,11 +307,8 @@ def _latest_hpc_checkpoint(output_dir: Path) -> Path | None:
     return max(checkpoints)[1]
 
 
-def _load_discriminator_weights(model, checkpoint_path):
-    """initialize only the discriminator from a training checkpoint.
-
-    optimizer, scheduler, trainer, callback, and dataloader state start fresh.
-    """
+def _read_discriminator_checkpoint(checkpoint_path):
+    """read discriminator state and retain metadata needed for validation."""
     checkpoint = torch.load(
         checkpoint_path,
         map_location="cpu",
@@ -325,12 +323,72 @@ def _load_discriminator_weights(model, checkpoint_path):
     assert discriminator_state, (
         f"checkpoint has no discriminator state: {checkpoint_path}"
     )
+    return checkpoint, discriminator_state
+
+
+def _load_discriminator_weights(model, checkpoint_path):
+    """initialize only the discriminator from a training checkpoint.
+
+    optimizer, scheduler, trainer, callback, and dataloader state start fresh.
+    """
+    checkpoint, discriminator_state = _read_discriminator_checkpoint(
+        checkpoint_path
+    )
     model.discriminator.load_state_dict(discriminator_state)
+    return checkpoint
+
+
+def _assert_trained_siglip_checkpoint(checkpoint, checkpoint_path):
+    assert int(checkpoint.get("global_step", 0)) > 0, (
+        "pretrained embedding alignment requires a trained SigLIP checkpoint "
+        f"with global_step > 0: {checkpoint_path}"
+    )
+
+
+def _set_pretrained_reference_from_current_weights(
+    model,
+    checkpoint,
+    checkpoint_path,
+):
+    _assert_trained_siglip_checkpoint(checkpoint, checkpoint_path)
+    model.set_pretrained_reference(copy.deepcopy(model.discriminator))
+
+
+def _load_pretrained_reference(model, checkpoint_path):
+    """rebuild the immutable source encoder when the main model resumes."""
+    checkpoint, discriminator_state = _read_discriminator_checkpoint(
+        checkpoint_path
+    )
+    _assert_trained_siglip_checkpoint(checkpoint, checkpoint_path)
+    reference_discriminator = copy.deepcopy(model.discriminator)
+    reference_discriminator.load_state_dict(discriminator_state)
+    model.set_pretrained_reference(reference_discriminator)
 
 
 def _get_checkpoint(cfg, output_dir, model=None):
+    aux_loss_cfg = getattr(cfg.train, "aux_loss", None)
+    alignment_cfg = getattr(
+        aux_loss_cfg,
+        "pretrained_embedding_alignment",
+        None,
+    )
+    alignment_enabled = alignment_cfg is not None and alignment_cfg.enabled
+    if alignment_enabled:
+        assert cfg.train.resume.enabled and cfg.train.resume.model_weights_only, (
+            "pretrained embedding alignment requires weights-only "
+            "initialization from a trained SigLIP checkpoint"
+        )
+        assert model is not None, (
+            "model is required to initialize the pretrained reference encoder"
+        )
+
     hpc_checkpoint = _latest_hpc_checkpoint(output_dir)
     if hpc_checkpoint is not None:
+        if alignment_enabled:
+            _load_pretrained_reference(
+                model,
+                Path(cfg.train.resume.ckpt_path),
+            )
         logger.info(f"Resuming from Lightning HPC checkpoint {hpc_checkpoint}")
         return str(hpc_checkpoint)
 
@@ -345,7 +403,13 @@ def _get_checkpoint(cfg, output_dir, model=None):
             "weights-only initialization cannot reinitialize early stopping"
         )
         logger.info(f"Initializing discriminator weights from {cp_path}")
-        _load_discriminator_weights(model, cp_path)
+        checkpoint = _load_discriminator_weights(model, cp_path)
+        if alignment_enabled:
+            _set_pretrained_reference_from_current_weights(
+                model,
+                checkpoint,
+                cp_path,
+            )
         return None
 
     # if no modifications are needed, just return the old run's checkpoint path

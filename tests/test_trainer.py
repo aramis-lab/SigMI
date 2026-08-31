@@ -6,10 +6,12 @@ from omegaconf import OmegaConf
 
 from train.trainer import (
     DiscriminatorTrainer,
+    _embedding_alignment_loss,
     _build_lr_scheduler,
     _build_optimizer,
     _mixup_target_matrix,
     _siglip_loss,
+    _stop_gradient_for_modalities,
 )
 
 
@@ -48,6 +50,17 @@ class FakeFullyConvolutionalSigLIP(torch.nn.Module):
             self.pi_train / (1.0 - self.pi_train)
         )
 
+
+class AxisReferenceEncoder(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.axis = torch.nn.Parameter(
+            torch.tensor([1.0, 0.0]).view(1, 2, 1, 1, 1)
+        )
+
+    def encode(self, volumes):
+        return volumes * self.axis
+
 def _trainer_cfg():
     return OmegaConf.create(
         {
@@ -77,6 +90,20 @@ def _trainer_cfg():
                     "max_samples": 2,
                     "train_batches": 0,
                     "val_batches": 0,
+                },
+                "modality_gradients": {
+                    "stop_modalities": [],
+                },
+                "aux_loss": {
+                    "pretrained_embedding_alignment": {
+                        "enabled": False,
+                        "modalities": [],
+                        "weight": 1.0,
+                    },
+                },
+                "resume": {
+                    "enabled": False,
+                    "model_weights_only": False,
                 },
             }
         }
@@ -219,6 +246,118 @@ def test_siglip_loss_sums_candidates_per_anchor_then_averages_anchors():
     torch.testing.assert_close(loss, expected_per_pair.sum() / 2)
 
 
+def test_stop_gradient_for_modalities_detaches_only_selected_embedding_rows():
+    embeddings = torch.randn(4, 3, 1, 1, 1, requires_grad=True)
+
+    selected = _stop_gradient_for_modalities(
+        embeddings,
+        modalities=["flair", "us_0p3", "t2", "us_1p0"],
+        stop_modalities=["flair", "t1", "t2"],
+    )
+    selected.sum().backward()
+
+    torch.testing.assert_close(embeddings.grad[0], torch.zeros_like(embeddings[0]))
+    torch.testing.assert_close(embeddings.grad[1], torch.ones_like(embeddings[1]))
+    torch.testing.assert_close(embeddings.grad[2], torch.zeros_like(embeddings[2]))
+    torch.testing.assert_close(embeddings.grad[3], torch.ones_like(embeddings[3]))
+
+
+def test_pair_scoring_stops_encoder_gradient_for_selected_modalities():
+    cfg = _trainer_cfg()
+    cfg.train.modality_gradients.stop_modalities = ["flair", "t1", "t2"]
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeFullyConvolutionalSigLIP(),
+    )
+    c1_source = torch.tensor([1.0, 2.0], requires_grad=True)
+    c2_source = torch.tensor([3.0, 4.0], requires_grad=True)
+    c1 = c1_source.view(2, 1, 1, 1, 1)
+    c2 = c2_source.view(2, 1, 1, 1, 1)
+
+    logits, _ = trainer._score_pair_matrix(
+        c1,
+        c2,
+        modalities_c1=["flair", "us_0p3"],
+        modalities_c2=["t2", "us_1p0"],
+    )
+    logits.sum().backward()
+
+    assert c1_source.grad[0] == 0.0
+    assert c1_source.grad[1] != 0.0
+    assert c2_source.grad[0] == 0.0
+    assert c2_source.grad[1] != 0.0
+
+
+def test_embedding_alignment_is_cosine_distance():
+    student = torch.tensor([1.0, 0.0]).view(1, 2, 1, 1, 1)
+    same = torch.tensor([2.0, 0.0]).view(1, 2, 1, 1, 1)
+    orthogonal = torch.tensor([0.0, 3.0]).view(1, 2, 1, 1, 1)
+
+    torch.testing.assert_close(
+        _embedding_alignment_loss(student, same),
+        torch.tensor(0.0),
+    )
+    torch.testing.assert_close(
+        _embedding_alignment_loss(student, orthogonal),
+        torch.tensor(1.0),
+    )
+
+
+def test_pretrained_alignment_selects_only_configured_modalities():
+    cfg = _trainer_cfg()
+    cfg.train.modality_gradients.stop_modalities = ["flair", "t1", "t2"]
+    cfg.train.aux_loss.pretrained_embedding_alignment.enabled = True
+    cfg.train.aux_loss.pretrained_embedding_alignment.modalities = [
+        "flair",
+        "t1",
+        "t2",
+    ]
+    cfg.train.resume.enabled = True
+    cfg.train.resume.model_weights_only = True
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeFullyConvolutionalSigLIP(),
+    )
+    trainer.set_pretrained_reference(AxisReferenceEncoder())
+    volumes = (
+        torch.ones(2, 1, 1, 1, 1),
+        torch.ones(2, 1, 1, 1, 1),
+    )
+    first_student = torch.tensor(
+        [[0.0, 1.0], [1.0, 0.0]],
+        requires_grad=True,
+    )
+    second_student = torch.tensor(
+        [[1.0, 0.0], [0.0, 1.0]],
+        requires_grad=True,
+    )
+    student_embeddings = (
+        first_student.view(2, 2, 1, 1, 1),
+        second_student.view(2, 2, 1, 1, 1),
+    )
+
+    loss = trainer._pretrained_alignment_loss(
+        volumes=volumes,
+        student_embeddings=student_embeddings,
+        modalities=(["flair", "us_0p3"], ["us_1p0", "t2"]),
+    )
+    loss.backward()
+
+    assert loss.item() == pytest.approx(1.0)
+    assert torch.count_nonzero(first_student.grad[0]) > 0
+    assert torch.count_nonzero(first_student.grad[1]) == 0
+    assert torch.count_nonzero(second_student.grad[0]) == 0
+    assert torch.count_nonzero(second_student.grad[1]) > 0
+    assert all(
+        parameter.requires_grad is False
+        for parameter in trainer.pretrained_reference.parameters()
+    )
+    assert all(
+        "pretrained_reference" not in key
+        for key in trainer.state_dict()
+    )
+
+
 def test_training_step_returns_constant_microbatch_siglip_loss():
     cfg = _trainer_cfg()
     trainer = DiscriminatorTrainer(
@@ -239,6 +378,8 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
         "mixup_alpha": torch.ones(2),
         "mixup_partner_index": torch.arange(2),
         "source_volume_count": torch.tensor([2, 2]),
+        "modality_c1": ["c1", "c1"],
+        "modality_c2": ["c2", "c2"],
     }
 
     loss = trainer.training_step(batch=batch, batch_idx=0)
@@ -247,6 +388,10 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
     assert set(logged) == {
         "train/siglip_loss",
         "train/synthetic/siglip_loss",
+        "train/aux_loss/pretrained_embedding_alignment",
+        "train/synthetic/aux_loss/pretrained_embedding_alignment",
+        "train/loss",
+        "train/synthetic/loss",
         "train/source_volume_count",
         "train/synthetic/source_volume_count",
         "train/mixup_alpha",
@@ -271,6 +416,8 @@ def test_training_step_uses_two_way_soft_targets_with_constant_prior():
         "mixup_alpha": torch.full((2,), 0.25),
         "mixup_partner_index": torch.tensor([1, 0]),
         "source_volume_count": torch.tensor([1, 1]),
+        "modality_c1": ["c1", "c1"],
+        "modality_c2": ["c2", "c2"],
     }
 
     loss = trainer.training_step(batch=batch, batch_idx=0)

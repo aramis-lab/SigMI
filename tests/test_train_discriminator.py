@@ -23,6 +23,33 @@ from train_discriminator import (
 )
 
 
+class ReferenceModelStub:
+    def __init__(self, discriminator):
+        self.discriminator = discriminator
+        self.pretrained_reference = None
+
+    def set_pretrained_reference(self, reference_discriminator):
+        reference_discriminator.requires_grad_(False)
+        reference_discriminator.eval()
+        self.pretrained_reference = reference_discriminator
+
+
+def _alignment_checkpoint_cfg(checkpoint_path):
+    return SimpleNamespace(
+        train=SimpleNamespace(
+            aux_loss=SimpleNamespace(
+                pretrained_embedding_alignment=SimpleNamespace(enabled=True),
+            ),
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(checkpoint_path),
+                model_weights_only=True,
+                reinit_earlystopping=False,
+            ),
+        )
+    )
+
+
 def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
     checkpoint_path = tmp_path / "hpc.ckpt"
     checkpoint_io = TorchCheckpointIO()
@@ -146,6 +173,88 @@ def test_get_checkpoint_loads_only_model_weights(tmp_path):
     assert torch.equal(target.bias, source.bias)
 
 
+def test_weights_only_initialization_captures_frozen_pretrained_reference(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    target = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    model = ReferenceModelStub(target)
+
+    resume_checkpoint = _get_checkpoint(
+        _alignment_checkpoint_cfg(checkpoint_path),
+        tmp_path,
+        model=model,
+    )
+
+    assert resume_checkpoint is None
+    assert model.pretrained_reference is not model.discriminator
+    assert torch.equal(model.discriminator.weight, source.weight)
+    assert torch.equal(model.pretrained_reference.weight, source.weight)
+    assert all(
+        parameter.requires_grad is False
+        for parameter in model.pretrained_reference.parameters()
+    )
+
+
+def test_pretrained_alignment_rejects_untrained_source_checkpoint(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 0,
+        },
+        checkpoint_path,
+    )
+    model = ReferenceModelStub(torch.nn.Linear(3, 2))
+
+    with pytest.raises(AssertionError, match="trained SigLIP checkpoint"):
+        _get_checkpoint(
+            _alignment_checkpoint_cfg(checkpoint_path),
+            tmp_path,
+            model=model,
+        )
+
+
+def test_hpc_resume_rebuilds_reference_from_original_pretrained_checkpoint(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    hpc_checkpoint = tmp_path / "hpc_ckpt_1.ckpt"
+    hpc_checkpoint.touch()
+    model = ReferenceModelStub(torch.nn.Linear(3, 2))
+
+    resume_checkpoint = _get_checkpoint(
+        _alignment_checkpoint_cfg(checkpoint_path),
+        tmp_path,
+        model=model,
+    )
+
+    assert resume_checkpoint == str(hpc_checkpoint)
+    assert torch.equal(model.pretrained_reference.weight, source.weight)
+
+
 def test_default_config_resolves_validation_sampling_and_schedule():
     config_dir = Path(__file__).parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
@@ -243,6 +352,11 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.mixup.distribution == "uniform"
     assert cfg.train.mixup.alpha_min == pytest.approx(0.0)
     assert cfg.train.mixup.alpha_max == pytest.approx(1.0)
+    assert cfg.train.modality_gradients.stop_modalities == []
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    assert alignment_cfg.enabled is False
+    assert alignment_cfg.modalities == []
+    assert alignment_cfg.weight == pytest.approx(1.0)
     assert cfg.train.resume.model_weights_only is False
     masking_cfg = cfg.train.datasets.synthetic.data_pipeline.train_aug.masking
     assert masking_cfg.prob == pytest.approx(0.3)
@@ -919,6 +1033,15 @@ def test_pretrained_combined_ablation_loads_only_model_weights():
         "synthetic": 2,
         "synthetic_us": 2,
     }
+    assert cfg.train.modality_gradients.stop_modalities == ["flair", "t1", "t2"]
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    assert alignment_cfg.enabled is True
+    assert alignment_cfg.modalities == [
+        "flair",
+        "t1",
+        "t2",
+    ]
+    assert alignment_cfg.weight == pytest.approx(1.0)
     assert cfg.train.resume.enabled is True
     assert cfg.train.resume.model_weights_only is True
     assert cfg.train.resume.wandb_run_id is None

@@ -74,6 +74,20 @@ mixup:
   alpha_min: 0.0
   alpha_max: 1.0 # must be below 1 for log_uniform
 
+# Stop only the SigLIP-loss gradient through embeddings from these exact
+# modality labels. Other modalities in the same encoder call still backpropagate.
+modality_gradients:
+  stop_modalities: []
+
+# Auxiliary objectives added to the primary SigLIP loss.
+aux_loss:
+  # Preserve selected source-checkpoint embeddings while adapting other
+  # modalities. This is valid only with resume.model_weights_only=true.
+  pretrained_embedding_alignment:
+    enabled: false
+    modalities: []
+    weight: 1.0
+
 checkpoint:
   every_n_train_steps: ${oc.eval:${train.trainer_kwargs.max_steps} // ${train.num_validation_epochs}}
   kwargs_list:
