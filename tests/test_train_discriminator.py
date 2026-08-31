@@ -499,7 +499,7 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
                 "validation_data": {},
                 "datasets": {
                     "synthetic": {"name": "synthetic"},
-                    "synthetic_us": {"name": "synthetic-us"},
+                    "synthetic_us": {"name": "synthetic-mri-us"},
                 },
                 "dataset_batches_per_step": {
                     "synthetic": 1,
@@ -824,21 +824,21 @@ def test_synthetic_us_config_exposes_variant_modality_subsets():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@train.validation_data=synthetic-us",
+                "data@train.validation_data=synthetic-mri-us",
             ],
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.validation_data.name == "synthetic-us"
+    assert cfg.train.validation_data.name == "synthetic-mri-us"
     assert cfg.train.validation_data.root_dir == "ds/synthetic_us/synthetic_mri-us"
     assert cfg.train.validation_data.sample_variants.enabled is True
-    assert cfg.train.validation_data.modality_sampling.c1 == ["flair", "t1", "t2"]
-    assert cfg.train.validation_data.modality_sampling.c2 == [
-        "us_0p3",
-        "us_0p5",
-        "us_0p7",
-        "us_1p0",
-    ]
+    sampling = cfg.train.validation_data.modality_sampling
+    us_modalities = ["us_0p3", "us_0p5", "us_0p7", "us_1p0"]
+    assert sampling.cross_variant_probability == 0.0
+    assert sampling.single_variant.c1 == ["flair", "t1", "t2"]
+    assert sampling.single_variant.c2 == us_modalities
+    assert sampling.cross_variant.c1 == us_modalities
+    assert sampling.cross_variant.c2 == us_modalities
     assert cfg.train.validation_data.metadata.file == (
         "ds/synthetic_us/synthetic_us_85-5-10.json"
     )
@@ -852,6 +852,34 @@ def test_synthetic_us_config_exposes_variant_modality_subsets():
         modality.name: modality for modality in cfg.train.validation_data.modalities
     }
     assert "segmentations" not in modalities
+
+
+def test_synthetic_us_us_config_exposes_cross_variant_sampling():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@train.validation_data=synthetic-mri-us-and-us-us",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    data_cfg = cfg.train.validation_data
+    us_modalities = ["us_0p3", "us_0p5", "us_0p7", "us_1p0"]
+    assert data_cfg.name == "synthetic-mri-us-and-us-us"
+    assert data_cfg.root_dir == "ds/synthetic_us/synthetic_us-us"
+    assert data_cfg.sample_variants.enabled is True
+    assert data_cfg.modality_sampling.cross_variant_probability == 0.5
+    assert data_cfg.modality_sampling.single_variant.c1 == ["flair", "t1", "t2"]
+    assert data_cfg.modality_sampling.single_variant.c2 == us_modalities
+    assert data_cfg.modality_sampling.cross_variant.c1 == us_modalities
+    assert data_cfg.modality_sampling.cross_variant.c2 == us_modalities
+    assert data_cfg.metadata.file == (
+        "ds/synthetic_us/synthetic_us_us_85-5-10.json"
+    )
+    assert data_cfg.cache.dir.endswith("/cache/synthetic_us_us")
 
 
 @pytest.mark.parametrize(
@@ -952,7 +980,11 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
     ("dataset_ablation", "data_name"),
     [
         ("synthetic", "synthetic"),
-        ("cate_mri_us", "synthetic-us"),
+        ("synthetic_mri_us", "synthetic-mri-us"),
+        (
+            "synthetic_mri_us_and_us_us",
+            "synthetic-mri-us-and-us-us",
+        ),
     ],
 )
 def test_training_dataset_ablation_pairs_validation_and_registration_data(
@@ -1004,7 +1036,14 @@ def test_combined_training_dataset_ablation_uses_both_datasets():
         "test": 0.10,
     }
     assert cfg.train.datasets.synthetic.name == "synthetic"
-    assert cfg.train.datasets.synthetic_us.name == "synthetic-us"
+    assert (
+        cfg.train.datasets.synthetic_us.name
+        == "synthetic-mri-us-and-us-us"
+    )
+    assert (
+        cfg.train.datasets.synthetic_us.modality_sampling.cross_variant_probability
+        == 0.5
+    )
     assert cfg.train.dataset_batches_per_step == {
         "synthetic": 2,
         "synthetic_us": 2,

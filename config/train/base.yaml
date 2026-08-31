@@ -3,7 +3,7 @@ defaults:
   - /train/data@validation_data.data_pipeline: synthetic
   - /data@datasets.synthetic: synthetic
   - /train/data@datasets.synthetic.data_pipeline: synthetic
-  - /data@datasets.synthetic_us: synthetic-us
+  - /data@datasets.synthetic_us: synthetic-mri-us
   - /train/data@datasets.synthetic_us.data_pipeline: synthetic_us
   - /data@extensive_validation.registration.data: synthetic
   - /eval/metric@extensive_validation.registration.metric: deepmi

@@ -13,6 +13,8 @@ def test_batch_viz_logs_variant_modality_and_deformation_context(tmp_path):
         "id": torch.tensor([11, 22]),
         "spacing": torch.tensor([[1.0, 1.0, 1.0], [2.0, 2.0, 2.0]]),
         "variant": ["FLAIR", "T2-T1GD"],
+        "variant_c1": ["FLAIR", "T2-T1GD"],
+        "variant_c2": ["T1", "T2"],
         "modality_c1": ["flair", "t2"],
         "modality_c2": ["us_0p3", "us_1p0"],
         "deform_sigma": torch.tensor([0.4, 0.6]),
@@ -45,7 +47,7 @@ def test_batch_viz_logs_variant_modality_and_deformation_context(tmp_path):
     negative = json.loads((output_dir / "pair_01_negative.json").read_text())
 
     assert positive["variant_1"] == "FLAIR"
-    assert positive["variant_2"] == "FLAIR"
+    assert positive["variant_2"] == "T1"
     assert positive["modality_c1"] == "flair"
     assert positive["modality_c2"] == "us_0p3"
     assert positive["mask_applied_1"] is True
@@ -61,7 +63,7 @@ def test_batch_viz_logs_variant_modality_and_deformation_context(tmp_path):
     assert positive["volume_2_deformed"] is False
 
     assert negative["variant_1"] == "FLAIR"
-    assert negative["variant_2"] == "T2-T1GD"
+    assert negative["variant_2"] == "T2"
     assert negative["modality_c1"] == "flair"
     assert negative["modality_c2"] == "us_1p0"
     assert negative["mask_applied_1"] is True

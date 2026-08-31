@@ -1,0 +1,14 @@
+# @package _global_
+
+defaults:
+  - override /data@train.validation_data: synthetic-mri-us
+  - override /train/data@train.validation_data.data_pipeline: synthetic_us
+  - override /data@train.datasets.synthetic_us: synthetic-mri-us
+  - override /train/data@train.datasets.synthetic_us.data_pipeline: synthetic_us
+  - override /data@train.extensive_validation.registration.data: synthetic-mri-us
+  - override /data@train.extensive_validation.controlled_deformation.data: synthetic-mri-us
+
+train:
+  dataset_batches_per_step:
+    synthetic: 0
+    synthetic_us: 4
