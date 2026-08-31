@@ -5,7 +5,7 @@ defaults:
   - override /train/data@train.validation_data.data_pipeline: synthetic
   - override /data@train.datasets.synthetic: synthetic
   - override /train/data@train.datasets.synthetic.data_pipeline: synthetic
-  - override /data@train.datasets.synthetic_us: synthetic-us
+  - override /data@train.datasets.synthetic_us: synthetic-mri-us-and-us-us
   - override /train/data@train.datasets.synthetic_us.data_pipeline: synthetic_us
   - override /data@train.extensive_validation.registration.data: synthetic
   - override /data@train.extensive_validation.controlled_deformation.data: synthetic

@@ -3,7 +3,7 @@ defaults:
   - /train/data@validation_data.data_pipeline: synthetic
   - /data@datasets.synthetic: synthetic
   - /train/data@datasets.synthetic.data_pipeline: synthetic
-  - /data@datasets.synthetic_us: synthetic-us
+  - /data@datasets.synthetic_us: synthetic-mri-us
   - /train/data@datasets.synthetic_us.data_pipeline: synthetic_us
   - /data@extensive_validation.registration.data: synthetic
   - /eval/metric@extensive_validation.registration.metric: deepmi
@@ -73,6 +73,20 @@ mixup:
   distribution: uniform # uniform | log_uniform
   alpha_min: 0.0
   alpha_max: 1.0 # must be below 1 for log_uniform
+
+# Stop only the SigLIP-loss gradient through embeddings from these exact
+# modality labels. Other modalities in the same encoder call still backpropagate.
+modality_gradients:
+  stop_modalities: []
+
+# Auxiliary objectives added to the primary SigLIP loss.
+aux_loss:
+  # Preserve selected source-checkpoint embeddings while adapting other
+  # modalities. This is valid only with resume.model_weights_only=true.
+  pretrained_embedding_alignment:
+    enabled: false
+    modalities: []
+    weight: 1.0
 
 checkpoint:
   every_n_train_steps: ${oc.eval:${train.trainer_kwargs.max_steps} // ${train.num_validation_epochs}}

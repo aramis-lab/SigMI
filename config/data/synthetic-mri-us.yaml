@@ -2,7 +2,7 @@ defaults:
   - base
   - _self_
 
-name: synthetic-us
+name: synthetic-mri-us
 
 # in
 root_dir: ds/synthetic_us/synthetic_mri-us
@@ -19,8 +19,13 @@ sample_variants:
   enabled: true
 
 modality_sampling:
-  c1: [flair, t1, t2]
-  c2: [us_0p3, us_0p5, us_0p7, us_1p0]
+  cross_variant_probability: 0.0
+  single_variant:
+    c1: [flair, t1, t2]
+    c2: [us_0p3, us_0p5, us_0p7, us_1p0]
+  cross_variant:
+    c1: [us_0p3, us_0p5, us_0p7, us_1p0]
+    c2: [us_0p3, us_0p5, us_0p7, us_1p0]
 
 preprocessing:
   foreground_mask:
@@ -38,12 +43,12 @@ cache:
   force_rebuild: false
 
 materialization:
-  output_dir: ${project_root}/ds/materialized/${..name}-synthetic-us
+  output_dir: ${project_root}/ds/materialized/${..name}
   force_overwrite: false
   extra_keys: [foreground_mask]
 
 registration:
-  output_dir: ${project_root}/ds/registration/${..name}-synthetic-us
+  output_dir: ${project_root}/ds/registration/${..name}
   force_overwrite: false
   transform_types: ["rigid", "affine", "deformable"]
   n_samples: null

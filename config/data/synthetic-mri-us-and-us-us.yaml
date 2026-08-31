@@ -1,0 +1,103 @@
+defaults:
+  - base
+  - _self_
+
+name: synthetic-mri-us-and-us-us
+
+# in
+root_dir: ds/synthetic_us/synthetic_us-us
+# exact modality suffixes deliberately exclude the lower-signal *_fov MRI files
+sample_glob_patterns:
+  - "*/data_mri/*_FLAIR.nii.gz"
+  - "*/data_mri/*_T1GD.nii.gz"
+  - "*/data_mri/*_T2.nii.gz"
+  - "*/data_us/*.nii.gz"
+sample_regex_target: relative_path
+sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>[A-Z0-9-]+)_(?P<modality_code>FLAIR|T1GD|T2|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
+
+sample_variants:
+  enabled: true
+
+modality_sampling:
+  cross_variant_probability: 0.5
+  single_variant:
+    c1: [flair, t1, t2]
+    c2: [us_0p3, us_0p5, us_0p7, us_1p0]
+  cross_variant:
+    c1: [us_0p3, us_0p5, us_0p7, us_1p0]
+    c2: [us_0p3, us_0p5, us_0p7, us_1p0]
+
+preprocessing:
+  foreground_mask:
+    source_key: us_0p3
+  crop_foreground:
+    enabled: true
+    margin: 0
+
+# out
+metadata:
+  file: ds/synthetic_us/synthetic_us_us_85-5-10.json
+  force_overwrite: false
+cache:
+  dir: ${oc.env:SCRATCH}/cache/synthetic_us_us
+  force_rebuild: false
+
+materialization:
+  output_dir: ${project_root}/ds/materialized/${..name}
+  force_overwrite: false
+  extra_keys: [foreground_mask]
+
+registration:
+  output_dir: ${project_root}/ds/registration/${..name}
+  force_overwrite: false
+  transform_types: ["rigid", "affine", "deformable"]
+  n_samples: null
+  n_landmarks: 256
+  seed: 7142
+  max_rotation_deg: 12.0
+  max_translation_norm: 0.18
+  max_scale_delta: 0.08
+  max_shear: 0.05
+  control_grid_shape: [5, 5, 5]
+  max_displacement_norm: 0.08
+  visualization_n_cases: 3
+  visualization_landmarks: 16
+  visualization_landmark_radius_vox: 2
+
+splits:
+  train: 0.85
+  val: 0.05
+  test: 0.1
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+modalities:
+  - name: flair
+    code: FLAIR
+    mask_format: none
+  - name: t1
+    code: T1GD
+    mask_format: none
+  - name: t2
+    code: T2
+    mask_format: none
+  - name: us_0p3
+    code: "0.3"
+    mask_format: none
+  - name: us_0p5
+    code: "0.5"
+    mask_format: none
+  - name: us_0p7
+    code: "0.7"
+    mask_format: none
+  - name: us_1p0
+    code: "1.0"
+    mask_format: none
+
+limit_samples:
+  train: null
+  val: null
+  test: null

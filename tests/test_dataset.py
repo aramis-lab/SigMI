@@ -1288,6 +1288,17 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
         [geometry_a, geometry_b]
     ]
 
+    cfg.modality_sampling = {
+        "cross_variant_probability": 1.0,
+        "single_variant": {"c1": ["flair"], "c2": ["us"]},
+        "cross_variant": {"c1": ["us"], "c2": ["us"]},
+    }
+    with pytest.raises(
+        AssertionError,
+        match="cross_variant sampling requires identical variant geometry",
+    ):
+        get_sampling_geometries(cfg, seed=0, split="train")
+
 
 def test_cropped_sampling_geometry_matches_pre_cache_dataset(tmp_path):
     affine = np.diag([1.0, 2.0, 3.0, 1.0])
@@ -1853,6 +1864,106 @@ def test_static_variant_modality_sampling_is_frozen_at_dataset_creation():
     assert len(set(selections)) == 1
     assert dataset.get_variant(index=0, variant_index=0)["variant"] == "a"
     assert dataset.get_variant(index=0, variant_index=1)["variant"] == "b"
+
+
+def test_cross_variant_sampling_uses_distinct_variants_and_configured_modalities():
+    class TrackingDataset:
+        def __init__(self):
+            self.calls = []
+            self.samples = [
+                {
+                    "flair": torch.tensor([1.0]),
+                    "us_0p3": torch.tensor([2.0]),
+                    "variant": "a",
+                    "id": 4,
+                },
+                {
+                    "t1": torch.tensor([3.0]),
+                    "us_0p3": torch.tensor([4.0]),
+                    "variant": "b",
+                    "id": 4,
+                },
+            ]
+
+        def get_item(self, index, tensor_keys):
+            self.calls.append((index, tensor_keys))
+            return {
+                key: value
+                for key, value in self.samples[index].items()
+                if not isinstance(value, torch.Tensor) or key in tensor_keys
+            }
+
+    base_dataset = TrackingDataset()
+    dataset = VariantDataset(
+        base_dataset=base_dataset,
+        sample_variants=[
+            [
+                {
+                    "index": 0,
+                    "variant": "a",
+                    "modalities": ["flair", "us_0p3"],
+                },
+                {
+                    "index": 1,
+                    "variant": "b",
+                    "modalities": ["t1", "us_0p3"],
+                },
+            ]
+        ],
+        modality_subsets={"c1": ["flair", "t1"], "c2": ["us_0p3"]},
+        cross_variant_probability=1.0,
+        cross_variant_subsets={"c1": ["us_0p3"], "c2": ["us_0p3"]},
+        extra_tensor_keys=[],
+        resample_each_access=True,
+        seed=5,
+    )
+
+    sample = dataset.get_variant(index=0, variant_index=0)
+
+    assert sample["c1"].item() == 2.0
+    assert sample["c2"].item() == 4.0
+    assert sample["modality_c1"] == "us_0p3"
+    assert sample["modality_c2"] == "us_0p3"
+    assert sample["variant"] == "a"
+    assert sample["variant_c1"] == "a"
+    assert sample["variant_c2"] == "b"
+    assert base_dataset.calls == [(0, ["us_0p3"]), (1, ["us_0p3"])]
+
+
+def test_static_cross_variant_selection_is_frozen_per_anchor_variant():
+    class FailingRandomChoice:
+        def __call__(self, items):
+            raise AssertionError("static selections must not sample during access")
+
+    class TrackingDataset:
+        def get_item(self, index, tensor_keys):
+            return {
+                "us": torch.tensor([float(index)]),
+                "variant": ["a", "b"][index],
+            }
+
+    dataset = VariantDataset(
+        base_dataset=TrackingDataset(),
+        sample_variants=[
+            [
+                {"index": 0, "variant": "a", "modalities": ["mri", "us"]},
+                {"index": 1, "variant": "b", "modalities": ["mri", "us"]},
+            ]
+        ],
+        modality_subsets={"c1": ["mri"], "c2": ["us"]},
+        cross_variant_probability=1.0,
+        cross_variant_subsets={"c1": ["us"], "c2": ["us"]},
+        extra_tensor_keys=[],
+        resample_each_access=False,
+        seed=5,
+    )
+    dataset.transform = FailingRandomChoice()
+
+    first = dataset.get_variant(index=0, variant_index=0)
+    second = dataset.get_variant(index=0, variant_index=0)
+
+    assert (first["variant_c1"], first["variant_c2"]) == ("a", "b")
+    assert (second["variant_c1"], second["variant_c2"]) == ("a", "b")
 
 
 def test_modality_sampling_never_selects_the_same_source_for_c1_and_c2():

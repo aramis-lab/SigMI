@@ -104,11 +104,45 @@ def _siglip_loss(logits, labels, batch_size):
     return per_pair_loss.sum() / batch_size, per_pair_loss
 
 
+def _stop_gradient_for_modalities(embeddings, modalities, stop_modalities):
+    """detach selected batch rows while preserving gradients for other rows."""
+    assert len(modalities) == embeddings.shape[0]
+    stop_modalities = set(stop_modalities)
+    if not stop_modalities:
+        return embeddings
+
+    stop_mask = torch.tensor(
+        [modality in stop_modalities for modality in modalities],
+        device=embeddings.device,
+        dtype=torch.bool,
+    )
+    stop_mask = stop_mask.reshape(
+        embeddings.shape[0],
+        *([1] * (embeddings.ndim - 1)),
+    )
+    return torch.where(stop_mask, embeddings.detach(), embeddings)
+
+
+def _embedding_alignment_loss(student_embeddings, reference_embeddings):
+    """mean cosine distance between matching channel-first embeddings."""
+    assert student_embeddings.shape == reference_embeddings.shape
+    assert student_embeddings.shape[0] > 0
+    cosine_similarity = F.cosine_similarity(
+        student_embeddings,
+        reference_embeddings,
+        dim=1,
+    )
+    return (1.0 - cosine_similarity).mean()
+
+
 class DiscriminatorTrainer(L.LightningModule):
     def __init__(self, cfg, discriminator: FullyConvolutional3DSigLIP):
         super().__init__()
         self.cfg = cfg
         self.discriminator = discriminator
+        # Keep the reference encoder outside the registered module tree. It is
+        # immutable source-checkpoint state, not trainable or checkpoint state.
+        self._pretrained_reference = []
         self.train_batch_iteration = 0
         self.val_batch_iteration = 0
         self.completed_validation_epochs = 0
@@ -149,10 +183,52 @@ class DiscriminatorTrainer(L.LightningModule):
         assert cfg.train.batch_viz.val_batches >= 0, (
             "batch_viz.val_batches must be non-negative"
         )
+        stop_modalities = list(cfg.train.modality_gradients.stop_modalities)
+        assert len(stop_modalities) == len(set(stop_modalities)), (
+            "modality_gradients.stop_modalities must be unique"
+        )
+        alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+        assert alignment_cfg.weight >= 0.0, (
+            "aux_loss.pretrained_embedding_alignment.weight must be non-negative"
+        )
+        alignment_modalities = list(alignment_cfg.modalities)
+        assert len(alignment_modalities) == len(set(alignment_modalities)), (
+            "aux_loss.pretrained_embedding_alignment.modalities must be unique"
+        )
+        if alignment_cfg.enabled:
+            assert alignment_modalities, (
+                "pretrained embedding alignment requires at least one modality"
+            )
+            assert alignment_cfg.weight > 0.0, (
+                "enabled pretrained embedding alignment requires positive weight"
+            )
+            assert cfg.train.resume.enabled and cfg.train.resume.model_weights_only, (
+                "pretrained embedding alignment requires weights-only "
+                "initialization from a trained SigLIP checkpoint"
+            )
+            assert set(alignment_modalities) <= set(stop_modalities), (
+                "aligned modalities must also stop SigLIP embedding gradients"
+            )
 
     @property
     def pi_train(self):
         return float(self.discriminator.pi_train.item())
+
+    @property
+    def pretrained_reference(self):
+        if not self._pretrained_reference:
+            return None
+        return self._pretrained_reference[0]
+
+    def set_pretrained_reference(self, reference_discriminator):
+        """attach one immutable encoder captured from the source checkpoint."""
+        assert self.cfg.train.aux_loss.pretrained_embedding_alignment.enabled
+        assert self.pretrained_reference is None, (
+            "pretrained reference encoder is already initialized"
+        )
+        reference_discriminator.requires_grad_(False)
+        reference_discriminator.eval()
+        self._pretrained_reference.append(reference_discriminator)
 
     @property
     def wandb_run(self):
@@ -175,7 +251,7 @@ class DiscriminatorTrainer(L.LightningModule):
         pair_targets,
         pi_test,
     ):
-        training_logits = self._score_pair_matrix(c1, c2)
+        training_logits, _ = self._score_pair_matrix(c1, c2)
         pmi = self.discriminator.pmi(training_logits)
         test_prior_log_odds = math.log(pi_test / (1.0 - pi_test))
         logits = pmi + test_prior_log_odds
@@ -186,16 +262,79 @@ class DiscriminatorTrainer(L.LightningModule):
         self,
         c1,
         c2,
+        modalities_c1=None,
+        modalities_c2=None,
     ):
         """encode both batches and return the raw B by B logit matrix."""
         emb_c1, emb_c2 = self.discriminator.encode_multiple([c1, c2])
+        raw_embeddings = (emb_c1, emb_c2)
+        if modalities_c1 is not None or modalities_c2 is not None:
+            assert modalities_c1 is not None and modalities_c2 is not None
+            stop_modalities = self.cfg.train.modality_gradients.stop_modalities
+            emb_c1 = _stop_gradient_for_modalities(
+                emb_c1,
+                modalities_c1,
+                stop_modalities,
+            )
+            emb_c2 = _stop_gradient_for_modalities(
+                emb_c2,
+                modalities_c2,
+                stop_modalities,
+            )
         logit_matrix = self.discriminator.logit_matrix(
             emb_c1,
             emb_c2,
         )
         batch_size = c1.shape[0]
         assert logit_matrix.shape == (batch_size, batch_size, 1, 1, 1)
-        return logit_matrix.reshape(batch_size, batch_size)
+        return logit_matrix.reshape(batch_size, batch_size), raw_embeddings
+
+    def _pretrained_alignment_loss(
+        self,
+        volumes,
+        student_embeddings,
+        modalities,
+    ):
+        alignment_cfg = self.cfg.train.aux_loss.pretrained_embedding_alignment
+        if not alignment_cfg.enabled:
+            return student_embeddings[0].new_zeros(())
+
+        reference = self.pretrained_reference
+        assert reference is not None, (
+            "pretrained reference must be initialized from the source checkpoint"
+        )
+        selected_modalities = set(alignment_cfg.modalities)
+        selected_volumes = []
+        selected_student_embeddings = []
+        for volume_batch, embedding_batch, batch_modalities in zip(
+            volumes,
+            student_embeddings,
+            modalities,
+            strict=True,
+        ):
+            assert len(batch_modalities) == volume_batch.shape[0]
+            selection = torch.tensor(
+                [modality in selected_modalities for modality in batch_modalities],
+                device=volume_batch.device,
+                dtype=torch.bool,
+            )
+            if selection.any():
+                selected_volumes.append(volume_batch[selection])
+                selected_student_embeddings.append(embedding_batch[selection])
+
+        if not selected_volumes:
+            return student_embeddings[0].new_zeros(())
+
+        reference.to(selected_volumes[0].device)
+        reference.eval()
+        with torch.no_grad():
+            reference_embeddings = reference.encode(
+                torch.cat(selected_volumes, dim=0)
+            )
+        return _embedding_alignment_loss(
+            torch.cat(selected_student_embeddings, dim=0),
+            reference_embeddings,
+        )
 
     def _batch_viz_due(self, split):
         if split == "train":
@@ -281,16 +420,31 @@ class DiscriminatorTrainer(L.LightningModule):
             alpha.mean() if alpha.shape[0] > 0 else c1.new_tensor(0.0)
         )
 
-        training_logits = self._score_pair_matrix(c1, c2)
-        loss, _ = _siglip_loss(
+        training_logits, student_embeddings = self._score_pair_matrix(
+            c1,
+            c2,
+            modalities_c1=batch["modality_c1"],
+            modalities_c2=batch["modality_c2"],
+        )
+        siglip_loss, _ = _siglip_loss(
             training_logits,
             pair_targets,
             batch_size,
         )
+        alignment_loss = self._pretrained_alignment_loss(
+            volumes=(c1, c2),
+            student_embeddings=student_embeddings,
+            modalities=(batch["modality_c1"], batch["modality_c2"]),
+        )
+        loss = (
+            siglip_loss
+            + self.cfg.train.aux_loss.pretrained_embedding_alignment.weight
+            * alignment_loss
+        )
         pred_p_paired = torch.sigmoid(training_logits)
         self.log(
             "train/siglip_loss",
-            loss,
+            siglip_loss,
             on_step=True,
             prog_bar=True,
             logger=True,
@@ -298,6 +452,38 @@ class DiscriminatorTrainer(L.LightningModule):
         )
         self.log(
             f"train/{dataset_name}/siglip_loss",
+            siglip_loss,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            "train/aux_loss/pretrained_embedding_alignment",
+            alignment_loss,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            f"train/{dataset_name}/aux_loss/pretrained_embedding_alignment",
+            alignment_loss,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            "train/loss",
+            loss,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            f"train/{dataset_name}/loss",
             loss,
             on_step=True,
             prog_bar=False,

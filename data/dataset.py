@@ -252,6 +252,14 @@ def _modality_dataset_rows(
     split: Split,
     modality_subsets,
 ):
+    modality_sampling = _normalize_modality_sampling(modality_subsets)
+    sampling_rules = [
+        ("single_variant", modality_sampling["single_variant"], True),
+    ]
+    if modality_sampling["cross_variant"] is not None:
+        sampling_rules.append(
+            ("cross_variant", modality_sampling["cross_variant"], False)
+        )
     root = Path(data_cfg.root_dir)
     enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
     modality_keys = [modality.name for modality in data_cfg.modalities]
@@ -277,24 +285,26 @@ def _modality_dataset_rows(
             variant = (
                 sample["variant"] if data_cfg.sample_variants.enabled else "default"
             )
-            for target_modality, modalities in modality_subsets.items():
-                assert any(
-                    modality in available_modalities for modality in modalities
-                ), (
-                    f"Variant '{variant}' for sample "
-                    f"'{sample['orig_id']}' has no candidate modality for "
-                    f"'{target_modality}'"
-                )
-            assert any(
-                c1_modality != c2_modality
-                for c1_modality in modality_subsets["c1"]
-                for c2_modality in modality_subsets["c2"]
-                if c1_modality in available_modalities
-                and c2_modality in available_modalities
-            ), (
-                f"Variant '{variant}' for sample '{sample['orig_id']}' has no "
-                "distinct c1/c2 modality pair"
-            )
+            for rule_name, modality_subsets, require_distinct in sampling_rules:
+                for target_modality, modalities in modality_subsets.items():
+                    assert any(
+                        modality in available_modalities for modality in modalities
+                    ), (
+                        f"Variant '{variant}' for sample "
+                        f"'{sample['orig_id']}' has no candidate modality for "
+                        f"'{rule_name}.{target_modality}'"
+                    )
+                if require_distinct:
+                    assert any(
+                        c1_modality != c2_modality
+                        for c1_modality in modality_subsets["c1"]
+                        for c2_modality in modality_subsets["c2"]
+                        if c1_modality in available_modalities
+                        and c2_modality in available_modalities
+                    ), (
+                        f"Variant '{variant}' for sample '{sample['orig_id']}' "
+                        "has no distinct single_variant c1/c2 modality pair"
+                    )
             row = {
                 key: root / available_modalities[key]
                 for key in modality_keys
@@ -307,6 +317,10 @@ def _modality_dataset_rows(
                 variant=variant,
             )
             category_rows.setdefault(sample["id"], []).append(row)
+        if modality_sampling["cross_variant_probability"] > 0.0:
+            assert all(len(rows) >= 2 for rows in category_rows.values()), (
+                "cross_variant sampling requires at least two variants per sample"
+            )
         rows_by_sample.extend(category_rows.values())
     limit = data_cfg.limit_samples[split]
     if limit is not None:
@@ -314,18 +328,73 @@ def _modality_dataset_rows(
     return rows_by_sample
 
 
+def _normalize_modality_sampling(modality_sampling):
+    """normalize legacy same-variant and relation-aware sampling configs."""
+    if OmegaConf.is_config(modality_sampling):
+        modality_sampling = OmegaConf.to_container(
+            modality_sampling,
+            resolve=True,
+        )
+    if list(modality_sampling) == ["c1", "c2"]:
+        normalized = {
+            "cross_variant_probability": 0.0,
+            "single_variant": modality_sampling,
+            "cross_variant": None,
+        }
+    else:
+        assert list(modality_sampling) == [
+            "cross_variant_probability",
+            "single_variant",
+            "cross_variant",
+        ], (
+            "modality_sampling must define either c1/c2 or "
+            "cross_variant_probability/single_variant/cross_variant"
+        )
+        normalized = modality_sampling
+
+    probability = float(normalized["cross_variant_probability"])
+    assert 0.0 <= probability <= 1.0, (
+        "modality_sampling.cross_variant_probability must be between 0 and 1"
+    )
+    for rule_name in ("single_variant", "cross_variant"):
+        modality_subsets = normalized[rule_name]
+        if modality_subsets is None:
+            assert rule_name == "cross_variant" and probability == 0.0, (
+                "cross_variant modality lists are required when its probability "
+                "is nonzero"
+            )
+            continue
+        assert list(modality_subsets) == ["c1", "c2"], (
+            f"modality_sampling.{rule_name} must define c1 and c2 in that order"
+        )
+        for target_modality, modalities in modality_subsets.items():
+            assert modalities, (
+                f"modality_sampling.{rule_name}.{target_modality} must not be empty"
+            )
+    return normalized
+
+
+def _sampling_source_modalities(modality_sampling):
+    return list(
+        dict.fromkeys(
+            modality
+            for rule_name in ("single_variant", "cross_variant")
+            if modality_sampling[rule_name] is not None
+            for modalities in modality_sampling[rule_name].values()
+            for modality in modalities
+        )
+    )
+
+
 def get_sampling_geometries(data_cfg, seed, split: Split):
     """derive each post-preprocessing geometry in logical dataset index order."""
     metadata = ensure_metadata(data_cfg, seed)
-    modality_subsets = OmegaConf.to_container(
-        data_cfg.modality_sampling,
-        resolve=True,
-    )
+    modality_sampling = _normalize_modality_sampling(data_cfg.modality_sampling)
     rows_by_sample = _modality_dataset_rows(
         data_cfg,
         metadata,
         split,
-        modality_subsets,
+        modality_sampling,
     )
     crop_foreground = data_cfg.preprocessing.crop_foreground.enabled
     foreground_source = data_cfg.preprocessing.foreground_mask.source_key
@@ -346,10 +415,19 @@ def get_sampling_geometries(data_cfg, seed, split: Split):
         )
         return _sampling_geometry(nib.load(image_path))
 
-    return [
+    variant_geometries = [
         [geometry(row) for row in sample_rows]
         for sample_rows in rows_by_sample
     ]
+    if modality_sampling["cross_variant_probability"] > 0.0:
+        for geometries in variant_geometries:
+            reference = geometries[0]
+            assert all(
+                geometry["spatial_size"] == reference["spatial_size"]
+                and np.allclose(geometry["affine"], reference["affine"])
+                for geometry in geometries[1:]
+            ), "cross_variant sampling requires identical variant geometry"
+    return variant_geometries
 
 
 def _nonzero_labelmap_mask(value):
@@ -524,28 +602,16 @@ def _get_modality_sampling_dataset(
     seed,
     resample_each_access,
 ):
-    modality_subsets = OmegaConf.to_container(
-        data_cfg.modality_sampling,
-        resolve=True,
-    )
-    assert list(modality_subsets) == ["c1", "c2"], (
-        "modality_sampling must define c1 and c2 in that order"
-    )
-    for target_modality, modalities in modality_subsets.items():
-        assert modalities, f"modality_sampling.{target_modality} must not be empty"
-    image_keys = list(modality_subsets)
+    modality_sampling = _normalize_modality_sampling(data_cfg.modality_sampling)
+    single_variant_subsets = modality_sampling["single_variant"]
+    cross_variant_subsets = modality_sampling["cross_variant"]
+    image_keys = ["c1", "c2"]
     preprocessing = data_cfg.preprocessing
     assert set(requested_keys).issubset({"foreground_mask"}), (
         f"Unsupported auxiliary output keys: {requested_keys}"
     )
     modality_configs = {modality.name: modality for modality in data_cfg.modalities}
-    source_modalities = list(
-        dict.fromkeys(
-            modality
-            for modalities in modality_subsets.values()
-            for modality in modalities
-        )
-    )
+    source_modalities = _sampling_source_modalities(modality_sampling)
     for modality in source_modalities:
         assert modality_configs[modality].mask_format == "none", (
             f"Sampled modality '{modality}' must be an intensity image"
@@ -556,7 +622,7 @@ def _get_modality_sampling_dataset(
         data_cfg,
         metadata,
         split,
-        modality_subsets,
+        modality_sampling,
     )
     variant_rows = []
     sample_variants = []
@@ -566,8 +632,7 @@ def _get_modality_sampling_dataset(
             available_modalities = list(
                 dict.fromkeys(
                     modality
-                    for modalities in modality_subsets.values()
-                    for modality in modalities
+                    for modality in source_modalities
                     if modality in row
                 )
             )
@@ -623,10 +688,14 @@ def _get_modality_sampling_dataset(
         VariantDataset(
             base_dataset=dataset,
             sample_variants=sample_variants,
-            modality_subsets=modality_subsets,
+            modality_subsets=single_variant_subsets,
             extra_tensor_keys=requested_keys,
             resample_each_access=resample_each_access,
             seed=seed,
+            cross_variant_probability=(
+                modality_sampling["cross_variant_probability"]
+            ),
+            cross_variant_subsets=cross_variant_subsets,
         ),
         image_keys,
     )

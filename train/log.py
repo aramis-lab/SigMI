@@ -154,7 +154,8 @@ def log_batch_viz(
     c1_batch = batch["c1"].detach().cpu()
     ids = batch["id"].detach().cpu() if "id" in batch else None
     spacing = batch["spacing"].detach().cpu() if "spacing" in batch else None
-    variants = batch["variant"]
+    variants_c1 = batch.get("variant_c1", batch["variant"])
+    variants_c2 = batch.get("variant_c2", batch["variant"])
     modalities_c1 = batch["modality_c1"]
     modalities_c2 = batch["modality_c2"]
 
@@ -223,8 +224,8 @@ def log_batch_viz(
         sample_id_2 = int(ids[idx_2].item()) if ids is not None else None
         spacing_1 = _format_spacing(spacing, idx_1)
         spacing_2 = _format_spacing(spacing, idx_2)
-        variant_1 = variants[idx_1]
-        variant_2 = variants[idx_2]
+        variant_1 = variants_c1[idx_1]
+        variant_2 = variants_c2[idx_2]
         modality_c1 = modalities_c1[idx_1]
         modality_c2 = modalities_c2[idx_2]
         assert isinstance(variant_1, str)

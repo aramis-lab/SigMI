@@ -23,6 +23,49 @@ from train_discriminator import (
 )
 
 
+class ReferenceModelStub:
+    def __init__(self, discriminator):
+        self.discriminator = discriminator
+        self.pretrained_reference = None
+
+    def set_pretrained_reference(self, reference_discriminator):
+        reference_discriminator.requires_grad_(False)
+        reference_discriminator.eval()
+        self.pretrained_reference = reference_discriminator
+
+
+def _checkpoint_cfg(checkpoint_path, model_weights_only):
+    return SimpleNamespace(
+        train=SimpleNamespace(
+            aux_loss=SimpleNamespace(
+                pretrained_embedding_alignment=SimpleNamespace(enabled=False),
+            ),
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(checkpoint_path),
+                model_weights_only=model_weights_only,
+                reinit_earlystopping=False,
+            ),
+        )
+    )
+
+
+def _alignment_checkpoint_cfg(checkpoint_path):
+    return SimpleNamespace(
+        train=SimpleNamespace(
+            aux_loss=SimpleNamespace(
+                pretrained_embedding_alignment=SimpleNamespace(enabled=True),
+            ),
+            resume=SimpleNamespace(
+                enabled=True,
+                ckpt_path=str(checkpoint_path),
+                model_weights_only=True,
+                reinit_earlystopping=False,
+            ),
+        )
+    )
+
+
 def test_full_training_checkpoint_loads_spacing_batch_indices(tmp_path):
     checkpoint_path = tmp_path / "hpc.ckpt"
     checkpoint_io = TorchCheckpointIO()
@@ -57,32 +100,14 @@ def test_get_checkpoint_prefers_latest_lightning_hpc_checkpoint(tmp_path):
     expected_checkpoint = tmp_path / "hpc_ckpt_10.ckpt"
     expected_checkpoint.touch()
     (tmp_path / "hpc_ckpt_invalid.ckpt").touch()
-    cfg = SimpleNamespace(
-        train=SimpleNamespace(
-            resume=SimpleNamespace(
-                enabled=True,
-                ckpt_path=str(original_checkpoint),
-                model_weights_only=True,
-                reinit_earlystopping=False,
-            )
-        )
-    )
+    cfg = _checkpoint_cfg(original_checkpoint, model_weights_only=True)
 
     assert _get_checkpoint(cfg, tmp_path) == str(expected_checkpoint)
 
 
 def test_get_checkpoint_uses_configured_resume_without_hpc_checkpoint(tmp_path):
     original_checkpoint = tmp_path / "original.ckpt"
-    cfg = SimpleNamespace(
-        train=SimpleNamespace(
-            resume=SimpleNamespace(
-                enabled=True,
-                ckpt_path=str(original_checkpoint),
-                model_weights_only=False,
-                reinit_earlystopping=False,
-            )
-        )
-    )
+    cfg = _checkpoint_cfg(original_checkpoint, model_weights_only=False)
 
     assert _get_checkpoint(cfg, tmp_path) == str(original_checkpoint)
 
@@ -127,16 +152,7 @@ def test_get_checkpoint_loads_only_model_weights(tmp_path):
         },
         checkpoint_path,
     )
-    cfg = SimpleNamespace(
-        train=SimpleNamespace(
-            resume=SimpleNamespace(
-                enabled=True,
-                ckpt_path=str(checkpoint_path),
-                model_weights_only=True,
-                reinit_earlystopping=False,
-            )
-        )
-    )
+    cfg = _checkpoint_cfg(checkpoint_path, model_weights_only=True)
     model = SimpleNamespace(discriminator=target)
 
     resume_checkpoint = _get_checkpoint(cfg, tmp_path, model=model)
@@ -144,6 +160,88 @@ def test_get_checkpoint_loads_only_model_weights(tmp_path):
     assert resume_checkpoint is None
     assert torch.equal(target.weight, source.weight)
     assert torch.equal(target.bias, source.bias)
+
+
+def test_weights_only_initialization_captures_frozen_pretrained_reference(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    target = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    model = ReferenceModelStub(target)
+
+    resume_checkpoint = _get_checkpoint(
+        _alignment_checkpoint_cfg(checkpoint_path),
+        tmp_path,
+        model=model,
+    )
+
+    assert resume_checkpoint is None
+    assert model.pretrained_reference is not model.discriminator
+    assert torch.equal(model.discriminator.weight, source.weight)
+    assert torch.equal(model.pretrained_reference.weight, source.weight)
+    assert all(
+        parameter.requires_grad is False
+        for parameter in model.pretrained_reference.parameters()
+    )
+
+
+def test_pretrained_alignment_rejects_untrained_source_checkpoint(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 0,
+        },
+        checkpoint_path,
+    )
+    model = ReferenceModelStub(torch.nn.Linear(3, 2))
+
+    with pytest.raises(AssertionError, match="trained SigLIP checkpoint"):
+        _get_checkpoint(
+            _alignment_checkpoint_cfg(checkpoint_path),
+            tmp_path,
+            model=model,
+        )
+
+
+def test_hpc_resume_rebuilds_reference_from_original_pretrained_checkpoint(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    hpc_checkpoint = tmp_path / "hpc_ckpt_1.ckpt"
+    hpc_checkpoint.touch()
+    model = ReferenceModelStub(torch.nn.Linear(3, 2))
+
+    resume_checkpoint = _get_checkpoint(
+        _alignment_checkpoint_cfg(checkpoint_path),
+        tmp_path,
+        model=model,
+    )
+
+    assert resume_checkpoint == str(hpc_checkpoint)
+    assert torch.equal(model.pretrained_reference.weight, source.weight)
 
 
 def test_default_config_resolves_validation_sampling_and_schedule():
@@ -243,6 +341,11 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.mixup.distribution == "uniform"
     assert cfg.train.mixup.alpha_min == pytest.approx(0.0)
     assert cfg.train.mixup.alpha_max == pytest.approx(1.0)
+    assert cfg.train.modality_gradients.stop_modalities == []
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    assert alignment_cfg.enabled is False
+    assert alignment_cfg.modalities == []
+    assert alignment_cfg.weight == pytest.approx(1.0)
     assert cfg.train.resume.model_weights_only is False
     masking_cfg = cfg.train.datasets.synthetic.data_pipeline.train_aug.masking
     assert masking_cfg.prob == pytest.approx(0.3)
@@ -385,7 +488,7 @@ def test_train_dataloader_uses_variable_spacing_batch_sampler(monkeypatch):
                 "validation_data": {},
                 "datasets": {
                     "synthetic": {"name": "synthetic"},
-                    "synthetic_us": {"name": "synthetic-us"},
+                    "synthetic_us": {"name": "synthetic-mri-us"},
                 },
                 "dataset_batches_per_step": {
                     "synthetic": 1,
@@ -710,21 +813,21 @@ def test_synthetic_us_config_exposes_variant_modality_subsets():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@train.validation_data=synthetic-us",
+                "data@train.validation_data=synthetic-mri-us",
             ],
         )
     OmegaConf.resolve(cfg)
 
-    assert cfg.train.validation_data.name == "synthetic-us"
+    assert cfg.train.validation_data.name == "synthetic-mri-us"
     assert cfg.train.validation_data.root_dir == "ds/synthetic_us/synthetic_mri-us"
     assert cfg.train.validation_data.sample_variants.enabled is True
-    assert cfg.train.validation_data.modality_sampling.c1 == ["flair", "t1", "t2"]
-    assert cfg.train.validation_data.modality_sampling.c2 == [
-        "us_0p3",
-        "us_0p5",
-        "us_0p7",
-        "us_1p0",
-    ]
+    sampling = cfg.train.validation_data.modality_sampling
+    us_modalities = ["us_0p3", "us_0p5", "us_0p7", "us_1p0"]
+    assert sampling.cross_variant_probability == 0.0
+    assert sampling.single_variant.c1 == ["flair", "t1", "t2"]
+    assert sampling.single_variant.c2 == us_modalities
+    assert sampling.cross_variant.c1 == us_modalities
+    assert sampling.cross_variant.c2 == us_modalities
     assert cfg.train.validation_data.metadata.file == (
         "ds/synthetic_us/synthetic_us_85-5-10.json"
     )
@@ -738,6 +841,34 @@ def test_synthetic_us_config_exposes_variant_modality_subsets():
         modality.name: modality for modality in cfg.train.validation_data.modalities
     }
     assert "segmentations" not in modalities
+
+
+def test_synthetic_us_us_config_exposes_cross_variant_sampling():
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@train.validation_data=synthetic-mri-us-and-us-us",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    data_cfg = cfg.train.validation_data
+    us_modalities = ["us_0p3", "us_0p5", "us_0p7", "us_1p0"]
+    assert data_cfg.name == "synthetic-mri-us-and-us-us"
+    assert data_cfg.root_dir == "ds/synthetic_us/synthetic_us-us"
+    assert data_cfg.sample_variants.enabled is True
+    assert data_cfg.modality_sampling.cross_variant_probability == 0.5
+    assert data_cfg.modality_sampling.single_variant.c1 == ["flair", "t1", "t2"]
+    assert data_cfg.modality_sampling.single_variant.c2 == us_modalities
+    assert data_cfg.modality_sampling.cross_variant.c1 == us_modalities
+    assert data_cfg.modality_sampling.cross_variant.c2 == us_modalities
+    assert data_cfg.metadata.file == (
+        "ds/synthetic_us/synthetic_us_us_85-5-10.json"
+    )
+    assert data_cfg.cache.dir.endswith("/cache/synthetic_us_us")
 
 
 @pytest.mark.parametrize(
@@ -838,7 +969,11 @@ def test_training_rough_idea_ablations_compose_with_current_defaults(
     ("dataset_ablation", "data_name"),
     [
         ("synthetic", "synthetic"),
-        ("cate_mri_us", "synthetic-us"),
+        ("synthetic_mri_us", "synthetic-mri-us"),
+        (
+            "synthetic_mri_us_and_us_us",
+            "synthetic-mri-us-and-us-us",
+        ),
     ],
 )
 def test_training_dataset_ablation_pairs_validation_and_registration_data(
@@ -890,7 +1025,14 @@ def test_combined_training_dataset_ablation_uses_both_datasets():
         "test": 0.10,
     }
     assert cfg.train.datasets.synthetic.name == "synthetic"
-    assert cfg.train.datasets.synthetic_us.name == "synthetic-us"
+    assert (
+        cfg.train.datasets.synthetic_us.name
+        == "synthetic-mri-us-and-us-us"
+    )
+    assert (
+        cfg.train.datasets.synthetic_us.modality_sampling.cross_variant_probability
+        == 0.5
+    )
     assert cfg.train.dataset_batches_per_step == {
         "synthetic": 2,
         "synthetic_us": 2,
@@ -919,6 +1061,15 @@ def test_pretrained_combined_ablation_loads_only_model_weights():
         "synthetic": 2,
         "synthetic_us": 2,
     }
+    assert cfg.train.modality_gradients.stop_modalities == ["flair", "t1", "t2"]
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    assert alignment_cfg.enabled is True
+    assert alignment_cfg.modalities == [
+        "flair",
+        "t1",
+        "t2",
+    ]
+    assert alignment_cfg.weight == pytest.approx(1.0)
     assert cfg.train.resume.enabled is True
     assert cfg.train.resume.model_weights_only is True
     assert cfg.train.resume.wandb_run_id is None
