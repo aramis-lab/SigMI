@@ -905,7 +905,10 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
                 "backend": {"scipy_lazy": True, "resolve_io": "full"},
-                "sample_variants": {"enabled": False},
+                "sample_variants": {
+                    "enabled": False,
+                    "required_modalities": [],
+                },
                 "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
                 "limit_samples": {"train": None},
                 "metadata": {"file": str(tmp_path / "metadata.json"), "force_overwrite": False},
@@ -1025,7 +1028,10 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                 "root_dir": str(tmp_path),
                 "cache": {"dir": str(tmp_path / "cache")},
                 "limit_samples": {"val": None},
-                "sample_variants": {"enabled": False},
+                "sample_variants": {
+                    "enabled": False,
+                    "required_modalities": [],
+                },
                 "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
                 "backend": {
                     "scipy_lazy": True,
@@ -1192,7 +1198,10 @@ def test_sampling_geometry_is_derived_without_header_metadata(tmp_path):
                 {"name": "c2", "mask_format": "none"},
             ],
             "modality_sampling": {"c1": ["c1"], "c2": ["c2"]},
-            "sample_variants": {"enabled": False},
+            "sample_variants": {
+                "enabled": False,
+                "required_modalities": [],
+            },
             "limit_samples": {"train": None},
             "preprocessing": {
                 "foreground_mask": {"source_key": "c2"},
@@ -1275,7 +1284,10 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
                 {"name": "us", "mask_format": "none"},
             ],
             "modality_sampling": {"c1": ["flair"], "c2": ["us"]},
-            "sample_variants": {"enabled": True},
+            "sample_variants": {
+                "enabled": True,
+                "required_modalities": [],
+            },
             "limit_samples": {"train": None},
             "preprocessing": {
                 "foreground_mask": {"source_key": "us"},
@@ -1349,7 +1361,10 @@ def test_cropped_sampling_geometry_matches_pre_cache_dataset(tmp_path):
                 {"name": "us", "mask_format": "none"},
             ],
             "modality_sampling": {"c1": ["c1"], "c2": ["us"]},
-            "sample_variants": {"enabled": False},
+            "sample_variants": {
+                "enabled": False,
+                "required_modalities": [],
+            },
             "limit_samples": {"train": None},
             "preprocessing": {
                 "foreground_mask": {
@@ -1445,7 +1460,10 @@ def test_upenn_gbm_config_loads_baseline_t1_t2_and_brain_mask(tmp_path):
                     "(?P<modality_code_brain>T1)\\.nii\\.gz"
                 ),
                 "metadata": {"file": str(metadata_path)},
-                "sample_variants": {"enabled": False},
+                "sample_variants": {
+                    "enabled": False,
+                    "required_modalities": [],
+                },
                 "modality_sampling": {"c1": ["t1"], "c2": ["t2"]},
                 "splits": {"train": 1.0, "val": 0.0, "test": 0.0},
                 "categories": [
@@ -1523,7 +1541,10 @@ def test_variant_metadata_keeps_variants_in_the_same_subject_split(
                 "(?P=orig_index)-(?P<variant_code>[A-Z0-9-]+)_"
                 "(?P<modality_code>FLAIR|T2|0\\.3)\\.nii\\.gz"
             ),
-            "sample_variants": {"enabled": True},
+            "sample_variants": {
+                "enabled": True,
+                "required_modalities": [],
+            },
             "metadata": {"file": str(tmp_path / "metadata.json")},
             "splits": {"train": 0.5, "val": 0.0, "test": 0.5},
             "categories": [
@@ -1610,7 +1631,10 @@ def test_modality_rows_group_variants_by_logical_sample(tmp_path):
         {
             "root_dir": str(tmp_path),
             "categories": [{"name": "default", "enabled": True}],
-            "sample_variants": {"enabled": True},
+            "sample_variants": {
+                "enabled": True,
+                "required_modalities": [],
+            },
             "modalities": [
                 {"name": "flair"},
                 {"name": "t2"},

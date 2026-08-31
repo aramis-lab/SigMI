@@ -1,0 +1,23 @@
+# @package _global_
+
+defaults:
+  - /ablations/registration_hpo: lumir_multires_svf_deepmi
+  - _self_
+
+eval:
+  split: val
+  registration:
+    dataset:
+      split: val
+    visualization:
+      max_samples: 5
+    metric:
+      stride: 1
+      cost_volume: negative_pmi
+      inference_dtype: bfloat16
+    solver:
+      use_masks: false
+      regularization_base_weight: 376.1045158146011
+      affine:
+        transformation_learning_rate: 0.0010341229190643252
+      base_dense_learning_rate: 0.031708805849649024

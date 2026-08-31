@@ -263,13 +263,7 @@ def _modality_dataset_rows(
     root = Path(data_cfg.root_dir)
     enabled_categories = [c.name for c in data_cfg.categories if c.enabled]
     modality_keys = [modality.name for modality in data_cfg.modalities]
-    required_modalities = set(
-        OmegaConf.select(
-            data_cfg,
-            "sample_variants.required_modalities",
-            default=[],
-        )
-    )
+    required_modalities = set(data_cfg.sample_variants.required_modalities)
     unknown_modalities = required_modalities.difference(modality_keys)
     assert not unknown_modalities, (
         f"Unknown required variant modalities: {sorted(unknown_modalities)}"
