@@ -13,7 +13,7 @@ sample_glob_patterns:
   - "*/data_mri/*_T2.nii.gz"
   - "*/data_us/*.nii.gz"
 sample_regex_target: relative_path
-sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>[A-Z0-9-]+)_(?P<modality_code>FLAIR|T1GD|T2|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
+sample_regex_pattern: "UPENN-GBM-(?P<orig_index>\\d+)_11/data_(?:mri|us)/(?P=orig_index)-11-(?P<variant_code>Case\\d+(?:-(?:FLAIR|T1GD|T2))*)_(?P<modality_code>FLAIR|T1GD|T2|0\\.3|0\\.5|0\\.7|1\\.0)\\.nii\\.gz"
 
 sample_variants:
   enabled: true
@@ -31,7 +31,8 @@ preprocessing:
   foreground_mask:
     source_key: us_0p3
   crop_foreground:
-    enabled: true
+    # per-variant US foreground boxes differ, so retain the shared native grid
+    enabled: false
     margin: 0
 
 # out
