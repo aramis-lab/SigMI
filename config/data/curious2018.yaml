@@ -1,0 +1,47 @@
+defaults:
+  - base
+  - _self_
+
+name: curious2018
+
+root_dir: ${project_root}/ds/resect
+
+metadata:
+  # produced explicitly by utils.scripts.convert_curious2018_metadata
+  dir: ${..root_dir}
+  filename: dataset_metadata.json
+  file: ${.dir}/${.filename}
+  generate: false
+  force_overwrite: false
+
+registration_integration:
+  synthesize_moving_image: false
+  annotated_only: true
+  evaluation_format: curious2018
+  skip_missing_annotations: false
+  default_split: train
+  exports:
+    lumir_learn2reg_2025: false
+    remind2reg_2025: false
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+modalities:
+  - name: flair
+    code: FLAIR
+    mask_format: pooled_nonzero
+    mask_pool_size: 6
+    mask_pool_threshold: 0.5
+  - name: ius
+    code: US-before
+    mask_format: pooled_nonzero
+    mask_pool_size: 6
+    mask_pool_threshold: 0.5
+
+limit_samples:
+  train: null
+  val: null
+  test: null

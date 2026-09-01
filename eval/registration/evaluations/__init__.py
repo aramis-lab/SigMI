@@ -1,4 +1,5 @@
 from eval.registration.evaluations import (
+    curious2018,
     landmark_tre,
     learn2reg_abdomen_mrct_2021,
     lumir_learn2reg_2025,
@@ -7,6 +8,12 @@ from eval.registration.evaluations import (
 
 
 _IMPLEMENTATIONS = {
+    "curious2018": (
+        curious2018.evaluate,
+        curious2018.aggregate,
+        curious2018.REQUIRED_SAMPLE_KEYS,
+        curious2018.CURVE_METRIC,
+    ),
     "landmark_tre": (
         landmark_tre.evaluate,
         landmark_tre.aggregate,
