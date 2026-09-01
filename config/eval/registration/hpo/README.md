@@ -8,6 +8,9 @@ profiles:
 - LoCoR with LoCoR or DeepMI
 
 ReMIND2Reg has MultiResSVF profiles for LoCoR and DeepMI.
+CuRIOUS2018 has the four combinations used by the fold-0 sanity run:
+ConvexAdam with MIND-SSC or DeepMI, and MultiResSVF with LoCoR or DeepMI. These
+profiles inherit the ReMIND solver and metric defaults.
 
 Each profile selects its data, solver, metric, objective, and reusable
 solver-metric search space directly; there is no separate
@@ -23,11 +26,13 @@ active/supported/enabled state.
 | posterior candidates | 3 | Keeps candidate confirmation affordable after each 50-trial search. |
 | posterior GP repeats | 50 | Upstream LoCoR posterior-mean ranking protocol. These are cheap model fits, not registrations. |
 | validation repeat seeds | 1001, 1002, 1003 | Three full-validation confirmations per selected posterior candidate, using existing code only. |
-| objective | task validation metric | Mean Dice for LuMIR/abdomen; mean TRE for ReMIND2Reg. Folding is recorded but is not an HPO constraint. |
+| objective | task validation metric | Mean Dice for LuMIR/abdomen; mean TRE for ReMIND2Reg/CuRIOUS2018. Folding is recorded but is not an HPO constraint. |
 
 Every profile defaults to `dataset_metadata_fold_0.json` and the complete `val`
 split (`n_samples: null`). LuMIR has three category-aware folds with 9 annotated
 validation pairs each. Abdomen has four folds with 2 validation pairs each.
+CuRIOUS2018 has four folds with 2 validation cases each and minimizes its
+case-mean TRE in millimetres.
 Select another fold by overriding only
 `eval.registration.data.metadata.filename=dataset_metadata_fold_<index>.json`.
 
@@ -37,21 +42,20 @@ subset.
 
 ## ConvexAdam solver space
 
-This five-parameter block is shared by the three ConvexAdam metric profiles,
-except that DeepMI uses narrower convex-grid ranges because its final cost
-volume still scales with every candidate-control-point pair. During discrete
-initialization DeepMI encodes each complete image into a dense valid descriptor
-volume once, pads its local costs to the full control grid, and supplies that
-complete cost volume to the coupled-convex stage. Adam subsequently deforms
-images and re-encodes the warped moving image for each loss evaluation.
+This five-parameter block is identical for every ConvexAdam metric profile.
+During discrete initialization DeepMI encodes each complete image into a dense
+valid descriptor volume once, pads its local costs to the full control grid,
+and supplies that complete cost volume to the coupled-convex stage. Adam
+subsequently deforms images and re-encodes the warped moving image for each loss
+evaluation.
 
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |
 | `adam_grid_spacing` | integer uniform `[1,2]` | Anatomix Appendix A.2 endpoints. It controls tensor-grid resolution and therefore cannot be meaningfully continuous. |
-| `lambda_weight` | log-uniform `[0.01,1]` | Shared across all ConvexAdam metrics. The completed searches favored weak diffusion regularization, including a DeepMI abdomen optimum at the former `0.1` lower bound, so the range moves one decade lower while retaining the upstream `1.0` reference. |
+| `lambda_weight` | log-uniform `[0.01,2]` | Shared across all ConvexAdam metrics. The lower bound retains weak-regularization values favored by completed searches; the upper bound contains the upstream and current default `1.25`. |
 | `grid_spacing` | integer uniform `[2,6]` | Anatomix Appendix A.2 exact integer range. The fully convolutional DeepMI implementation makes the complete dense control-grid range feasible for every metric. |
-| `displacement_half_width` | integer uniform `[1,5]` | Anatomix Appendix A.2 exact integer range. It counts candidate control-point offsets; the fully convolutional DeepMI implementation now searches the complete range too. |
-| `deformation_learning_rate` | log-uniform `[0.1,2]` | Upstream Anatomix fixes Adam to `1.0` and marks it as a future hyperparameter. The range contains that reference and accommodates metric differences without the implausibly large control-grid steps produced by `10.0`. |
+| `displacement_half_width` | integer uniform `[1,6]` | Extends the Anatomix Appendix A.2 range by one to include the ReMIND baseline default `6`. It counts candidate control-point offsets. |
+| `deformation_learning_rate` | log-uniform `[0.01,10]` | Shared completed-study range. It contains the upstream fixed value `1.0` and both boundaries selected by earlier studies. |
 
 Both coupled-convex initialization and Adam refinement use the selected primary
 metric (`solver.convex_stage_metric: null`). We keep original ConvexAdam's
@@ -99,19 +103,24 @@ The remaining metrics deliberately add no metric dimensions:
   with overlap `0.8`. Upstream Anatomix searches solver parameters, not these
   feature settings. The published CT clip `[-450,450]` is retained for abdomen
   and disabled for MRI-only LuMIR.
-- **MIND-SSC:** fixed radius/dilation `1/2`, loss scale `12`, and local-cost
-  aggregation. Neither upstream LoCoR's MIND ablation nor Anatomix searches the
-  descriptor settings.
+- **MIND-SSC:** fixed loss scale and local-cost aggregation. The generic profile
+  uses radius/dilation `1/2`; CuRIOUS2018 inherits ReMIND's `3/3`. Neither
+  upstream LoCoR's MIND ablation nor Anatomix searches these descriptor settings.
 
 This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC, 6 for
 ConvexAdam with DeepMI or LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
 Abdomen adds the mask dimension to every study, producing 6, 7, and 5
 dimensions respectively.
 
+Contract tests resolve every searched path and assert that its composed default
+is inside the declared distribution. Fixed parameters are intentionally not
+search dimensions; they keep the selected baseline profile's value.
+
 ## Mask policy
 
-LuMIR is always unmasked (`solver.use_masks: false`). Abdomen and ReMIND2Reg
-append one categorical parameter, `solver.use_masks in {false,true}`, to every
-available study. This compares no masks against the masks supplied by the
-dataset's common mask machinery. ReMIND2Reg derives the modality masks with
-`pooled_nonzero`; no metric-specific intensity-zeroing switch is used.
+LuMIR is always unmasked (`solver.use_masks: false`). Abdomen, ReMIND2Reg, and
+CuRIOUS2018 append one categorical parameter,
+`solver.use_masks in {false,true}`, to every available study. This compares no
+masks against the masks supplied by the dataset's common mask machinery.
+ReMIND2Reg and CuRIOUS2018 derive the modality masks with `pooled_nonzero`; no
+metric-specific intensity-zeroing switch is used.

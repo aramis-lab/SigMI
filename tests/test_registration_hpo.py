@@ -7,6 +7,7 @@ from optuna.distributions import (
     FloatDistribution,
     IntDistribution,
 )
+from omegaconf import OmegaConf
 import pytest
 
 from eval.metrics.exceptions import EmptyMetricOverlapError
@@ -31,6 +32,28 @@ PROFILES = (
     ("multires_svf", "locor"),
     ("multires_svf", "deepmi"),
 )
+CURIOUS_PROFILES = (
+    (
+        "convex_adam",
+        "mindssc",
+        "curious2018_remind_convex_adam_mindssc",
+    ),
+    (
+        "convex_adam",
+        "deepmi",
+        "curious2018_remind_convex_adam_deepmi_bs32_100k",
+    ),
+    (
+        "multires_svf",
+        "locor",
+        "curious2018_remind_multires_svf_locor",
+    ),
+    (
+        "multires_svf",
+        "deepmi",
+        "curious2018_remind_multires_svf_deepmi_bs32_100k",
+    ),
+)
 
 
 def _profile_name(dataset, solver, metric):
@@ -49,6 +72,17 @@ def _compose_profile(dataset, solver, metric):
         )
 
 
+def _compose_comparison_profile(profile):
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        return compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/registration_comparison={profile}",
+            ],
+        )
+
+
 def _parameter_signature(parameter_cfg):
     if parameter_cfg.distribution == "categorical":
         return ("categorical", tuple(parameter_cfg.choices))
@@ -62,9 +96,9 @@ def _parameter_signature(parameter_cfg):
 
 CONVEX_ADAM_SOLVER_SPACE = {
     "adam_grid_spacing": ("int", 1, 2, False),
-    "lambda_weight": ("float", 1.0e-2, 1.0, True),
+    "lambda_weight": ("float", 1.0e-2, 2.0, True),
     "grid_spacing": ("int", 2, 6, False),
-    "displacement_half_width": ("int", 1, 5, False),
+    "displacement_half_width": ("int", 1, 6, False),
     "deformation_learning_rate": ("float", 1.0e-2, 1.0e1, True),
 }
 
@@ -98,9 +132,18 @@ def _expected_search_space(dataset, solver, metric):
                 1.0e-1,
                 True,
             )
-    if dataset == "learn2reg_abdomen_mrct":
+    if dataset in ("learn2reg_abdomen_mrct", "curious2018"):
         expected["use_masks"] = ("categorical", (False, True))
     return expected
+
+
+def _assert_search_space_covers_current_defaults(cfg):
+    for parameter in cfg.eval.registration.hpo.search_space.values():
+        value = OmegaConf.select(cfg, str(parameter.path))
+        if parameter.distribution == "categorical":
+            assert value in parameter.choices
+        else:
+            assert parameter.low <= value <= parameter.high
 
 
 @pytest.mark.parametrize("dataset", DATASETS)
@@ -132,6 +175,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
     assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
     assert hpo_cfg.objective.direction == "maximize"
     assert hpo_cfg.objective.constraint is None
+    _assert_search_space_covers_current_defaults(cfg)
     if dataset == "lumir":
         assert cfg.eval.registration.data.name == "lumir"
         assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
@@ -152,6 +196,64 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
             ]
 
 
+@pytest.mark.parametrize(
+    "solver,metric,comparison_profile",
+    CURIOUS_PROFILES,
+)
+def test_curious2018_registration_hpo_profiles_compose(
+    solver,
+    metric,
+    comparison_profile,
+):
+    cfg = _compose_profile("curious2018", solver, metric)
+    comparison_cfg = _compose_comparison_profile(comparison_profile)
+    hpo_cfg = cfg.eval.registration.hpo
+    actual = {
+        name: _parameter_signature(parameter_cfg)
+        for name, parameter_cfg in hpo_cfg.search_space.items()
+    }
+
+    assert actual == _expected_search_space("curious2018", solver, metric)
+    assert hpo_cfg.study_name == f"{solver}_{metric}"
+    assert cfg.eval.registration.data.name == "curious2018"
+    assert cfg.eval.registration.metric.name == metric
+    assert cfg.eval.registration.solver.name == solver
+    assert cfg.eval.registration.solver.use_masks is True
+    assert OmegaConf.to_container(
+        cfg.eval.registration.solver,
+        resolve=True,
+    ) == OmegaConf.to_container(
+        comparison_cfg.eval.registration.solver,
+        resolve=True,
+    )
+    assert OmegaConf.to_container(
+        cfg.eval.registration.metric,
+        resolve=True,
+    ) == OmegaConf.to_container(
+        comparison_cfg.eval.registration.metric,
+        resolve=True,
+    )
+    assert cfg.eval.registration.data.metadata.filename == (
+        "dataset_metadata_fold_0.json"
+    )
+    assert cfg.eval.registration.dataset.split == "val"
+    assert cfg.eval.registration.dataset.n_samples is None
+    assert cfg.eval.registration.dataset.sample_ids is None
+    assert hpo_cfg.objective.metric == "curious2018_tre_mean_mm"
+    assert hpo_cfg.objective.direction == "minimize"
+    assert hpo_cfg.objective.constraint is None
+    assert hpo_cfg.search.n_trials == 50
+    assert hpo_cfg.selection.n_candidates == 3
+    assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
+    assert cfg.eval.registration.visualization.max_samples == 0
+    _assert_search_space_covers_current_defaults(cfg)
+    if metric == "deepmi":
+        assert cfg.eval.target.run_id == comparison_cfg.eval.target.run_id
+        assert cfg.eval.target.checkpoint_glob == (
+            comparison_cfg.eval.target.checkpoint_glob
+        )
+
+
 @pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
 def test_deepmi_searches_arbitrary_integer_stride(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
@@ -165,7 +267,7 @@ def test_deepmi_searches_arbitrary_integer_stride(solver):
     }
     assert metric_cfg.stride == 1
     assert metric_cfg.cost_volume == "negative_pmi"
-    assert metric_cfg.inference_dtype == "float32"
+    assert metric_cfg.inference_dtype == "bfloat16"
     assert {
         str(parameter.path)
         for parameter in cfg.eval.registration.hpo.search_space.values()
@@ -195,7 +297,7 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
         "inference_dtype",
     }
     assert cfg.eval.registration.metric.cost_volume == "negative_pmi"
-    assert cfg.eval.registration.metric.inference_dtype == "float32"
+    assert cfg.eval.registration.metric.inference_dtype == "bfloat16"
 
 
 @pytest.mark.parametrize("metric", ("locor", "deepmi"))
@@ -222,6 +324,7 @@ def test_remind2reg_multires_svf_profiles_search_masks(metric):
     assert list(use_masks.choices) == [False, True]
     assert cfg.eval.registration.solver.use_masks is False
     assert "zero_outside_mask" not in cfg.eval.registration.metric
+    _assert_search_space_covers_current_defaults(cfg)
 
 
 def test_multires_svf_solver_preserves_full_five_stage_schedule():

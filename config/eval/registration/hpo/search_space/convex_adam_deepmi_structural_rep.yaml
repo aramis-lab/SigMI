@@ -13,7 +13,7 @@ search_space:
     path: eval.registration.solver.lambda_weight
     distribution: float
     low: 1.0e-2
-    high: 1.0
+    high: 2.0
     log: true
   grid_spacing:
     path: eval.registration.solver.grid_spacing
@@ -25,7 +25,7 @@ search_space:
     path: eval.registration.solver.displacement_half_width
     distribution: int
     low: 1
-    high: 5
+    high: 6
     log: false
   # Shared range widened after completed studies favored both previous boundaries.
   # It retains the upstream 1.0 reference for this 80-step refinement.
