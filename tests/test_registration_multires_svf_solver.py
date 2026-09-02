@@ -13,6 +13,7 @@ from eval.metrics.ssd import SSDMetric
 from eval.registration.solvers.factory import build_solver
 from eval.registration.solvers.multires_svf import (
     MultiResSVFSolver,
+    _regularization_weight,
     _require_nonempty_stage_mask,
 )
 
@@ -58,10 +59,15 @@ def _registration_cfg():
                 "bidirectional_for_symmetric_metrics": False,
                 "base_dense_learning_rate": 0.04,
                 "regularization_base_weight": 400.0,
+                "regularization": {
+                    "loss": "bending_energy",
+                    "scale_weight_by_image_sampling_spacing_squared": True,
+                },
                 "n_scalings_and_squarings": 6,
                 "image_smoothing_truncate": 4.0,
-                "affine": {
+                "initial": {
                     "enabled": True,
+                    "transformation_type": "affine",
                     "n_iterations": 1,
                     "transformation_learning_rate": 0.005,
                     "image_sampling_spacing_multiplier": 2.0,
@@ -108,12 +114,22 @@ def test_remind2reg_multires_svf_and_locor_profiles_match_configurable_settings(
     solver_cfg = cfg.eval.registration.solver
     assert solver_cfg.name == "multires_svf"
     assert solver_cfg.use_masks is True
-    assert solver_cfg.affine.n_iterations == 500
-    assert solver_cfg.affine.transformation_learning_rate == 0.005
-    assert solver_cfg.affine.image_sampling_spacing_multiplier == 2.0
+    assert solver_cfg.initial.transformation_type == "rigid"
+    assert solver_cfg.initial.n_iterations == 500
+    assert solver_cfg.initial.transformation_learning_rate == 0.005
+    assert solver_cfg.initial.image_sampling_spacing_multiplier == 2.0
     assert solver_cfg.base_dense_learning_rate == 0.005
     assert solver_cfg.regularization_base_weight == 100.0
+    assert solver_cfg.regularization.loss == "diffusion"
+    assert (
+        solver_cfg.regularization.scale_weight_by_image_sampling_spacing_squared
+        is False
+    )
     assert [stage.n_iterations for stage in solver_cfg.dense_stages] == [200, 200]
+    assert [
+        stage.regularization_weight_multiplier
+        for stage in solver_cfg.dense_stages
+    ] == [1.0, 0.5]
     assert [
         stage.deformation_learning_rate_multiplier
         for stage in solver_cfg.dense_stages
@@ -132,6 +148,14 @@ def test_remind2reg_multires_svf_and_locor_profiles_match_configurable_settings(
         10,
         10,
     ]
+    assert [
+        _regularization_weight(
+            solver_cfg=solver_cfg,
+            stage_cfg=stage,
+            fixed_spacing=torch.full((3,), 0.5),
+        )
+        for stage in solver_cfg.dense_stages
+    ] == [100.0, 50.0]
 
     metric_cfg = cfg.eval.registration.metric
     assert metric_cfg.name == "locor"
@@ -215,7 +239,19 @@ def test_multires_svf_solver_uses_the_mapping_metric_boundary():
     )
 
 
-def test_multires_svf_passes_solver_owned_visualization_dir_at_every_stage(tmp_path):
+@pytest.mark.parametrize(
+    "transformation_type,regularization_loss,scale_regularization",
+    [
+        ("affine", "bending_energy", True),
+        ("rigid", "diffusion", False),
+    ],
+)
+def test_multires_svf_runs_configured_transformation_and_regularization(
+    tmp_path,
+    transformation_type,
+    regularization_loss,
+    scale_regularization,
+):
     fixed = torch.rand(
         (1, 1, 8, 10, 12),
         generator=torch.Generator().manual_seed(22),
@@ -232,9 +268,15 @@ def test_multires_svf_passes_solver_owned_visualization_dir_at_every_stage(tmp_p
         "initial_affine": identity_affine(),
     }
     registration_cfg = _registration_cfg()
+    registration_cfg.solver.initial.transformation_type = transformation_type
+    registration_cfg.solver.regularization.loss = regularization_loss
+    registration_cfg.solver.regularization.scale_weight_by_image_sampling_spacing_squared = (
+        scale_regularization
+    )
     registration_cfg.solver.dense_stages = [
         {
             "n_iterations": 1,
+            "regularization_weight_multiplier": 1.0,
             "deformation_learning_rate_multiplier": 1.0,
             "spline_grid_spacing_multiplier": 4.0,
             "deformation_sampling_spacing_multiplier": 1.0,
@@ -244,7 +286,7 @@ def test_multires_svf_passes_solver_owned_visualization_dir_at_every_stage(tmp_p
     ]
     metric = VisualizationRecordingSSDMetric()
 
-    MultiResSVFSolver(
+    solution = MultiResSVFSolver(
         registration_cfg=registration_cfg,
         device="cpu",
     ).register(
@@ -254,11 +296,19 @@ def test_multires_svf_passes_solver_owned_visualization_dir_at_every_stage(tmp_p
     )
 
     assert metric.visualization_dirs == [
-        tmp_path / "metric_stages" / "affine",
+        tmp_path / "metric_stages" / "initial",
         tmp_path / "metric_stages" / "dense_1",
     ]
-    assert (tmp_path / "metric_stages" / "affine").is_dir()
+    assert (tmp_path / "metric_stages" / "initial").is_dir()
     assert (tmp_path / "metric_stages" / "dense_1").is_dir()
+    assert [record["stage"] for record in solution["history"]] == [
+        "initial",
+        "dense_1",
+    ]
+    assert all(
+        torch.isfinite(torch.tensor(record["loss"]))
+        for record in solution["history"]
+    )
 
 
 def test_multires_svf_mapping_ignores_registration_mask_when_disabled():

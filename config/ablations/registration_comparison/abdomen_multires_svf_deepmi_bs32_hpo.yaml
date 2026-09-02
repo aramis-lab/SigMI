@@ -18,6 +18,6 @@ eval:
     solver:
       use_masks: false
       regularization_base_weight: 9900.60858230457
-      affine:
+      initial:
         transformation_learning_rate: 0.05050887824067606
       base_dense_learning_rate: 0.037938034349344375

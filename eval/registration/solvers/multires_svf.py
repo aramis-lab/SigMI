@@ -49,6 +49,18 @@ from eval.registration.locor_upstream.transformation_modules import (
     AffineTransformationParameters,
     SplineParameters,
 )
+from third_party.locor_remind2reg_submission_code.diffusion import Diffusion
+
+
+_TRANSFORMATION_TYPES = {
+    "affine": AffineTransformationTypeDefinition.full,
+    "rigid": AffineTransformationTypeDefinition.rigid,
+}
+
+_REGULARIZATION_LOSSES = {
+    "bending_energy": BendingEnergy,
+    "diffusion": Diffusion,
+}
 
 
 def _preprocess_metric_mapping(
@@ -91,6 +103,20 @@ def _require_nonempty_stage_mask(mask, description):
         raise EmptyMetricOverlapError(
             f"{description} has no valid voxels in the current stage coordinates"
         )
+
+
+def _regularization_weight(solver_cfg, stage_cfg, fixed_spacing):
+    """calculate the configured dense-stage regularization weight."""
+    weight = (
+        float(solver_cfg.regularization_base_weight)
+        * float(stage_cfg.regularization_weight_multiplier)
+    )
+    if solver_cfg.regularization.scale_weight_by_image_sampling_spacing_squared:
+        weight *= (
+            float(stage_cfg.image_sampling_spacing_multiplier)
+            * fixed_spacing.amin().item()
+        ) ** 2
+    return weight
 
 
 def _initialize_metric_registration_stage(
@@ -295,8 +321,8 @@ def _register(
     process_rank_postfix = "" if rank is None else f" (process {rank})"
 
     initialization_stage_cfg = (
-        solver_cfg.affine
-        if solver_cfg.affine.enabled
+        solver_cfg.initial
+        if solver_cfg.initial.enabled
         else solver_cfg.dense_stages[0]
     )
     initialization_sampling_spacing = (
@@ -335,13 +361,14 @@ def _register(
         deformations.append(SymmetricDeformationModel(inverse=True))
         full_deformation_fixed_grids.append(moving.coordinate_system.cast(device=device))
 
-    if solver_cfg.affine.enabled:
-        print(f"Starting affine stage{process_rank_postfix}")
-        deformations = _register_affine(
+    if solver_cfg.initial.enabled:
+        stage_name = "initial"
+        print(f"Starting initial stage{process_rank_postfix}")
+        deformations = _register_initial_transformation(
             initial_deformations=deformations,
             fixed=fixed,
             moving=moving,
-            stage_cfg=solver_cfg.affine,
+            stage_cfg=solver_cfg.initial,
             solver_cfg=solver_cfg,
             metric=metric,
             bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
@@ -351,7 +378,7 @@ def _register(
             debug_steps=debug_steps,
             debug_warped=debug_warped,
             sample_dir=sample_dir,
-            stage_name="affine",
+            stage_name=stage_name,
         )
 
     for index, dense_stage_cfg in enumerate(solver_cfg.dense_stages):
@@ -388,7 +415,7 @@ def _register(
     return output_deformations
 
 
-def _register_affine(
+def _register_initial_transformation(
     initial_deformations: Sequence[SymmetricDeformationModel],
     fixed: GridComposableMapping,
     moving: GridComposableMapping,
@@ -404,7 +431,9 @@ def _register_affine(
     sample_dir,
     stage_name: str,
 ) -> list[SymmetricDeformationModel]:
-    transformation_type = AffineTransformationTypeDefinition.full()
+    transformation_type = _TRANSFORMATION_TYPES[
+        str(stage_cfg.transformation_type)
+    ]()
     affine_parameters = AffineTransformationParameters(
         n_dims=len(fixed.coordinate_system.spatial_shape),
         transformation_type=transformation_type,
@@ -506,7 +535,7 @@ def _register_affine(
             history.append(
                 {
                     "step": len(history),
-                    "stage": "affine",
+                    "stage": stage_name,
                     "stage_step": int(stage_step),
                     "loss": float(loss.detach().cpu()),
                 }
@@ -627,11 +656,14 @@ def _register_dense(
         )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(int(stage_cfg.n_iterations)), position=rank)
-    regularization_weight = float(solver_cfg.regularization_base_weight) * (
-        float(stage_cfg.image_sampling_spacing_multiplier)
-        * fixed_spacing.amin().item()
-    ) ** 2
-    bending_energy = BendingEnergy()
+    regularization_weight = _regularization_weight(
+        solver_cfg=solver_cfg,
+        stage_cfg=stage_cfg,
+        fixed_spacing=fixed_spacing,
+    )
+    regularization_loss = _REGULARIZATION_LOSSES[
+        str(solver_cfg.regularization.loss)
+    ]()
     n_scalings_and_squarings = int(solver_cfg.n_scalings_and_squarings)
     debug_initial_deformation = next(
         (
@@ -688,7 +720,7 @@ def _register_dense(
                 if not initial_deformation.inverse:
                     regularity = (
                         regularization_weight
-                        * bending_energy(
+                        * regularization_loss(
                             deformation_to_moving_without_affine
                         ).mean()
                     )

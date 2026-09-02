@@ -5,7 +5,7 @@ defaults:
   - override /data@eval.registration.data: remind2reg-2025
   - override /eval/registration/hpo/search_space: multires_svf_locor
   - override /eval/metric@eval.registration.metric: locor
-  - override /eval/registration/solver: multires_svf
+  - override /eval/registration/solver: remind2reg_multires_svf
   - _self_
 
 eval:

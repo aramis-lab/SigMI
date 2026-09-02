@@ -84,7 +84,7 @@ The solver currently owns:
 - whether supplied dataset masks participate in registration;
 - image-pyramid and deformation-grid geometry;
 - image filtering before similarity representation construction;
-- affine, dense, or discrete initialization stages;
+- initial, dense, or discrete stages;
 - construction and application of transformations;
 - deformation parameters and their optimizers;
 - deformation regularization;
@@ -114,7 +114,7 @@ The returned dictionary must contain:
 | Mask policy | uses masks only when `solver.use_masks` is true; enabled masks are required | uses available masks when `solver.use_masks` is true |
 | Metric preparation | `preprocess` at each stage with LoCoR Gaussian filtering and the stage grid | `preprocess` once with the identity filter on the native padded grid |
 | Initialization | initial affine and symmetric deformation models | metric cost volume, coupled-convex refinement, optional inverse consistency |
-| Continuous deformation | affine followed by spline/SVF dense stages | low-resolution displacement optimized with Adam |
+| Continuous deformation | configurable affine or rigid initial stage followed by spline/SVF dense stages | low-resolution displacement optimized with Adam |
 | Regularization | bending energy in dense stages | diffusion regularization during Adam |
 | Deformation smoothing | spline/SVF representation | configured Adam and final displacement smoothing |
 | Direction policy | uses `metric.is_symmetric` and solver bidirectional policy | forward cost volume, plus reverse volume for inverse consistency |

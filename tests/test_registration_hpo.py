@@ -104,7 +104,12 @@ CONVEX_ADAM_SOLVER_SPACE = {
 
 MULTIRES_SVF_SOLVER_SPACE = {
     "regularization_weight": ("float", 1.0e-1, 1.0e4, True),
-    "affine_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
+    "initial_transformation_learning_rate": (
+        "float",
+        1.0e-3,
+        1.0e-1,
+        True,
+    ),
     "base_dense_learning_rate": ("float", 1.0e-3, 1.0e-1, True),
 }
 
@@ -254,6 +259,52 @@ def test_curious2018_registration_hpo_profiles_compose(
         )
 
 
+@pytest.mark.parametrize(
+    "profile,transformation_type,transformation_learning_rate",
+    [
+        (
+            "lumir_multires_svf_deepmi_bs32_hpo",
+            "affine",
+            0.0010341229190643252,
+        ),
+        (
+            "abdomen_multires_svf_deepmi_bs32_hpo",
+            "affine",
+            0.05050887824067606,
+        ),
+        (
+            "curious2018_multires_svf_locor_hpo_test",
+            "rigid",
+            0.001509444933280558,
+        ),
+        (
+            "curious2018_multires_svf_deepmi_bs32_hpo_test",
+            "rigid",
+            0.0010377580727161508,
+        ),
+        (
+            "curious2018_slicer_demo",
+            "rigid",
+            0.001509444933280558,
+        ),
+    ],
+)
+def test_selected_multires_svf_profiles_use_initial_namespace(
+    profile,
+    transformation_type,
+    transformation_learning_rate,
+):
+    cfg = _compose_comparison_profile(profile)
+    solver_cfg = cfg.eval.registration.solver
+
+    assert "affine" not in solver_cfg
+    assert solver_cfg.initial.transformation_type == transformation_type
+    assert (
+        solver_cfg.initial.transformation_learning_rate
+        == transformation_learning_rate
+    )
+
+
 @pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
 def test_deepmi_searches_arbitrary_integer_stride(solver):
     cfg = _compose_profile("lumir", solver, "deepmi")
@@ -309,6 +360,13 @@ def test_remind2reg_multires_svf_profiles_search_masks(metric):
     assert cfg.eval.registration.data.name == "remind2reg-2025"
     assert cfg.eval.registration.metric.name == metric
     assert cfg.eval.registration.solver.name == "multires_svf"
+    assert cfg.eval.registration.solver.initial.transformation_type == "rigid"
+    assert cfg.eval.registration.solver.regularization.loss == "diffusion"
+    assert (
+        cfg.eval.registration.solver.regularization
+        .scale_weight_by_image_sampling_spacing_squared
+        is False
+    )
     assert cfg.eval.registration.data.metadata.filename == (
         "dataset_metadata_fold_0.json"
     )
@@ -338,6 +396,13 @@ def test_multires_svf_solver_preserves_full_five_stage_schedule():
         stage.deformation_learning_rate_multiplier
         for stage in cfg.eval.registration.solver.dense_stages
     ] == [4.0, 4.0, 2.0, 2.0, 1.0]
+    assert cfg.eval.registration.solver.initial.transformation_type == "affine"
+    assert cfg.eval.registration.solver.regularization.loss == "bending_energy"
+    assert (
+        cfg.eval.registration.solver.regularization
+        .scale_weight_by_image_sampling_spacing_squared
+        is True
+    )
 
 
 def test_hebo_sampler_runs_and_restores_a_sequential_study(tmp_path):

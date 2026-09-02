@@ -7,7 +7,8 @@ profiles:
 - ConvexAdam with DeepMI, MIND-SSC, or Anatomix
 - LoCoR with LoCoR or DeepMI
 
-ReMIND2Reg has MultiResSVF profiles for LoCoR and DeepMI.
+ReMIND2Reg has MultiResSVF profiles for LoCoR and DeepMI. These use the
+ReMIND submission schedule: rigid initialization and diffusion regularization.
 CuRIOUS2018 has the four combinations used by the fold-0 sanity run:
 ConvexAdam with MIND-SSC or DeepMI, and MultiResSVF with LoCoR or DeepMI. These
 profiles inherit the ReMIND solver and metric defaults.
@@ -75,14 +76,18 @@ Ranges are copied from
 
 | Parameter | Distribution | Source and decision |
 | --- | --- | --- |
-| `regularization_weight` | log-uniform `[0.1,10000]` | Exact upstream LoCoR range; five decades are appropriate for a positive multiplicative similarity/regularization balance. |
-| `affine_learning_rate` | log-uniform `[0.001,0.1]` | Exact upstream LoCoR affine-Adam range. Affine parameters have their own optimizer. |
+| `regularization_weight` | log-uniform `[0.1,10000]` | Upstream LoCoR range; five decades cover both the bending-energy default (`400`) and ReMIND diffusion default (`100`). The solver profile fixes the stage weighting semantics. |
+| `initial_transformation_learning_rate` | log-uniform `[0.001,0.1]` | Upstream LoCoR transformation-Adam range. It tunes the affine initialization in the standard profile and rigid initialization in the ReMIND profile. |
 | `base_dense_learning_rate` | log-uniform `[0.001,0.1]` | Exact upstream LoCoR dense-Adam base range. Fixed stage multipliers `4,4,2,2,1` remain part of the published five-stage schedule. |
 
-The full upstream-like affine plus five dense stages remain fixed. Stage counts,
-iterations, spacings, spline-grid sizes, and learning-rate multipliers are not
-searched: upstream LoCoR treats these as one solver schedule and tunes the three
-global solver values above.
+The standard profile keeps the upstream-like affine plus five dense stages,
+bending energy, and spacing-squared regularization scaling. The ReMIND profile
+keeps its rigid plus two-dense-stage schedule and absolute diffusion weights;
+the searched base regularization weight is multiplied by fixed stage factors
+`1.0` and `0.5`, reproducing the submitted `100` and `50` defaults. Stage counts,
+iterations, transformation type, regularizer, spacings, spline-grid sizes, and
+learning-rate or regularization multipliers are not searched. The three search
+dimensions tune the selected fixed solver schedule.
 
 ## Metric-specific space
 

@@ -183,6 +183,7 @@ def _solver_cfg(include_dense, n_iterations):
         dense_stages.append(
             {
                 "n_iterations": n_iterations,
+                "regularization_weight_multiplier": 1.0,
                 "deformation_learning_rate_multiplier": 1.0,
                 "deformation_sampling_spacing_multiplier": 2.0,
                 "spline_grid_spacing_multiplier": 4.0,
@@ -195,10 +196,15 @@ def _solver_cfg(include_dense, n_iterations):
             "learning_rate_multiplier": 1.0,
             "base_dense_learning_rate": 0.04,
             "regularization_base_weight": 0.25,
+            "regularization": {
+                "loss": "bending_energy",
+                "scale_weight_by_image_sampling_spacing_squared": True,
+            },
             "n_scalings_and_squarings": 6,
             "image_smoothing_truncate": 4.0,
-            "affine": {
+            "initial": {
                 "enabled": True,
+                "transformation_type": "affine",
                 "n_iterations": n_iterations,
                 "transformation_learning_rate": 0.005,
                 "image_sampling_spacing_multiplier": 2.0,

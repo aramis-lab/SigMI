@@ -15,7 +15,7 @@ eval:
       stride: 6
     solver:
       regularization_base_weight: 4259.485005062104
-      affine:
+      initial:
         transformation_learning_rate: 0.0010377580727161508
       base_dense_learning_rate: 0.0010228650690492407
       use_masks: false

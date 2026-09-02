@@ -26,7 +26,7 @@ eval:
         window_std: 0.7986660871178768
     solver:
       regularization_base_weight: 0.100032230964627
-      affine:
+      initial:
         transformation_learning_rate: 0.001509444933280558
       base_dense_learning_rate: 0.0010047573152756938
       use_masks: true

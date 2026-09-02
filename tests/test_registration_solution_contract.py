@@ -12,7 +12,7 @@ def test_validate_history_accepts_stage_annotated_rows():
         [
             {
                 "step": 0,
-                "stage": "affine",
+                "stage": "initial",
                 "stage_step": 0,
                 "loss": 1.0,
             }
@@ -23,7 +23,7 @@ def test_validate_history_accepts_stage_annotated_rows():
 def test_validate_history_rejects_missing_loss():
     try:
         _validate_history(
-            [{"step": 0, "stage": "affine", "stage_step": 0}]
+            [{"step": 0, "stage": "initial", "stage_step": 0}]
         )
     except AssertionError:
         return
