@@ -10,6 +10,7 @@ train:
   aux_loss:
     pretrained_embedding_alignment:
       enabled: true
+      measure_cosine_similarity: true
       modalities: [c1, c2, flair, t1, t2]
       weight: 10.0
   trainer_kwargs:

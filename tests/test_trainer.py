@@ -8,6 +8,7 @@ from train.trainer import (
     DiscriminatorTrainer,
     _embedding_alignment_loss,
     _build_lr_scheduler,
+    _matched_pair_cosine_similarity,
     _build_optimizer,
     _mixup_target_matrix,
     _siglip_loss,
@@ -97,6 +98,7 @@ def _trainer_cfg():
                 "aux_loss": {
                     "pretrained_embedding_alignment": {
                         "enabled": False,
+                        "measure_cosine_similarity": False,
                         "modalities": [],
                         "weight": 1.0,
                     },
@@ -303,6 +305,25 @@ def test_embedding_alignment_is_cosine_distance():
     )
 
 
+def test_matched_pair_cosine_similarity_uses_corresponding_rows():
+    embeddings_c1 = torch.tensor(
+        [[1.0, 0.0], [0.0, 1.0]],
+    ).view(2, 2, 1, 1, 1)
+    embeddings_c2 = torch.tensor(
+        [[2.0, 0.0], [1.0, 1.0]],
+    ).view(2, 2, 1, 1, 1)
+
+    similarity = _matched_pair_cosine_similarity(
+        embeddings_c1,
+        embeddings_c2,
+    )
+
+    torch.testing.assert_close(
+        similarity,
+        torch.tensor((1.0 + 2.0**-0.5) / 2.0),
+    )
+
+
 def test_pretrained_alignment_selects_modalities_with_siglip_backpropagation():
     cfg = _trainer_cfg()
     cfg.train.modality_gradients.stop_modalities = []
@@ -336,7 +357,7 @@ def test_pretrained_alignment_selects_modalities_with_siglip_backpropagation():
         second_student.view(2, 2, 1, 1, 1),
     )
 
-    loss = trainer._pretrained_alignment_loss(
+    loss = trainer._pretrained_alignment_distance(
         volumes=volumes,
         student_embeddings=student_embeddings,
         modalities=(["flair", "us_0p3"], ["us_1p0", "t2"]),
@@ -356,6 +377,32 @@ def test_pretrained_alignment_selects_modalities_with_siglip_backpropagation():
         "pretrained_reference" not in key
         for key in trainer.state_dict()
     )
+
+
+def test_pretrained_cosine_measurement_does_not_enable_auxiliary_loss():
+    cfg = _trainer_cfg()
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    alignment_cfg.measure_cosine_similarity = True
+    alignment_cfg.modalities = ["flair"]
+    cfg.train.resume.enabled = True
+    cfg.train.resume.model_weights_only = True
+    trainer = DiscriminatorTrainer(
+        cfg=cfg,
+        discriminator=FakeFullyConvolutionalSigLIP(),
+    )
+    trainer.set_pretrained_reference(AxisReferenceEncoder())
+    student = torch.tensor([0.0, 1.0], requires_grad=True).view(
+        1, 2, 1, 1, 1
+    )
+
+    distance = trainer._pretrained_alignment_distance(
+        volumes=(torch.ones(1, 1, 1, 1, 1),),
+        student_embeddings=(student,),
+        modalities=(["flair"],),
+    )
+
+    assert alignment_cfg.enabled is False
+    assert distance.item() == pytest.approx(1.0)
 
 
 def test_training_step_returns_constant_microbatch_siglip_loss():
@@ -388,6 +435,8 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
     assert set(logged) == {
         "train/siglip_loss",
         "train/synthetic/siglip_loss",
+        "train/matched_pair_cosine_similarity",
+        "train/synthetic/matched_pair_cosine_similarity",
         "train/aux_loss/pretrained_embedding_alignment",
         "train/synthetic/aux_loss/pretrained_embedding_alignment",
         "train/loss",

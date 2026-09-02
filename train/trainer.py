@@ -135,6 +135,17 @@ def _embedding_alignment_loss(student_embeddings, reference_embeddings):
     return (1.0 - cosine_similarity).mean()
 
 
+def _matched_pair_cosine_similarity(embeddings_c1, embeddings_c2):
+    """mean cosine similarity for corresponding c1 and c2 embeddings."""
+    assert embeddings_c1.shape == embeddings_c2.shape
+    assert embeddings_c1.shape[0] > 0
+    return F.cosine_similarity(
+        embeddings_c1,
+        embeddings_c2,
+        dim=1,
+    ).mean()
+
+
 class DiscriminatorTrainer(L.LightningModule):
     def __init__(self, cfg, discriminator: FullyConvolutional3DSigLIP):
         super().__init__()
@@ -195,16 +206,17 @@ class DiscriminatorTrainer(L.LightningModule):
         assert len(alignment_modalities) == len(set(alignment_modalities)), (
             "aux_loss.pretrained_embedding_alignment.modalities must be unique"
         )
-        if alignment_cfg.enabled:
+        if alignment_cfg.enabled or alignment_cfg.measure_cosine_similarity:
             assert alignment_modalities, (
-                "pretrained embedding alignment requires at least one modality"
-            )
-            assert alignment_cfg.weight > 0.0, (
-                "enabled pretrained embedding alignment requires positive weight"
+                "pretrained embedding comparison requires at least one modality"
             )
             assert cfg.train.resume.enabled and cfg.train.resume.model_weights_only, (
-                "pretrained embedding alignment requires weights-only "
+                "pretrained embedding comparison requires weights-only "
                 "initialization from a trained SigLIP checkpoint"
+            )
+        if alignment_cfg.enabled:
+            assert alignment_cfg.weight > 0.0, (
+                "enabled pretrained embedding alignment requires positive weight"
             )
 
     @property
@@ -219,7 +231,8 @@ class DiscriminatorTrainer(L.LightningModule):
 
     def set_pretrained_reference(self, reference_discriminator):
         """attach one immutable encoder captured from the source checkpoint."""
-        assert self.cfg.train.aux_loss.pretrained_embedding_alignment.enabled
+        alignment_cfg = self.cfg.train.aux_loss.pretrained_embedding_alignment
+        assert alignment_cfg.enabled or alignment_cfg.measure_cosine_similarity
         assert self.pretrained_reference is None, (
             "pretrained reference encoder is already initialized"
         )
@@ -286,14 +299,16 @@ class DiscriminatorTrainer(L.LightningModule):
         assert logit_matrix.shape == (batch_size, batch_size, 1, 1, 1)
         return logit_matrix.reshape(batch_size, batch_size), raw_embeddings
 
-    def _pretrained_alignment_loss(
+    def _pretrained_alignment_distance(
         self,
         volumes,
         student_embeddings,
         modalities,
     ):
         alignment_cfg = self.cfg.train.aux_loss.pretrained_embedding_alignment
-        if not alignment_cfg.enabled:
+        if not (
+            alignment_cfg.enabled or alignment_cfg.measure_cosine_similarity
+        ):
             return student_embeddings[0].new_zeros(())
 
         reference = self.pretrained_reference
@@ -428,15 +443,33 @@ class DiscriminatorTrainer(L.LightningModule):
             pair_targets,
             batch_size,
         )
-        alignment_loss = self._pretrained_alignment_loss(
-            volumes=(c1, c2),
-            student_embeddings=student_embeddings,
-            modalities=(batch["modality_c1"], batch["modality_c2"]),
+        with torch.no_grad():
+            matched_pair_cosine_similarity = _matched_pair_cosine_similarity(
+                *student_embeddings,
+            )
+        alignment_cfg = self.cfg.train.aux_loss.pretrained_embedding_alignment
+        alignment_inputs = {
+            "volumes": (c1, c2),
+            "student_embeddings": student_embeddings,
+            "modalities": (batch["modality_c1"], batch["modality_c2"]),
+        }
+        if alignment_cfg.enabled:
+            alignment_distance = self._pretrained_alignment_distance(
+                **alignment_inputs,
+            )
+        else:
+            with torch.no_grad():
+                alignment_distance = self._pretrained_alignment_distance(
+                    **alignment_inputs,
+                )
+        alignment_loss = (
+            alignment_distance
+            if alignment_cfg.enabled
+            else alignment_distance.new_zeros(())
         )
         loss = (
             siglip_loss
-            + self.cfg.train.aux_loss.pretrained_embedding_alignment.weight
-            * alignment_loss
+            + alignment_cfg.weight * alignment_loss
         )
         pred_p_paired = torch.sigmoid(training_logits)
         self.log(
@@ -455,6 +488,40 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        self.log(
+            "train/matched_pair_cosine_similarity",
+            matched_pair_cosine_similarity,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        self.log(
+            f"train/{dataset_name}/matched_pair_cosine_similarity",
+            matched_pair_cosine_similarity,
+            on_step=True,
+            prog_bar=False,
+            logger=True,
+            batch_size=batch_size,
+        )
+        if alignment_cfg.measure_cosine_similarity:
+            pretrained_reference_cosine_similarity = 1.0 - alignment_distance
+            self.log(
+                "train/pretrained_reference_cosine_similarity",
+                pretrained_reference_cosine_similarity,
+                on_step=True,
+                prog_bar=False,
+                logger=True,
+                batch_size=batch_size,
+            )
+            self.log(
+                f"train/{dataset_name}/pretrained_reference_cosine_similarity",
+                pretrained_reference_cosine_similarity,
+                on_step=True,
+                prog_bar=False,
+                logger=True,
+                batch_size=batch_size,
+            )
         self.log(
             "train/aux_loss/pretrained_embedding_alignment",
             alignment_loss,

@@ -366,12 +366,13 @@ def _load_pretrained_reference(model, checkpoint_path):
 
 
 def _get_checkpoint(cfg, output_dir, model=None):
-    alignment_enabled = (
-        cfg.train.aux_loss.pretrained_embedding_alignment.enabled
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    pretrained_reference_required = (
+        alignment_cfg.enabled or alignment_cfg.measure_cosine_similarity
     )
-    if alignment_enabled:
+    if pretrained_reference_required:
         assert cfg.train.resume.enabled and cfg.train.resume.model_weights_only, (
-            "pretrained embedding alignment requires weights-only "
+            "pretrained embedding comparison requires weights-only "
             "initialization from a trained SigLIP checkpoint"
         )
         assert model is not None, (
@@ -380,7 +381,7 @@ def _get_checkpoint(cfg, output_dir, model=None):
 
     hpc_checkpoint = _latest_hpc_checkpoint(output_dir)
     if hpc_checkpoint is not None:
-        if alignment_enabled:
+        if pretrained_reference_required:
             _load_pretrained_reference(
                 model,
                 Path(cfg.train.resume.ckpt_path),
@@ -400,7 +401,7 @@ def _get_checkpoint(cfg, output_dir, model=None):
         )
         logger.info(f"Initializing discriminator weights from {cp_path}")
         checkpoint = _load_discriminator_weights(model, cp_path)
-        if alignment_enabled:
+        if pretrained_reference_required:
             _set_pretrained_reference_from_current_weights(
                 model,
                 checkpoint,

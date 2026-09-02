@@ -39,7 +39,10 @@ def _checkpoint_cfg(checkpoint_path, model_weights_only):
     return SimpleNamespace(
         train=SimpleNamespace(
             aux_loss=SimpleNamespace(
-                pretrained_embedding_alignment=SimpleNamespace(enabled=False),
+                pretrained_embedding_alignment=SimpleNamespace(
+                    enabled=False,
+                    measure_cosine_similarity=False,
+                ),
             ),
             resume=SimpleNamespace(
                 enabled=True,
@@ -55,7 +58,10 @@ def _alignment_checkpoint_cfg(checkpoint_path):
     return SimpleNamespace(
         train=SimpleNamespace(
             aux_loss=SimpleNamespace(
-                pretrained_embedding_alignment=SimpleNamespace(enabled=True),
+                pretrained_embedding_alignment=SimpleNamespace(
+                    enabled=True,
+                    measure_cosine_similarity=False,
+                ),
             ),
             resume=SimpleNamespace(
                 enabled=True,
@@ -193,6 +199,33 @@ def test_weights_only_initialization_captures_frozen_pretrained_reference(tmp_pa
         parameter.requires_grad is False
         for parameter in model.pretrained_reference.parameters()
     )
+
+
+def test_cosine_measurement_captures_reference_without_alignment_loss(tmp_path):
+    source = torch.nn.Linear(3, 2)
+    target = torch.nn.Linear(3, 2)
+    checkpoint_path = tmp_path / "source.ckpt"
+    torch.save(
+        {
+            "state_dict": {
+                f"discriminator.{key}": value
+                for key, value in source.state_dict().items()
+            },
+            "global_step": 100_000,
+        },
+        checkpoint_path,
+    )
+    cfg = _alignment_checkpoint_cfg(checkpoint_path)
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    alignment_cfg.enabled = False
+    alignment_cfg.measure_cosine_similarity = True
+    model = ReferenceModelStub(target)
+
+    resume_checkpoint = _get_checkpoint(cfg, tmp_path, model=model)
+
+    assert resume_checkpoint is None
+    assert torch.equal(model.discriminator.weight, source.weight)
+    assert torch.equal(model.pretrained_reference.weight, source.weight)
 
 
 def test_pretrained_alignment_rejects_untrained_source_checkpoint(tmp_path):
@@ -345,6 +378,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert cfg.train.modality_gradients.stop_modalities == []
     alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
     assert alignment_cfg.enabled is False
+    assert alignment_cfg.measure_cosine_similarity is False
     assert alignment_cfg.modalities == []
     assert alignment_cfg.weight == pytest.approx(1.0)
     assert cfg.train.resume.model_weights_only is False
@@ -1075,6 +1109,7 @@ def test_pretrained_combined_ablation_loads_only_model_weights():
     assert cfg.train.modality_gradients.stop_modalities == ["flair", "t1", "t2"]
     alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
     assert alignment_cfg.enabled is True
+    assert alignment_cfg.measure_cosine_similarity is False
     assert alignment_cfg.modalities == [
         "flair",
         "t1",
@@ -1090,6 +1125,34 @@ def test_pretrained_combined_ablation_loads_only_model_weights():
         "0_20260820_233456_fullyconv_siglip_100k/"
         "checkpoints/last-100000.ckpt"
     )
+
+
+@pytest.mark.parametrize(
+    ("ablation", "alignment_enabled"),
+    [
+        ("dim128_mixed_mri_us_100k_full_backprop_with_aux", True),
+        ("dim128_mixed_mri_us_100k_stopped_backprop_no_aux", False),
+    ],
+)
+def test_anchored_ablations_measure_cosine_without_changing_auxiliary_loss(
+    ablation,
+    alignment_enabled,
+):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/anchored_training={ablation}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+
+    alignment_cfg = cfg.train.aux_loss.pretrained_embedding_alignment
+    assert alignment_cfg.enabled is alignment_enabled
+    assert alignment_cfg.measure_cosine_similarity is True
+    assert alignment_cfg.modalities == ["c1", "c2", "flair", "t1", "t2"]
 
 
 def _make_named_stateful_loader(dataset_name, length):
