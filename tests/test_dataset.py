@@ -760,6 +760,7 @@ def _minimal_cfg(scipy_lazy: bool):
         "crop_foreground": {
             "enabled": False,
             "margin": 0,
+            "mode": "per_variant",
         },
     }
     cfg.data.data_pipeline = cfg.data.processing
@@ -920,6 +921,7 @@ def test_pre_cache_normalizes_before_foreground_crop(tmp_path, monkeypatch):
                     "crop_foreground": {
                         "enabled": True,
                         "margin": 0,
+                        "mode": "per_variant",
                     },
                 },
                 "categories": [
@@ -1046,6 +1048,7 @@ def test_km_ds_uses_base_foreground_cache_and_drops_segmentation(tmp_path, monke
                     "crop_foreground": {
                         "enabled": True,
                         "margin": 0,
+                        "mode": "per_variant",
                     },
                 },
                 "categories": [
@@ -1205,7 +1208,7 @@ def test_sampling_geometry_is_derived_without_header_metadata(tmp_path):
             "limit_samples": {"train": None},
             "preprocessing": {
                 "foreground_mask": {"source_key": "c2"},
-                "crop_foreground": {"enabled": False},
+                "crop_foreground": {"enabled": False, "mode": "per_variant"},
             },
         }
     )
@@ -1291,7 +1294,7 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
             "limit_samples": {"train": None},
             "preprocessing": {
                 "foreground_mask": {"source_key": "us"},
-                "crop_foreground": {"enabled": False},
+                "crop_foreground": {"enabled": False, "mode": "per_variant"},
             },
         }
     )
@@ -1310,6 +1313,125 @@ def test_sampling_geometries_keep_each_logical_sample_variant(tmp_path):
         match="cross_variant sampling requires identical variant geometry",
     ):
         get_sampling_geometries(cfg, seed=0, split="train")
+
+
+def test_variant_intersection_crop_uses_one_registered_foreground_box(tmp_path):
+    affine_a = np.eye(4)
+    affine_b = np.eye(4)
+    affine_b[:3, 3] = [-1.0, 1.0, 0.0]
+    shape_a = (10, 12, 14)
+    shape_b = (12, 11, 13)
+    flair_a = np.ones(shape_a, dtype=np.float32)
+    flair_b = np.ones(shape_b, dtype=np.float32)
+    us_a = np.zeros(shape_a, dtype=np.float32)
+    us_b = np.zeros(shape_b, dtype=np.float32)
+    us_a[1:9, 2:10, 3:12] = 1.0
+    us_b[3:11, 1:9, 2:10] = 1.0
+    for name, array, affine in (
+        ("a_flair", flair_a, affine_a),
+        ("a_us", us_a, affine_a),
+        ("b_flair", flair_b, affine_b),
+        ("b_us", us_b, affine_b),
+    ):
+        nib.save(nib.Nifti1Image(array, affine), tmp_path / f"{name}.nii.gz")
+
+    metadata_path = tmp_path / "metadata.json"
+    metadata_path.write_text(
+        json.dumps(
+            {
+                "categories": {
+                    "default": {
+                        "splits": {
+                            "train": {
+                                "samples": [
+                                    {
+                                        "id": 0,
+                                        "orig_id": "sample",
+                                        "category": "default",
+                                        "variant": "a",
+                                        "modality_relfiles": {
+                                            "flair": "a_flair.nii.gz",
+                                            "us": "a_us.nii.gz",
+                                        },
+                                    },
+                                    {
+                                        "id": 0,
+                                        "orig_id": "sample",
+                                        "category": "default",
+                                        "variant": "b",
+                                        "modality_relfiles": {
+                                            "flair": "b_flair.nii.gz",
+                                            "us": "b_us.nii.gz",
+                                        },
+                                    },
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )
+    cfg = OmegaConf.create(
+        {
+            "root_dir": str(tmp_path),
+            "cache": {"dir": str(tmp_path / "cache")},
+            "backend": {"scipy_lazy": False, "resolve_io": "full"},
+            "metadata": {
+                "file": str(metadata_path),
+                "generate": False,
+                "force_overwrite": False,
+            },
+            "categories": [{"name": "default", "enabled": True}],
+            "modalities": [
+                {"name": "flair", "mask_format": "none"},
+                {"name": "us", "mask_format": "none"},
+            ],
+            "modality_sampling": {
+                "cross_variant_probability": 1.0,
+                "single_variant": {"c1": ["flair"], "c2": ["us"]},
+                "cross_variant": {"c1": ["us"], "c2": ["us"]},
+            },
+            "sample_variants": {
+                "enabled": True,
+                "required_modalities": [],
+            },
+            "limit_samples": {"train": None},
+            "preprocessing": {
+                "foreground_mask": {
+                    "source_key": "us",
+                    "apply_to_images": False,
+                },
+                "crop_foreground": {
+                    "enabled": True,
+                    "margin": 0,
+                    "mode": "variant_intersection",
+                },
+            },
+        }
+    )
+
+    geometries = get_sampling_geometries(cfg, seed=0, split="train")
+    dataset, _ = get_persistent_dataset(
+        cfg,
+        seed=0,
+        split="train",
+        resample_each_access=False,
+    )
+    sample = dataset.get_variant(index=0, variant_index=0)
+    expected_affine = np.eye(4)
+    expected_affine[:3, 3] = [2.0, 2.0, 3.0]
+
+    assert [geometry["spatial_size"] for geometry in geometries[0]] == [
+        [7, 8, 7],
+        [7, 8, 7],
+    ]
+    np.testing.assert_allclose(geometries[0][0]["affine"], expected_affine)
+    np.testing.assert_allclose(geometries[0][1]["affine"], expected_affine)
+    assert list(sample["c1"].shape[1:]) == [7, 8, 7]
+    assert list(sample["c2"].shape[1:]) == [7, 8, 7]
+    np.testing.assert_allclose(sample["c1"].affine.numpy(), expected_affine)
+    np.testing.assert_allclose(sample["c2"].affine.numpy(), expected_affine)
 
 
 def test_cropped_sampling_geometry_matches_pre_cache_dataset(tmp_path):
@@ -1371,7 +1493,11 @@ def test_cropped_sampling_geometry_matches_pre_cache_dataset(tmp_path):
                     "source_key": "us",
                     "apply_to_images": False,
                 },
-                "crop_foreground": {"enabled": True, "margin": 0},
+                "crop_foreground": {
+                    "enabled": True,
+                    "margin": 0,
+                    "mode": "per_variant",
+                },
             },
         }
     )

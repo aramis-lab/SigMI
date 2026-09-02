@@ -31,9 +31,9 @@ preprocessing:
   foreground_mask:
     source_key: us_0p3
   crop_foreground:
-    # per-variant US foreground boxes differ, so retain the shared native grid
-    enabled: false
+    enabled: true
     margin: 0
+    mode: variant_intersection
 
 # out
 metadata:

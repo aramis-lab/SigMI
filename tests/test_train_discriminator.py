@@ -870,7 +870,11 @@ def test_synthetic_us_us_config_exposes_cross_variant_sampling():
         "ds/synthetic_us/synthetic_us_us_85-5-10.json"
     )
     assert data_cfg.cache.dir.endswith("/cache/synthetic_us_us")
-    assert data_cfg.preprocessing.crop_foreground.enabled is False
+    assert data_cfg.preprocessing.crop_foreground.enabled is True
+    assert data_cfg.preprocessing.crop_foreground.margin == 0
+    assert (
+        data_cfg.preprocessing.crop_foreground.mode == "variant_intersection"
+    )
     assert re.fullmatch(
         data_cfg.sample_regex_pattern,
         "UPENN-GBM-00001_11/data_mri/"

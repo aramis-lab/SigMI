@@ -20,6 +20,8 @@ from monai_npy.dataset import MemmappedPersistentDataset
 
 
 Split = Literal["train", "val", "test"]
+_VARIANT_CROP_START_KEY = "variant_crop_start"
+_VARIANT_CROP_END_KEY = "variant_crop_end"
 
 
 def _regex_text(sample_file, root, regex_target):
@@ -77,6 +79,19 @@ def _sampling_geometry(image):
     return {
         "spatial_size": [int(value) for value in image.shape],
         "affine": np.asarray(image.affine, dtype=np.float64).tolist(),
+    }
+
+
+def _coordinate_crop_geometry(image_path, crop_start, crop_end):
+    """derive geometry for one fixed coordinate crop without loading voxels."""
+    image = nib.as_closest_canonical(nib.load(image_path))
+    crop_start = np.asarray(crop_start, dtype=int)
+    crop_end = np.asarray(crop_end, dtype=int)
+    affine = np.asarray(image.affine, dtype=np.float64).copy()
+    affine[:3, 3] = (affine @ np.append(crop_start, 1.0))[:3]
+    return {
+        "spatial_size": (crop_end - crop_start).tolist(),
+        "affine": affine.tolist(),
     }
 
 
@@ -393,9 +408,28 @@ def get_sampling_geometries(data_cfg, seed, split: Split):
     crop_foreground = data_cfg.preprocessing.crop_foreground.enabled
     foreground_source = data_cfg.preprocessing.foreground_mask.source_key
     modality_configs = {modality.name: modality for modality in data_cfg.modalities}
+    if (
+        crop_foreground
+        and data_cfg.preprocessing.crop_foreground.mode == "variant_intersection"
+    ):
+        _add_variant_intersection_crop_coordinates(
+            rows_by_sample,
+            source_key=foreground_source,
+            crop_margin=data_cfg.preprocessing.crop_foreground.margin,
+            modality_cfg=modality_configs[foreground_source],
+        )
 
     def geometry(row):
         if crop_foreground:
+            if (
+                data_cfg.preprocessing.crop_foreground.mode
+                == "variant_intersection"
+            ):
+                return _coordinate_crop_geometry(
+                    row[foreground_source],
+                    crop_start=row[_VARIANT_CROP_START_KEY],
+                    crop_end=row[_VARIANT_CROP_END_KEY],
+                )
             return _cropped_sampling_geometry(
                 row[foreground_source],
                 source_key=foreground_source,
@@ -482,6 +516,25 @@ class ApplyForegroundMaskd(MapTransform):
         return result
 
 
+class CropFromCoordinatesd(MapTransform):
+    """crop every requested tensor with coordinates stored in the sample."""
+
+    def __init__(self, keys, start_key, end_key, allow_missing_keys=False):
+        super().__init__(keys, allow_missing_keys=allow_missing_keys)
+        self.start_key = start_key
+        self.end_key = end_key
+
+    def __call__(self, data):
+        result = dict(data)
+        crop = mT.SpatialCrop(
+            roi_start=result[self.start_key],
+            roi_end=result[self.end_key],
+        )
+        for key in self.key_iterator(result):
+            result[key] = crop(result[key])
+        return result
+
+
 def _foreground_mask_transforms(source_key, modality_cfg):
     """return the configured mask conversion and canonical mask transform."""
     mask_format = modality_cfg.mask_format
@@ -550,14 +603,32 @@ def _pre_cache_transforms(
         )
     transforms.append(mT.ScaleIntensityd(source_modalities, allow_missing_keys=True))
     if preprocessing.crop_foreground.enabled:
-        transforms.append(
-            mT.CropForegroundd(
-                keys=[*source_modalities, "foreground_mask"],
-                source_key="foreground_mask",
-                margin=preprocessing.crop_foreground.margin,
-                allow_missing_keys=True,
+        crop_mode = preprocessing.crop_foreground.mode
+        if crop_mode == "per_variant":
+            transforms.append(
+                mT.CropForegroundd(
+                    keys=[*source_modalities, "foreground_mask"],
+                    source_key="foreground_mask",
+                    margin=preprocessing.crop_foreground.margin,
+                    allow_missing_keys=True,
+                )
             )
-        )
+        elif crop_mode == "variant_intersection":
+            transforms.extend(
+                [
+                    CropFromCoordinatesd(
+                        keys=[*source_modalities, "foreground_mask"],
+                        start_key=_VARIANT_CROP_START_KEY,
+                        end_key=_VARIANT_CROP_END_KEY,
+                        allow_missing_keys=True,
+                    ),
+                    mT.DeleteItemsd(
+                        keys=[_VARIANT_CROP_START_KEY, _VARIANT_CROP_END_KEY]
+                    ),
+                ]
+            )
+        else:
+            raise ValueError(f"Unsupported foreground crop mode: {crop_mode}")
     deleted_keys = []
     if needs_foreground_mask and foreground_source not in source_modalities:
         deleted_keys.append(foreground_source)
@@ -586,6 +657,71 @@ def _cropped_sampling_geometry(
         "spatial_size": [int(value) for value in image.shape[1:]],
         "affine": np.asarray(image.affine, dtype=np.float64).tolist(),
     }
+
+
+def _canonical_foreground(image_path, source_key, modality_cfg):
+    """load one foreground source on its canonical RAS voxel grid."""
+    transforms = [
+        mT.LoadImaged([source_key]),
+        mT.EnsureChannelFirstd([source_key]),
+        mT.EnsureTyped([source_key], track_meta=True),
+        mT.Orientationd([source_key], axcodes="RAS"),
+        *_foreground_mask_transforms(source_key, modality_cfg),
+    ]
+    return mT.Compose(transforms)({source_key: image_path})["foreground_mask"]
+
+
+def _add_variant_intersection_crop_coordinates(
+    rows_by_sample,
+    source_key,
+    crop_margin,
+    modality_cfg,
+):
+    """attach one common physical foreground intersection to every variant."""
+    cropper = mT.CropForeground(margin=crop_margin, allow_smaller=True)
+    for sample_rows in rows_by_sample:
+        assert len(sample_rows) >= 2, (
+            "variant_intersection foreground cropping requires multiple variants"
+        )
+        masks = [
+            _canonical_foreground(row[source_key], source_key, modality_cfg)
+            for row in sample_rows
+        ]
+        assert all(mask.any() for mask in masks), (
+            "variant_intersection foreground cropping requires nonempty masks"
+        )
+        reference_affine = np.asarray(masks[0].affine, dtype=np.float64)
+        offsets = []
+        starts = []
+        ends = []
+        for mask in masks:
+            reference_from_variant = np.linalg.inv(reference_affine) @ np.asarray(
+                mask.affine,
+                dtype=np.float64,
+            )
+            assert np.allclose(reference_from_variant[:3, :3], np.eye(3)), (
+                "variant_intersection foreground cropping requires equal voxel axes "
+                "and spacing"
+            )
+            offset = reference_from_variant[:3, 3]
+            rounded_offset = np.rint(offset).astype(int)
+            assert np.allclose(offset, rounded_offset), (
+                "variant_intersection foreground cropping requires integer-aligned "
+                "voxel grids"
+            )
+            start, end = cropper.compute_bounding_box(mask)
+            offsets.append(rounded_offset)
+            starts.append(np.asarray(start, dtype=int) + rounded_offset)
+            ends.append(np.asarray(end, dtype=int) + rounded_offset)
+
+        shared_start = np.max(np.stack(starts), axis=0)
+        shared_end = np.min(np.stack(ends), axis=0)
+        assert np.all(shared_start < shared_end), (
+            "variant foreground boxes do not have a common physical intersection"
+        )
+        for row, offset in zip(sample_rows, offsets, strict=True):
+            row[_VARIANT_CROP_START_KEY] = (shared_start - offset).tolist()
+            row[_VARIANT_CROP_END_KEY] = (shared_end - offset).tolist()
 
 
 def _get_modality_sampling_dataset(
@@ -618,6 +754,16 @@ def _get_modality_sampling_dataset(
         split,
         modality_sampling,
     )
+    if (
+        preprocessing.crop_foreground.enabled
+        and preprocessing.crop_foreground.mode == "variant_intersection"
+    ):
+        _add_variant_intersection_crop_coordinates(
+            rows_by_sample,
+            source_key=foreground_source,
+            crop_margin=preprocessing.crop_foreground.margin,
+            modality_cfg=modality_configs[foreground_source],
+        )
     variant_rows = []
     sample_variants = []
     for sample_rows in rows_by_sample:
@@ -636,6 +782,14 @@ def _get_modality_sampling_dataset(
             }
             if needs_foreground_mask:
                 variant_row[foreground_source] = row[foreground_source]
+            if (
+                preprocessing.crop_foreground.enabled
+                and preprocessing.crop_foreground.mode == "variant_intersection"
+            ):
+                variant_row[_VARIANT_CROP_START_KEY] = row[
+                    _VARIANT_CROP_START_KEY
+                ]
+                variant_row[_VARIANT_CROP_END_KEY] = row[_VARIANT_CROP_END_KEY]
             variant_row.update(
                 {
                     key: row[key]
