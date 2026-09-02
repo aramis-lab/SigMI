@@ -1,0 +1,21 @@
+# @package _global_
+
+defaults:
+  - /ablations/registration_hpo: curious2018_multires_svf_deepmi
+  - _self_
+
+eval:
+  split: test
+  registration:
+    dataset:
+      split: test
+    visualization:
+      max_samples: 5
+    metric:
+      stride: 6
+    solver:
+      regularization_base_weight: 4259.485005062104
+      affine:
+        transformation_learning_rate: 0.0010377580727161508
+      base_dense_learning_rate: 0.0010228650690492407
+      use_masks: false

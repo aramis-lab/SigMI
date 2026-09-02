@@ -206,9 +206,6 @@ class DiscriminatorTrainer(L.LightningModule):
                 "pretrained embedding alignment requires weights-only "
                 "initialization from a trained SigLIP checkpoint"
             )
-            assert set(alignment_modalities) <= set(stop_modalities), (
-                "aligned modalities must also stop SigLIP embedding gradients"
-            )
 
     @property
     def pi_train(self):

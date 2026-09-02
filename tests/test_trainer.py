@@ -303,9 +303,9 @@ def test_embedding_alignment_is_cosine_distance():
     )
 
 
-def test_pretrained_alignment_selects_only_configured_modalities():
+def test_pretrained_alignment_selects_modalities_with_siglip_backpropagation():
     cfg = _trainer_cfg()
-    cfg.train.modality_gradients.stop_modalities = ["flair", "t1", "t2"]
+    cfg.train.modality_gradients.stop_modalities = []
     cfg.train.aux_loss.pretrained_embedding_alignment.enabled = True
     cfg.train.aux_loss.pretrained_embedding_alignment.modalities = [
         "flair",

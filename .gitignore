@@ -28,6 +28,7 @@ tmp_figures/
 tmp/
 registration_synthetic_old/
 third_party/
+tools/
 
 # ============== gitignore.io python template
 

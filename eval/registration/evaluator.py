@@ -15,6 +15,7 @@ from eval.registration.evaluations import (
 from eval.registration.exports import export_registration_solution
 from eval.metrics.factory import build_metric
 from eval.registration.solvers.factory import build_solver
+from eval.registration.slicer_export import export_slicer_project
 from eval.registration.visualization import (
     save_loss_curve,
     save_registration_slice,
@@ -298,6 +299,17 @@ def _run_registration_eval(
                 solver_name=solver.name,
                 history=history,
                 debug_warped=debug_warped,
+            )
+            export_slicer_project(
+                visualization_dir=visualization_dir,
+                sample=sample,
+                solution=solution,
+                history=history,
+                debug_warped=debug_warped,
+                debug_metrics=debug_metrics,
+                final_metrics=row,
+                evaluation_format=registration_cfg.evaluation.format,
+                slicer_cfg=registration_cfg.visualization.slicer,
             )
             save_loss_curve(
                 visualization_dir / "loss_perf_curve.png",

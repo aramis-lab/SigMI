@@ -1,0 +1,22 @@
+# @package _global_
+
+defaults:
+  - /ablations/registration_hpo: curious2018_convex_adam_deepmi
+  - _self_
+
+eval:
+  split: test
+  registration:
+    dataset:
+      split: test
+    visualization:
+      max_samples: 5
+    metric:
+      stride: 4
+    solver:
+      adam_grid_spacing: 1
+      lambda_weight: 0.2074286818300788
+      grid_spacing: 2
+      displacement_half_width: 2
+      learning_rate: 2.594673438309499
+      use_masks: false

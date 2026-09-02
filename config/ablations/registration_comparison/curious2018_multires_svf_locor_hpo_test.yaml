@@ -1,0 +1,25 @@
+# @package _global_
+
+defaults:
+  - /ablations/registration_hpo: curious2018_multires_svf_locor
+  - _self_
+
+eval:
+  split: test
+  registration:
+    dataset:
+      split: test
+    visualization:
+      max_samples: 5
+    metric:
+      feature_extractor:
+        learning_rate: 0.03261905100826301
+        n_features: 3
+      local_least_squares:
+        window_std: 0.7986660871178768
+    solver:
+      regularization_base_weight: 0.100032230964627
+      affine:
+        transformation_learning_rate: 0.001509444933280558
+      base_dense_learning_rate: 0.0010047573152756938
+      use_masks: true

@@ -9,6 +9,39 @@ artifact_dir: registration_eval
 visualization:
   max_samples: 5
   step_indices: ${eval.registration.solver.visualization_step_indices}
+  slicer:
+    enabled: true
+    package_project: true
+    application_path: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/tools/slicer-5.12.3/Slicer-5.12.3-linux-amd64/Slicer
+    xvfb_path: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/tools/xvfb/.pixi/envs/default/bin/Xvfb
+    xkb_config_root: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/tools/xvfb/.pixi/envs/default/share/X11/xkb
+    required_version: 5.12.3
+    project_filename: registration_review.mrb
+    keep_staging: false
+    foreground_opacity: 0.45
+    moving_slice_color_node: WarmShade1
+    fixed_crop_margin_mm: 10.0
+    segmentation_opacity_3d: 0.3
+    landmark_glyph_type: Cross2D
+    landmark_glyph_scale_mm: 1.0
+    landmark_label_scale: 0.0
+    landmark_occluded_opacity: 1.0
+    connector_radius_mm: 0.8
+    tre_color_range_mm: 10.0
+    connector_overlay:
+      enabled: true
+      color: [1.0, 1.0, 0.0]
+      line_diameter_mm: 0.7
+      opacity: 1.0
+      occluded_opacity: 1.0
+    camera_dolly: 1.6
+    volume_rendering:
+      enabled: true
+      fixed_preset: MR-T2-Brain
+      moving_preset: US-Fetal
+      fixed_visible: true
+      moving_visible: true
+      opacity_scale: 2.0
 
 dataset:
   synthesize_moving_image: ${eval.registration.data.registration_integration.synthesize_moving_image}
