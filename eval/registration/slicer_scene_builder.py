@@ -520,4 +520,4 @@ def build_scene(manifest_path, output_path):
 
 
 build_scene(sys.argv[-2], sys.argv[-1])
-slicer.app.quit()
+sys.exit(0)
