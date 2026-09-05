@@ -17,7 +17,7 @@ dev.ipynb
 .tmp/
 
 outputs/
-outputs_multirun/
+outputs_multirun*/
 ds/
 out/
 slurm_logs/

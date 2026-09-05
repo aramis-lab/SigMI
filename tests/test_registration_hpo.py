@@ -275,12 +275,12 @@ def test_curious2018_registration_hpo_profiles_compose(
         (
             "curious2018_multires_svf_locor_hpo_test",
             "rigid",
-            0.001509444933280558,
+            0.0010038965353484557,
         ),
         (
             "curious2018_multires_svf_deepmi_bs32_hpo_test",
             "rigid",
-            0.0010377580727161508,
+            0.001000098769038046,
         ),
         (
             "curious2018_slicer_demo",

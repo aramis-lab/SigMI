@@ -7,9 +7,12 @@ from composable_mapping import (
     CubicSplineSampler,
     DataFormat,
     GridComposableMapping,
+    LimitDirection,
     LinearInterpolator,
     OriginalFOV,
+    OriginalShape,
     clear_sampling_cache,
+    estimate_coordinate_mapping_spatial_derivatives,
     samplable_volume,
     sampling_cache,
 )
@@ -49,7 +52,6 @@ from eval.registration.locor_upstream.transformation_modules import (
     AffineTransformationParameters,
     SplineParameters,
 )
-from third_party.locor_remind2reg_submission_code.diffusion import Diffusion
 
 
 _TRANSFORMATION_TYPES = {
@@ -57,9 +59,47 @@ _TRANSFORMATION_TYPES = {
     "rigid": AffineTransformationTypeDefinition.rigid,
 }
 
+
+def _diffusion_regularization(mapping):
+    """calculate diffusion loss"""
+    n_dims = len(mapping.coordinate_system.spatial_shape)
+    loss = torch.zeros(
+        1,
+        device=mapping.coordinate_system.device,
+        dtype=mapping.coordinate_system.dtype,
+    )
+    for spatial_dim in range(n_dims):
+        dim_gradients = estimate_coordinate_mapping_spatial_derivatives(
+            mapping,
+            spatial_dim=spatial_dim,
+            target=mapping.coordinate_system.reformat(
+                spatial_shape=[
+                    OriginalShape() - 1 if dim == spatial_dim else OriginalShape()
+                    for dim in range(n_dims)
+                ]
+            ),
+            sampler=LinearInterpolator(
+                limit_direction=LimitDirection.left(),
+                mask_extrapolated_regions=False,
+            ),
+        ).generate_values()
+        constant_dim_subtraction = torch.zeros(
+            n_dims,
+            dtype=dim_gradients.dtype,
+            device=dim_gradients.device,
+        )
+        constant_dim_subtraction[spatial_dim] = 1.0
+        constant_dim_subtraction = constant_dim_subtraction.view(
+            -1, *(1,) * n_dims
+        )
+        dim_gradients = dim_gradients - constant_dim_subtraction
+        loss = loss + dim_gradients.square().mean()
+    return (loss / n_dims).mean()
+
+
 _REGULARIZATION_LOSSES = {
-    "bending_energy": BendingEnergy,
-    "diffusion": Diffusion,
+    "bending_energy": BendingEnergy(),
+    "diffusion": _diffusion_regularization,
 }
 
 
@@ -663,7 +703,7 @@ def _register_dense(
     )
     regularization_loss = _REGULARIZATION_LOSSES[
         str(solver_cfg.regularization.loss)
-    ]()
+    ]
     n_scalings_and_squarings = int(solver_cfg.n_scalings_and_squarings)
     debug_initial_deformation = next(
         (

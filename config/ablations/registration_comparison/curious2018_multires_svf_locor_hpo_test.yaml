@@ -13,13 +13,13 @@ eval:
       max_samples: 5
     metric:
       feature_extractor:
-        learning_rate: 0.03261905100826301
-        n_features: 3
+        learning_rate: 0.09649962908450516
+        n_features: 5
       local_least_squares:
-        window_std: 0.7986660871178768
+        window_std: 3.184906038161631
     solver:
-      regularization_base_weight: 0.100032230964627
+      regularization_base_weight: 3863.7657696335377
       initial:
-        transformation_learning_rate: 0.001509444933280558
-      base_dense_learning_rate: 0.0010047573152756938
+        transformation_learning_rate: 0.0010038965353484557
+      base_dense_learning_rate: 0.08164510062388322
       use_masks: true

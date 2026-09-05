@@ -12,10 +12,10 @@ eval:
     visualization:
       max_samples: 5
     metric:
-      stride: 6
+      stride: 8
     solver:
-      regularization_base_weight: 4259.485005062104
+      regularization_base_weight: 429.912240119224
       initial:
-        transformation_learning_rate: 0.0010377580727161508
-      base_dense_learning_rate: 0.0010228650690492407
+        transformation_learning_rate: 0.001000098769038046
+      base_dense_learning_rate: 0.0014040168080572508
       use_masks: false
