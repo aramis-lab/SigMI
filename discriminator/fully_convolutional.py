@@ -22,15 +22,16 @@ def p_joint(pmi, pi_test):
 class _ValidResNetBlock3D(nn.Module):
     """apply a basic residual block with two valid convolutions.
 
-    each convolution grows the receptive field by one voxel per side, so the skip is cropped.
+    the skip is center-cropped to match the spatial support of both convolutions.
     """
 
-    def __init__(self, in_channels, out_channels):
+    def __init__(self, in_channels, out_channels, kernel_sizes):
         super().__init__()
+        self.crop_radius = sum(kernel - 1 for kernel in kernel_sizes) // 2
         self.conv1 = nn.Conv3d(
             in_channels,
             out_channels,
-            kernel_size=3,
+            kernel_size=kernel_sizes[0],
             stride=1,
             padding=0,
             bias=False,
@@ -38,7 +39,7 @@ class _ValidResNetBlock3D(nn.Module):
         self.conv2 = nn.Conv3d(
             out_channels,
             out_channels,
-            kernel_size=3,
+            kernel_size=kernel_sizes[1],
             stride=1,
             padding=0,
             bias=False,
@@ -55,7 +56,8 @@ class _ValidResNetBlock3D(nn.Module):
         self.activation = nn.ReLU(inplace=True)
 
     def forward(self, volumes, output_stride=1):
-        residual = volumes[..., 2:-2, 2:-2, 2:-2]
+        radius = self.crop_radius
+        residual = volumes[..., radius:-radius, radius:-radius, radius:-radius]
         residual = residual[
             ...,
             ::output_stride,
@@ -79,9 +81,7 @@ def _stage_channels(embedding_dim):
 
 
 class FullyConvolutional3DSigLIP(nn.Module):
-    """encode every valid 33-cubed window with one shared 3d ResNet."""
-
-    receptive_field = 33
+    """encode independent local windows with a shared valid-convolution 3d ResNet."""
 
     def __init__(
         self,
@@ -91,6 +91,9 @@ class FullyConvolutional3DSigLIP(nn.Module):
         siglip_temp_learnable,
         siglip_bias_init,
         siglip_bias_learnable,
+        blocks_per_stage=2,
+        stage_channels=None,
+        kernel_sizes=(3, 3),
     ):
         super().__init__()
         assert embedding_dim >= 1, "embedding_dim must be positive"
@@ -98,17 +101,35 @@ class FullyConvolutional3DSigLIP(nn.Module):
         assert siglip_temp_init > 0.0, "siglip_temp.init must be positive"
 
         self.embedding_dim = embedding_dim
-        self.stage_channels = _stage_channels(embedding_dim)
+        assert isinstance(blocks_per_stage, int) and blocks_per_stage >= 1
+        self.blocks_per_stage = blocks_per_stage
+        self.kernel_sizes = tuple(kernel_sizes)
+        assert len(self.kernel_sizes) == 2
+        assert all(isinstance(k, int) and k >= 1 and k % 2 == 1 for k in self.kernel_sizes)
+        assert sum(self.kernel_sizes) > 2
+        self.stage_channels = (
+            _stage_channels(embedding_dim)
+            if stage_channels is None else tuple(stage_channels)
+        )
+        assert len(self.stage_channels) == 4
+        assert all(isinstance(width, int) and width >= 1 for width in self.stage_channels)
+        self.receptive_field = (
+            1 + sum(k - 1 for k in self.kernel_sizes)
+            * len(self.stage_channels) * blocks_per_stage
+        )
 
         # Spatial normalization would make each embedding depend on voxels outside
-        # its 33-cubed window through the normalization statistics.
+        # its receptive-field window through the normalization statistics.
         stages = []
         in_channels = 1
         for out_channels in self.stage_channels:
             stages.append(
                 nn.Sequential(
-                    _ValidResNetBlock3D(in_channels, out_channels),
-                    _ValidResNetBlock3D(out_channels, out_channels),
+                    _ValidResNetBlock3D(in_channels, out_channels, self.kernel_sizes),
+                    *[
+                        _ValidResNetBlock3D(out_channels, out_channels, self.kernel_sizes)
+                        for _ in range(blocks_per_stage - 1)
+                    ],
                 )
             )
             in_channels = out_channels

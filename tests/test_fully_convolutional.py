@@ -1,4 +1,5 @@
 import math
+from pathlib import Path
 
 import pytest
 import torch
@@ -377,3 +378,67 @@ def test_main_reports_equal_center_embeddings(capsys):
         "stride-4 patch embeddings are equal in different surroundings: True"
         in stdout
     )
+
+
+@pytest.mark.parametrize(
+    'kernels,receptive_field,widths,parameter_count',
+    [
+        ([3, 1], 17, [24, 48, 95, 190], 2082603),
+        ([3, 3], 33, [16, 32, 64, 128], 2080578),
+        ([5, 5], 65, [7, 15, 30, 60], 2095672),
+    ],
+)
+def test_receptive_field_variants(kernels, receptive_field, widths, parameter_count):
+    torch.set_num_threads(1)
+    cfg = OmegaConf.load(
+        Path(__file__).resolve().parents[1]
+        / f"config/discriminator/fully_convolutional_rf{receptive_field}.yaml"
+    )
+    assert cfg.embedding_dim == 128
+    assert cfg.blocks_per_stage == 2
+    assert list(cfg.kernel_sizes) == kernels
+    assert list(cfg.stage_channels) == widths
+    model = FullyConvolutional3DSigLIP(
+        embedding_dim=128,
+        n_negatives_per_positive=31,
+        siglip_temp_init=10.0,
+        siglip_temp_learnable=True,
+        siglip_bias_init=-math.log(31.0),
+        siglip_bias_learnable=True,
+        blocks_per_stage=2,
+        kernel_sizes=kernels,
+        stage_channels=widths,
+    )
+    assert sum(p.numel() for p in model.parameters()) == parameter_count
+    assert abs(parameter_count / 2080578 - 1) < 0.01
+    assert model.receptive_field == receptive_field
+    assert sum(len(stage) for stage in model.residual_stages) == 8
+    assert all(
+        [block.conv1.kernel_size[0], block.conv2.kernel_size[0]] == kernels
+        for stage in model.residual_stages for block in stage
+    )
+
+    # use narrow channels to check the same spatial graph cheaply on CPU.
+    model = FullyConvolutional3DSigLIP(
+        embedding_dim=2,
+        n_negatives_per_positive=31,
+        siglip_temp_init=10.0,
+        siglip_temp_learnable=True,
+        siglip_bias_init=-math.log(31.0),
+        siglip_bias_learnable=True,
+        blocks_per_stage=2,
+        kernel_sizes=kernels,
+        stage_channels=[1, 1, 1, 1],
+    ).double().eval()
+    _make_all_convolution_paths_positive(model)
+    shape = (receptive_field + 2, receptive_field + 3, receptive_field + 4)
+    volume = torch.ones(1, 1, *shape, dtype=torch.float64, requires_grad=True)
+    dense = model.encode(volume)
+    strided = model.encode(volume, stride=2)
+    torch.testing.assert_close(strided, dense[..., ::2, ::2, ::2])
+    crop = volume[..., 2:2 + receptive_field, 2:2 + receptive_field, 2:2 + receptive_field]
+    torch.testing.assert_close(strided[..., 1:2, 1:2, 1:2], model.encode(crop))
+    strided[0, 0, 1, 1, 1].backward()
+    support = torch.zeros_like(volume, dtype=torch.bool)
+    support[..., 2:2 + receptive_field, 2:2 + receptive_field, 2:2 + receptive_field] = True
+    assert torch.equal(volume.grad != 0, support)

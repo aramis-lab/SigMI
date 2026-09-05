@@ -1,4 +1,7 @@
 embedding_dim: 128
+blocks_per_stage: 2
+kernel_sizes: [3, 3]
+stage_channels: ${oc.eval:"[max(1, ${discriminator.embedding_dim} // d) for d in (8, 4, 2, 1)]"}
 
 siglip_temp:
   init: 10.0
