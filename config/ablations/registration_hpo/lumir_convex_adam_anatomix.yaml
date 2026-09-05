@@ -22,9 +22,6 @@ eval:
       split: val
       n_samples: null
       sample_ids: null
-    metric:
-      # The published [-450,450] clip is CT-specific and has no meaning for LuMIR MRI.
-      fixed_clip: null
     solver:
       use_masks: false
     visualization:

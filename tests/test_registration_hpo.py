@@ -185,8 +185,6 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         assert cfg.eval.registration.data.name == "lumir"
         assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
         assert cfg.eval.registration.solver.use_masks is False
-        if metric == "anatomix":
-            assert cfg.eval.registration.metric.fixed_clip is None
     else:
         assert cfg.eval.registration.data.name == (
             "learn2reg-abdomen-mrct-2021"
@@ -194,11 +192,6 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         assert hpo_cfg.objective.metric == (
             "learn2reg_abdomen_mrct_dice_mean"
         )
-        if metric == "anatomix":
-            assert list(cfg.eval.registration.metric.fixed_clip) == [
-                -450.0,
-                450.0,
-            ]
 
 
 @pytest.mark.parametrize(

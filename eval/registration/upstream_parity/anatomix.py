@@ -34,8 +34,6 @@ def _metric_cfg(checkpoint_path):
         {
             "name": "anatomix",
             "checkpoint_path": str(checkpoint_path),
-            "fixed_clip": [-450.0, 450.0],
-            "moving_clip": None,
             "feature_scale": 0.1,
             "loss_scale": 12.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
@@ -193,8 +191,8 @@ def _run_upstream(modules, checkpoint_path, fixed, moving, n_iterations):
         fixed.numpy(),
         moving.numpy(),
         model,
-        -450.0,
-        450.0,
+        None,
+        None,
         None,
         None,
     )

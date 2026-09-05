@@ -106,8 +106,7 @@ The remaining metrics deliberately add no metric dimensions:
 - **Anatomix:** fixed published feature scale `0.1`, MIND radius/dilation `1/2`,
   loss scale `12`, network architecture, and `128^3` sliding-window extraction
   with overlap `0.8`. Upstream Anatomix searches solver parameters, not these
-  feature settings. The published CT clip `[-450,450]` is retained for abdomen
-  and disabled for MRI-only LuMIR.
+  feature settings. All datasets use min-max normalization without intensity clipping.
 - **MIND-SSC:** fixed loss scale and local-cost aggregation. The generic profile
   uses radius/dilation `1/2`; CuRIOUS2018 inherits ReMIND's `3/3`. Neither
   upstream LoCoR's MIND ablation nor Anatomix searches these descriptor settings.

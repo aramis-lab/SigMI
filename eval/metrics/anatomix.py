@@ -16,16 +16,7 @@ from eval.metrics.spatial_feature_ssd import (
     spatial_feature_ssd_cost_volume,
     validate_spatial_feature_ssd_config,
 )
-from eval.metrics.utils import fill_masked_image
-
-
-def _minmax(image, clip):
-    if clip is not None:
-        image = image.clamp(float(clip[0]), float(clip[1]))
-    image_min = image.amin()
-    image_max = image.amax()
-    assert image_max > image_min, "anatomix inputs must be non-constant"
-    return (image - image_min) / (image_max - image_min)
+from eval.metrics.utils import fill_masked_image, minmax_normalize_values
 
 
 class AnatomixMetric(Metric):
@@ -39,7 +30,6 @@ class AnatomixMetric(Metric):
     channel_mode = "all"
 
     def __init__(self, metric_cfg):
-        self.metric_cfg = metric_cfg
         self.radius = int(metric_cfg.mind.radius)
         self.dilation = int(metric_cfg.mind.dilation)
         self.include_mind = bool(metric_cfg.mind.enabled)
@@ -95,14 +85,7 @@ class AnatomixMetric(Metric):
         values = values[:, :1].float()
         self.model.to(device=values.device)
         assert role in ("fixed", "moving")
-        clip = (
-            self.metric_cfg.fixed_clip
-            if role == "fixed"
-            else self.metric_cfg.moving_clip
-        )
-        if clip is not None:
-            clip = tuple(float(value) for value in clip)
-        network_input = _minmax(values, clip)
+        network_input = minmax_normalize_values(values)
         with torch.no_grad():
             network_features = sliding_window_inference(
                 network_input,

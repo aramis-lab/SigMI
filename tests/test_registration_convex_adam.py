@@ -15,7 +15,7 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
     coupled_convex,
     inverse_consistency,
 )
-from eval.metrics.anatomix import AnatomixMetric, _minmax
+from eval.metrics.anatomix import AnatomixMetric
 from eval.metrics.deepmi import DeepMIMetric
 from eval.metrics.deepmi_structural_rep import DeepMIStructuralRepMetric
 from eval.metrics.factory import build_metric
@@ -1010,8 +1010,6 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
         {
             "name": "anatomix",
             "checkpoint_path": str(checkpoint),
-            "fixed_clip": [-0.5, 0.5],
-            "moving_clip": None,
             "feature_scale": 0.1,
             "loss_scale": 12.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
@@ -1042,14 +1040,14 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
             },
         }
     )
-    image = torch.linspace(-1.0, 1.0, 32**3).reshape(1, 1, 32, 32, 32)
+    image = torch.linspace(-900.0, 900.0, 32**3).reshape(1, 1, 32, 32, 32)
     metric = build_metric(cfg, model=None)
     assert isinstance(metric, AnatomixMetric)
 
     actual = _preprocess(metric, image, role="fixed")
     with torch.no_grad():
         expected_mind = MINDSSC(image, radius=1, dilation=2, device=image.device)
-        expected_network = metric.model(_minmax(image, (-0.5, 0.5)))
+        expected_network = metric.model((image - image.amin()) / (image.amax() - image.amin()))
 
     actual_values = mapping_values(actual)
     assert actual_values.shape == (1, 28, 32, 32, 32)
@@ -1061,9 +1059,7 @@ def test_anatomix_preprocess_reproduces_published_feature_concatenation():
         atol=1e-5,
     )
 
-    # With role-specific clipping disabled, the full Anatomix+ConvexAdam
-    # integration must reproduce identity for an identical pair.
-    cfg.fixed_clip = None
+    # The full Anatomix+ConvexAdam integration preserves an identical pair.
     solution = ConvexAdamSolver(
         registration_cfg=_solver_registration_cfg(n_iterations=1),
         device="cpu",
@@ -1093,8 +1089,6 @@ def test_parameterized_anatomix_metric_reproduces_ants_ours_channels():
         {
             "name": "anatomix",
             "checkpoint_path": str(checkpoint),
-            "fixed_clip": [-0.5, 0.5],
-            "moving_clip": None,
             "feature_scale": 1.0,
             "loss_scale": 1.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
@@ -1125,12 +1119,12 @@ def test_parameterized_anatomix_metric_reproduces_ants_ours_channels():
             },
         }
     )
-    image = torch.linspace(-1.0, 1.0, 32**3).reshape(1, 1, 32, 32, 32)
+    image = torch.linspace(-900.0, 900.0, 32**3).reshape(1, 1, 32, 32, 32)
     metric = AnatomixMetric(cfg)
 
     actual = mapping_values(_preprocess(metric, image, role="fixed"))
     with torch.no_grad():
-        expected = metric.model(_minmax(image, (-0.5, 0.5)))
+        expected = metric.model((image - image.amin()) / (image.amax() - image.amin()))
 
     assert actual.shape == (1, 16, 32, 32, 32)
     torch.testing.assert_close(actual, expected, rtol=1e-4, atol=1e-5)

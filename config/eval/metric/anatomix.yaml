@@ -2,10 +2,6 @@ name: anatomix
 # source: checkpoint path in the cloned upstream Anatomix repository.
 checkpoint_path: ${project_root}/third_party/anatomix/model-weights/anatomix.pth
 
-# source: Anatomix paper Appendix B.4.4 clips CT to [-450, 450] HU;
-# upstream registration leaves MRI clipping disabled by default.
-fixed_clip: [-450.0, 450.0]
-moving_clip: null
 # source: Anatomix paper Appendix B.4.2 and upstream downscale_feat_scalar.
 feature_scale: 0.1
 # source: upstream Anatomix instance_optimization.py multiplies channel-mean SSD by 12.

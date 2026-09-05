@@ -149,12 +149,12 @@ pixi run python -m eval.registration.upstream_parity.convex_adam --case identity
 pixi run python -m eval.registration.upstream_parity.anatomix
 ```
 
-The program uses a clipped CT-like fixed image and a shifted, rescaled moving
+The program uses an unclipped fixed image and a shifted, rescaled moving
 image on a `16 x 16 x 16` output grid. It loads the original model and pinned
 checkpoint independently on both sides and retains upstream's published
 `128 x 128 x 128` MONAI inference window. It compares:
 
-1. min-max/clipped learned network features;
+1. min-max-normalized learned network features;
 2. MIND-SSC channels and the scaled 28-channel concatenated representation;
 3. masked nearest-fill MIND-SSC and masked learned-feature concatenation;
 4. forward and reverse SSD cost volumes and exact argmins;
