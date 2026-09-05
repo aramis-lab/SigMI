@@ -1,10 +1,10 @@
 from monai.losses import GlobalMutualInformationLoss
 import torch
 
-from eval.metrics.intensity import IntensityMetric
+from eval.metrics.intensity import PatchIntensityMetric
 
 
-class MattesMIMetric(IntensityMetric):
+class MattesMIMetric(PatchIntensityMetric):
     """use MONAI's cubic-moving, boxcar-fixed Mattes-style estimator."""
 
     name = "mattes_mi"
@@ -30,3 +30,7 @@ class MattesMIMetric(IntensityMetric):
             assert pred.amax() > pred.amin(), "Mattes MI needs non-constant moving support"
             losses.append(self.upstream(pred, target))
         return torch.stack(losses).mean()
+
+    def patch_losses(self, fixed, moving):
+        # vmap keeps MONAI's intensity extrema separate for every patch.
+        return torch.vmap(self.upstream)(moving[:, None], fixed[:, None])

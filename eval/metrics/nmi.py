@@ -1,10 +1,10 @@
 from monai.losses import GlobalMutualInformationLoss
 import torch
 
-from eval.metrics.intensity import IntensityMetric
+from eval.metrics.intensity import PatchIntensityMetric
 
 
-class NMIMetric(IntensityMetric):
+class NMIMetric(PatchIntensityMetric):
     """apply Studholme's entropy ratio to MONAI's gaussian Parzen histogram.
 
     the histogram estimator is upstream; the normalized reduction is ours.
@@ -36,3 +36,12 @@ class NMIMetric(IntensityMetric):
         entropy_joint = -(joint * joint.clamp_min(self.entropy_epsilon).log()).sum(dim=(1, 2))
         assert (entropy_joint > 0).all(), "NMI needs positive joint entropy"
         return -((entropy_a + entropy_b) / entropy_joint).mean()
+
+    def patch_losses(self, fixed, moving):
+        wa, pa, wb, pb = self.upstream.parzen_windowing(moving, fixed)
+        joint = torch.bmm(wa.transpose(1, 2), wb) / wa.shape[1]
+        entropy_a = -(pa * pa.clamp_min(self.entropy_epsilon).log()).sum((1, 2))
+        entropy_b = -(pb * pb.clamp_min(self.entropy_epsilon).log()).sum((1, 2))
+        entropy_joint = -(joint * joint.clamp_min(self.entropy_epsilon).log()).sum((1, 2))
+        assert (entropy_joint > 0).all()
+        return -(entropy_a + entropy_b) / entropy_joint

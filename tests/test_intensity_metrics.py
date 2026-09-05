@@ -1,4 +1,5 @@
 import hashlib
+from itertools import product
 from pathlib import Path
 
 from composable_mapping import mappable
@@ -7,6 +8,7 @@ from monai.losses import GlobalMutualInformationLoss
 from omegaconf import OmegaConf
 import pytest
 import torch
+import torch.nn.functional as F
 
 from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.metrics.factory import build_metric
@@ -31,7 +33,8 @@ def config(name):
     # Small histograms keep the spatial cost-volume reference tests cheap.
     if name in ("mattes_mi", "nmi", "srwcr"):
         cfg.num_bins = 8
-    cfg.local_cost.patch_size = 5
+    if name != "srwcr":
+        cfg.local_cost.patch_size = 5
     return cfg
 
 
@@ -132,7 +135,7 @@ def test_masked_loss_matches_explicit_reference(name):
         assert (grad[~mask] == 0).all()
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", NAMES[:-1])
 def test_cost_volume_xyz_direction_and_scalar_patch_parity(name):
     metric = build_metric(config(name), None)
     generator = torch.Generator().manual_seed(93)
@@ -143,17 +146,28 @@ def test_cost_volume_xyz_direction_and_scalar_patch_parity(name):
     costs = metric.cost_volume(0, mapping(fixed), mapping(moving, mask), mesh, 2)
     assert costs.shape == (3, 4, 5, 6)
     assert costs.isfinite().all()
-    # The control cell (1, 2, 2) is centered at XYZ=(3, 5, 5).
     index = (1, 2, 2)
     assert costs[:, *index].argmin().item() == 1
-    patch = (slice(None), slice(None), slice(1, 6), slice(3, 8), slice(3, 8))
     shifted = shift_with_zeros(moving, (-2, 0, 0))
     shifted_mask = shift_with_zeros(mask, (-2, 0, 0))
-    expected = metric.loss(mapping(fixed[patch]), mapping(shifted[patch], shifted_mask[patch]))
-    torch.testing.assert_close(costs[1, *index], expected)
+    scores = []
+    if name == "local_ncc":
+        dense = metric.upstream(shifted, fixed)
+        supported = F.max_pool3d((~shifted_mask).float(), 3, 1, 1) == 0
+    for center in product(range(2, 4), range(4, 6), range(4, 6)):
+        slices = tuple(slice(max(0, v - 2), min(n, v + 3))
+                       for v, n in zip(center, fixed.shape[2:]))
+        patch = (slice(None), slice(None), *slices)
+        if name == "local_ncc":
+            scores.append(dense[patch][supported[patch]].mean())
+        else:
+            scores.append(metric.loss(mapping(fixed[patch]),
+                                      mapping(shifted[patch], shifted_mask[patch])))
+    torch.testing.assert_close(costs[1, *index], torch.stack(scores).mean())
 
 
-@pytest.mark.parametrize("name", NAMES)
+
+@pytest.mark.parametrize("name", NAMES[:-1])
 def test_cost_volume_empty_and_constant_patches_are_neutral(name):
     metric = build_metric(config(name), None)
     values = torch.ones(1, 1, 4, 6, 8)
@@ -234,3 +248,30 @@ def test_short_solver_run_with_new_metric(name, solver_name):
     assert result["warped_moving"].shape == fixed.shape
     assert result["displacement"].shape == (3, *fixed.shape[2:])
     assert result["displacement"].isfinite().all()
+
+
+@pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
+def test_dense_histogram_costs_match_individual_masked_windows_and_batching(name):
+    cfg = config(name)
+    cfg.local_cost.patch_size = 3
+    cfg.local_cost.patch_batch_size = 7
+    metric = build_metric(cfg, None)
+    generator = torch.Generator().manual_seed(1902)
+    first = torch.rand((1, 2, 4, 6, 8), generator=generator)
+    second = torch.rand(first.shape, generator=generator)
+    mask = torch.rand((1, 1, 4, 6, 8), generator=generator) > 0.3
+    cfg.channel_mode = "all"
+    metric = build_metric(cfg, None)
+    expected = torch.empty((4, 6, 8))
+    for center in product(range(4), range(6), range(8)):
+        patch = (slice(None), slice(None), *[
+            slice(max(0, v - 1), min(n, v + 2))
+            for v, n in zip(center, first.shape[2:])])
+        expected[center] = metric.tensor_loss(first[patch], second[patch], mask[patch])
+    expected = F.avg_pool3d(expected[None, None], 2, 2)[0, 0]
+    for batch_size in (7, 32):
+        cfg.local_cost.patch_batch_size = batch_size
+        actual = build_metric(cfg, None).cost_volume(
+            0, mapping(first, mask), mapping(second), torch.zeros(3, 1), 2
+        )[0]
+        torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-6)

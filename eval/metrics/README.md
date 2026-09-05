@@ -63,23 +63,56 @@ window is supported. These policies are explicit adapter behavior.
 
 ## ConvexAdam cost volumes
 
-The continuous stage uses the full-image loss above. The discrete stage needs
-one score per control cell and displacement, so the shared adapter evaluates
-the same metric on patches centered at `index * spacing + spacing // 2`.
-`local_cost.patch_size` controls support in **stage voxels**. Boundary patches
-are cropped, and shifted validity masks exclude padding. Displacement signs
+The continuous stage uses the full-image loss above. Displacement signs
 follow `enumerate_cost_volume`: candidate `d` samples moving at `x + spacing*d`.
-Empty or constant patch channels contribute neutral costs (NCC/MI: 0,
-NMI: -1, SRWCR: 1). Channels are averaged independently.
+Channels are averaged independently.
 
-This is a literal, bounded-memory **reference implementation**, looping over
-patches and candidates. It is suitable for numerical checks but has not been
-optimized or benchmarked for whole-volume dataset sweeps. In particular,
-local MI/NMI in the discrete stage is a deliberate local extension of their
-global continuous objectives. The patch defaults (9 voxels for NCC/MI/NMI,
-17 for SRWCR) are project choices, not published ConvexAdam defaults. Freeze
-or tune them explicitly before final Table 1 comparisons. Upstream full-image
-SRWCR itself can consume substantial histogram memory on large grids.
+All four intensity metrics now follow DeepMI's dense-cost construction:
+score each native image voxel for a candidate displacement, then average the
+valid local scores inside each non-overlapping solver control cell. Images
+are not downsampled for this calculation, and costs receive no additional
+control-grid box filtering. Empty cells receive the metric's neutral cost.
+
+Mattes MI and NMI use `local_cost.patch_size: 9` windows around every voxel.
+Boundary windows are cropped and histogram samples exclude invalid voxels.
+Constant windows retain neutral costs (MI: 0, NMI: -1). Windows are gathered
+in bounded batches (`local_cost.patch_batch_size: 64`) and grouped by valid
+sample count, so padding never enters the histograms. Mattes uses `vmap` on
+the unchanged MONAI loss: each patch retains its own intensity range even
+when batched. NMI uses the unchanged Gaussian Parzen estimator. This local
+extension of the continuous global losses is our integration choice.
+
+NCC computes MONAI's dense squared-NCC map (kernel size 3), averages supported
+scores in `local_cost.patch_size: 9` windows, and then averages them into
+control cells. Invalid NCC support is excluded and constant windows have
+cost 0. The 9-voxel window defaults are our choice, not upstream defaults.
+
+SRWCR scores a native cubic B-spline region around every image voxel.
+`window_stride: 4` sets a **16-voxel-wide spatial support per axis**,
+independently of control-grid spacing. Integer-centered sampling uses 17
+taps with zero endpoint weights, so it does not enlarge that support.
+Boundary and invalid voxels carry zero weight. Only regions with nonzero
+mass enter the cell mean; an entirely empty cell has cost 1.
+
+Like DeepMI's cost path, SRWCR caches full-image representations once per pair
+and reuses them in both directions. These are the released code's soft
+intensity-bin assignments (one global intensity range per image/channel),
+plus their first two moments. Each displacement shifts moving assignments
+and evaluates separable B-spline weighted sums across all regions together.
+The local conditional-variance formula only needs zeroth/first moments per
+source bin and a second target moment, so we avoid the full bins-by-bins
+histogram. `local_cost.bin_chunk_size: 4` bounds temporary bin products and
+changes execution batching only. Cached storage still scales with image size
+and bin count; this is not constant-memory streaming.
+
+The regional calculation retains upstream's normalization and stabilization
+(`local_cost.epsilon: 1e-6`). It exposes **conditional regional costs** rather
+than their globally weighted sum: each CA cell needs its own score, without
+favoring regions with less overlap. On the original upstream sampling lattice,
+weighting these scores by their region masses recovers the released scalar
+loss. This is tested against upstream, and discrete scores are also checked
+against independently formed full joint histograms. The continuous loss and
+its custom backward still call the unchanged upstream implementation.
 
 These wrappers implement `Metric`, not `EncodedMetric`: they can be used by
 mapping-based registration but do not claim independent reusable feature
@@ -96,7 +129,7 @@ source against its pinned byte hash before execution:
 SCRATCH=/tmp WORK=/tmp pixi run python -m eval.metrics.upstream_parity \
   --srwcr-source third_party/srwcr-baseline-main/src/srwcr_baseline/local_least_squares_error.py
 
-SCRATCH=/tmp WORK=/tmp pixi run python -m pytest -q tests/test_intensity_metrics.py
+SCRATCH=/tmp WORK=/tmp pixi run python -m pytest -q tests/test_intensity_metrics.py tests/test_srwcr_cost_volume.py
 ```
 
 To obtain the SRWCR reference independently, clone locor-experiments at

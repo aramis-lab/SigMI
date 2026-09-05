@@ -179,10 +179,10 @@ upstream order without giving metrics image-pyramid policy.
 | Anatomix | scaled Anatomix U-Net features concatenated with MIND-SSC | symmetric | none | upstream-style pooled descriptor SSD correlation | before feature extraction |
 | DeepMI | min-max-normalized single-channel images; regularly strided local descriptors are metric-internal | symmetric | none | dense valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
 | LoCoR | normalized intensity and derivative-magnitude channels | asymmetric | two directional feature extractors | local least-squares scores over candidates | after normalization and before derivative construction |
-| Local NCC | normalized intensity channels | symmetric | none | patchwise upstream squared NCC | after normalization |
-| Mattes MI | normalized intensity channels | asymmetric estimator | none | patchwise MONAI B-spline MI | after normalization |
-| NMI | normalized intensity channels | symmetric | none | patchwise Gaussian Parzen NMI | after normalization |
-| SRWCR | normalized intensity channels | asymmetric | none | patchwise released SRWCR baseline | after normalization |
+| Local NCC | normalized intensity channels | symmetric | none | dense local NCC scores averaged into control cells | after normalization |
+| Mattes MI | normalized intensity channels | asymmetric estimator | none | dense window MI averaged into control cells | after normalization |
+| NMI | normalized intensity channels | symmetric | none | dense window NMI averaged into control cells | after normalization |
+| SRWCR | normalized intensity channels | asymmetric | none | dense 16-voxel-wide B-spline regions averaged into control cells; cached soft bins | after normalization |
 
 DeepMI never changes the solver's deformation grid. For coupled-convex
 initialization it encodes the fixed and moving images densely once, scores the
