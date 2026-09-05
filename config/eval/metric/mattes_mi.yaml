@@ -1,0 +1,9 @@
+name: mattes_mi
+channel_mode: first
+# MONAI GlobalMutualInformationLoss defaults, with its b-spline kernel.
+num_bins: 23
+smooth_nr: 1.0e-7
+smooth_dr: 1.0e-7
+# Local MI for the ConvexAdam discrete stage; continuous loss is global MI.
+local_cost:
+  patch_size: 9

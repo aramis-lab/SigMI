@@ -1,0 +1,8 @@
+name: srwcr
+channel_mode: first
+# LoCoR experiments' released SRWCR baseline defaults.
+num_bins: 32
+window_stride: 4
+# Project-owned ConvexAdam patch support, in stage voxels.
+local_cost:
+  patch_size: 17

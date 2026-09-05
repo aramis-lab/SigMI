@@ -137,9 +137,10 @@ history rows.
 ## Metric interface
 
 `../metrics/interface.py` contains the behavior-free shared `Metric`
-ABC. Every concrete metric implements every lifecycle method explicitly,
-including stateless no-ops, so reading a metric class is sufficient to see its
-complete contract.
+ABC. Concrete metrics implement its lifecycle, including stateless no-ops.
+The four scalar intensity metrics share preprocessing and lifecycle handling
+through `../metrics/intensity.py`; their upstream calls and loss reductions
+live in the individual wrappers. See [their contracts and provenance](../metrics/README.md).
 
 | Member | Responsibility | Current callers |
 | --- | --- | --- |
@@ -178,6 +179,10 @@ upstream order without giving metrics image-pyramid policy.
 | Anatomix | scaled Anatomix U-Net features concatenated with MIND-SSC | symmetric | none | upstream-style pooled descriptor SSD correlation | before feature extraction |
 | DeepMI | min-max-normalized single-channel images; regularly strided local descriptors are metric-internal | symmetric | none | dense valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
 | LoCoR | normalized intensity and derivative-magnitude channels | asymmetric | two directional feature extractors | local least-squares scores over candidates | after normalization and before derivative construction |
+| Local NCC | normalized intensity channels | symmetric | none | patchwise upstream squared NCC | after normalization |
+| Mattes MI | normalized intensity channels | asymmetric estimator | none | patchwise MONAI B-spline MI | after normalization |
+| NMI | normalized intensity channels | symmetric | none | patchwise Gaussian Parzen NMI | after normalization |
+| SRWCR | normalized intensity channels | asymmetric | none | patchwise released SRWCR baseline | after normalization |
 
 DeepMI never changes the solver's deformation grid. For coupled-convex
 initialization it encodes the fixed and moving images densely once, scores the
