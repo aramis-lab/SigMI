@@ -227,6 +227,21 @@ def _get_trainer_kwargs(cfg):
     return trainer_kwargs
 
 
+def _validate_training_patch_sizes(train_cfg, receptive_field):
+    """require one valid descriptor per training and validation crop."""
+    pipelines = {
+        name: train_cfg.datasets[name].data_pipeline
+        for name, count in train_cfg.dataset_batches_per_step.items()
+        if count > 0
+    }
+    pipelines["validation"] = train_cfg.validation_data.data_pipeline
+    for name, pipeline in pipelines.items():
+        assert tuple(pipeline.patch_size) == (receptive_field,) * 3, (
+            f"{name} patch_size={list(pipeline.patch_size)} must equal "
+            f"the model receptive field {[receptive_field] * 3}"
+        )
+
+
 def _get_model(cfg):
     pytorch_module = FullyConvolutional3DSigLIP(
         embedding_dim=cfg.discriminator.embedding_dim,
@@ -243,6 +258,7 @@ def _get_model(cfg):
         f"model params | total="
         f"{sum(parameter.numel() for parameter in pytorch_module.parameters()):,}"
     )
+    _validate_training_patch_sizes(cfg.train, pytorch_module.receptive_field)
     lightning_module = DiscriminatorTrainer(cfg=cfg, discriminator=pytorch_module)
     return lightning_module
 
@@ -498,6 +514,7 @@ def main(cfg):
     ):
         seed_everything(cfg)
         torch.set_float32_matmul_precision(cfg.train.matmul_precision)
+        model = _get_model(cfg)
 
         output_dir = Path(HydraConfig.get().runtime.output_dir)
 
@@ -511,7 +528,6 @@ def main(cfg):
 
         loggers = _get_loggers(cfg, output_dir)
         train_loader, val_loader = _get_dataloaders(cfg)
-        model = _get_model(cfg)
         callbacks = _get_callbacks(cfg, output_dir)
         resume_ckpt_path = _get_checkpoint(cfg, output_dir, model=model)
         profiler = _get_profiler(cfg, output_dir)

@@ -574,6 +574,16 @@ class DiscriminatorTrainer(L.LightningModule):
             logger=True,
             batch_size=batch_size,
         )
+        patches_per_volume = batch_size / source_volume_count[0].float()
+        for prefix in ("train", f"train/{dataset_name}"):
+            self.log(
+                f"{prefix}/patches_per_volume",
+                patches_per_volume,
+                on_step=True,
+                prog_bar=False,
+                logger=True,
+                batch_size=batch_size,
+            )
         self.log(
             "train/mixup_alpha",
             mixup_alpha_mean,

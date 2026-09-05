@@ -17,6 +17,8 @@ from train.multi_dataset import MultiDatasetTrainLoader
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
 from train_discriminator import (
     _get_callbacks,
+    _get_model,
+    _validate_training_patch_sizes,
     _get_checkpoint,
     _get_dataloaders,
     _get_trainer_kwargs,
@@ -1352,3 +1354,39 @@ def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
         "val/controlled_deformation_nonlinear_fraction_monotonically_increasing",
         "val/controlled_deformation_nonlinear_single_fraction_monotonically_increasing",
     } & disabled_monitors
+
+
+@pytest.mark.parametrize("receptive_field", [17, 33, 65])
+def test_receptive_field_training_configs(receptive_field):
+    OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
+    config_dir = Path(__file__).resolve().parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                f"+ablations/receptive_field=rf{receptive_field}",
+            ],
+        )
+    OmegaConf.resolve(cfg)
+    model = _get_model(cfg)
+    assert model.discriminator.receptive_field == receptive_field
+    assert cfg.train.micro_batch_size == 32
+    assert dict(cfg.train.dataset_batches_per_step) == {"synthetic": 2, "synthetic_us": 2}
+    assert not cfg.train.resume.enabled
+    assert not cfg.train.aux_loss.pretrained_embedding_alignment.enabled
+    assert not cfg.train.aux_loss.pretrained_embedding_alignment.measure_cosine_similarity
+    for data_cfg in [*cfg.train.datasets.values(), cfg.train.validation_data]:
+        assert list(data_cfg.data_pipeline.patch_size) == [receptive_field] * 3
+        assert data_cfg.data_pipeline.patching.count == 16
+        assert list(data_cfg.data_pipeline.train_aug.affine.translate_range) == [5.0] * 3
+
+    for pipeline in [
+        cfg.train.datasets.synthetic.data_pipeline,
+        cfg.train.datasets.synthetic_us.data_pipeline,
+        cfg.train.validation_data.data_pipeline,
+    ]:
+        pipeline.patch_size[0] = receptive_field + 1
+        with pytest.raises(AssertionError, match="must equal the model receptive field"):
+            _validate_training_patch_sizes(cfg.train, receptive_field)
+        pipeline.patch_size[0] = receptive_field

@@ -1,0 +1,9 @@
+# @package _global_
+
+train:
+  resume:
+    enabled: false
+  aux_loss:
+    pretrained_embedding_alignment:
+      enabled: false
+      measure_cosine_similarity: false

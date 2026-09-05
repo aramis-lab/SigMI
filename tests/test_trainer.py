@@ -443,10 +443,14 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
         "train/synthetic/loss",
         "train/source_volume_count",
         "train/synthetic/source_volume_count",
+        "train/patches_per_volume",
+        "train/synthetic/patches_per_volume",
         "train/mixup_alpha",
         "train/synthetic/mixup_alpha",
     }
     assert logged["train/source_volume_count"] == 2.0
+    assert logged["train/patches_per_volume"] == 1.0
+    assert logged["train/synthetic/patches_per_volume"] == 1.0
 
 
 def test_training_step_uses_two_way_soft_targets_with_constant_prior():

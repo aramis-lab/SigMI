@@ -85,8 +85,8 @@ aux_loss:
   # modalities. This is valid only with resume.model_weights_only=true.
   pretrained_embedding_alignment:
     enabled: false
-    # Log similarity to the frozen source encoder even when the loss is off.
-    measure_cosine_similarity: true
+    # Opt in only with weights-only initialization and selected modalities.
+    measure_cosine_similarity: false
     modalities: []
     weight: 1.0
 

@@ -1,0 +1,18 @@
+# @package _global_
+
+defaults:
+  - base
+  - override /discriminator: fully_convolutional_rf65
+  - _self_
+
+train:
+  datasets:
+    synthetic:
+      data_pipeline:
+        patch_size: [65, 65, 65]
+    synthetic_us:
+      data_pipeline:
+        patch_size: [65, 65, 65]
+  validation_data:
+    data_pipeline:
+      patch_size: [65, 65, 65]
