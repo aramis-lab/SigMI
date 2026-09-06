@@ -1,3 +1,4 @@
+# local Slicer format-reference generator; evaluation uses slicer_bundle.py.
 import json
 import sys
 from pathlib import Path

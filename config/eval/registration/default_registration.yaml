@@ -12,9 +12,7 @@ visualization:
   slicer:
     enabled: true
     package_project: true
-    application_path: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/tools/slicer-5.12.3/Slicer-5.12.3-linux-amd64/Slicer
-    xvfb_path: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/tools/xvfb/.pixi/envs/default/bin/Xvfb
-    xkb_config_root: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/tools/xvfb/.pixi/envs/default/share/X11/xkb
+    # MRML serialization version; Slicer is only needed on the viewing machine.
     required_version: 5.12.3
     project_filename: registration_review.mrb
     keep_staging: false

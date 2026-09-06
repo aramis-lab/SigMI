@@ -1,9 +1,6 @@
 import json
 import logging
-import os
 import shutil
-import subprocess
-import time
 from itertools import product
 from pathlib import Path
 
@@ -15,6 +12,9 @@ from data.registration_transforms import (
     transform_points_with_voxel_displacement,
     warp_label_map_with_voxel_displacement,
 )
+
+
+from eval.registration.slicer_bundle import write_slicer_bundle
 
 
 logger = logging.getLogger(__name__)
@@ -506,49 +506,9 @@ def export_slicer_project(
         )
         return
     output_path = visualization_dir / str(slicer_cfg.project_filename)
-    builder_path = Path(__file__).with_name("slicer_scene_builder.py")
-    command = [
-        str(slicer_cfg.application_path),
-        "--no-splash",
-        "--python-script",
-        str(builder_path),
-        str(manifest_path),
-        str(output_path),
-    ]
-    environment = os.environ.copy()
-    display = f":{100 + os.getpid() % 50000}"
-    environment["DISPLAY"] = display
-    environment["XKB_CONFIG_ROOT"] = str(slicer_cfg.xkb_config_root)
-    environment["PATH"] = (
-        f"{Path(str(slicer_cfg.xvfb_path)).parent}:"
-        f"{environment['PATH']}"
-    )
-    xvfb_library_dir = Path(str(slicer_cfg.xvfb_path)).parent.parent / "lib"
-    environment["LD_LIBRARY_PATH"] = (
-        f"{environment.get('LD_LIBRARY_PATH', '')}:{xvfb_library_dir}"
-    )
     logger.info(
-        f"Building Slicer project sample={sample['sample_id']} path={output_path}"
+        f"Writing Slicer bundle sample={sample['sample_id']} path={output_path}"
     )
-    xvfb = subprocess.Popen(
-        [
-            str(slicer_cfg.xvfb_path),
-            display,
-            "-screen",
-            "0",
-            "1920x1080x24",
-            "-nolisten",
-            "tcp",
-        ],
-        env=environment,
-    )
-    time.sleep(1.0)
-    assert xvfb.poll() is None, "Xvfb exited before Slicer started"
-    try:
-        subprocess.run(command, check=True, env=environment)
-    finally:
-        xvfb.terminate()
-        xvfb.wait()
-    assert output_path.is_file(), f"Slicer did not create project: {output_path}"
+    write_slicer_bundle(manifest_path, output_path)
     if not slicer_cfg.keep_staging:
         shutil.rmtree(staging_dir)
