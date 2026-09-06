@@ -18,10 +18,8 @@ Registration settings and the number of visualized samples are unchanged.
 ## Format reference
 
 `slicer_node_templates.json` contains serialization defaults extracted from
-a **synthetic** 9-cubed scene saved with Slicer 5.12.3 using
-`slicer_scene_builder.py`. It contains no research images or patient data.
-The old builder is retained only as a local format-reference generator;
-evaluation never invokes it. Geometry, IDs, references, paths, landmarks,
+a **synthetic** 9-cubed scene saved with Slicer 5.12.3. It contains no
+research images or patient data. Geometry, IDs, references, paths, landmarks,
 tables and display settings are populated by `slicer_bundle.py`.
 
 The serialized volume-rendering profiles currently support the configured
