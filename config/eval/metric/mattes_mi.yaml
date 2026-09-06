@@ -8,4 +8,6 @@ smooth_dr: 1.0e-7
 local_cost:
   patch_size: 9
   # Execution batching only; each native voxel retains its own window.
-  patch_batch_size: 64
+  patch_batch_size: 2048
+  # Fuse CUDA histogram arithmetic, retaining eager precision casts.
+  compile: true

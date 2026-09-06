@@ -1,7 +1,7 @@
 from monai.losses import GlobalMutualInformationLoss
 import torch
 
-from eval.metrics.intensity import PatchIntensityMetric
+from eval.metrics.intensity import PatchIntensityMetric, masked_parzen_histograms
 
 
 class MattesMIMetric(PatchIntensityMetric):
@@ -20,6 +20,12 @@ class MattesMIMetric(PatchIntensityMetric):
             smooth_dr=float(metric_cfg.smooth_dr), reduction="mean",
         )
 
+        self.histogram_loss = (
+            torch.compile(self._masked_patch_losses, fullgraph=True, dynamic=True,
+                          options={"emulate_precision_casts": True})
+            if metric_cfg.local_cost.compile else self._masked_patch_losses
+        )
+
     def tensor_loss(self, fixed, moving, mask):
         valid = mask[0, 0]
         losses = []
@@ -34,3 +40,17 @@ class MattesMIMetric(PatchIntensityMetric):
     def patch_losses(self, fixed, moving):
         # vmap keeps MONAI's intensity extrema separate for every patch.
         return torch.vmap(self.upstream)(moving[:, None], fixed[:, None])
+
+    def masked_patch_losses(self, fixed, moving, support):
+        if fixed.is_cuda:
+            return self.histogram_loss(fixed, moving, support)
+        return self._masked_patch_losses(fixed, moving, support)
+
+    def _masked_patch_losses(self, fixed, moving, support):
+        pa, pb, joint = masked_parzen_histograms(self.upstream, fixed, moving, support)
+        independent = torch.bmm(pa.transpose(1, 2), pb)
+        # MONAI forward's MI reduction, with valid-sample normalization.
+        return -(joint * torch.log(
+            (joint + self.upstream.smooth_nr) /
+            (independent + self.upstream.smooth_dr) + self.upstream.smooth_dr
+        )).sum((1, 2))

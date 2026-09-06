@@ -10,6 +10,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from eval.metrics import intensity
 from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.metrics.factory import build_metric
 from eval.metrics.srwcr_upstream.local_least_squares_error import local_least_squares_error
@@ -18,6 +19,7 @@ from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
     identity_mapping_filter,
     mapping_values,
+    mapping_from_values,
     shift_with_zeros,
     tensor_to_mapping,
 )
@@ -275,3 +277,78 @@ def test_dense_histogram_costs_match_individual_masked_windows_and_batching(name
             0, mapping(first, mask), mapping(second), torch.zeros(3, 1), 2
         )[0]
         torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-6)
+
+
+@pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
+def test_histogram_cost_volume_accepts_default_convex_adam_half_precision(monkeypatch, name):
+    # CPU lacks half avg_pool3d; test the preceding score-assignment boundary.
+    pool = intensity.pool_local_costs
+
+    def cpu_pool(costs, valid, spacing, empty_cost):
+        assert costs.dtype == torch.float16
+        return pool(costs.float(), valid, spacing, empty_cost)
+
+    monkeypatch.setattr(intensity, "pool_local_costs", cpu_pool)
+    cfg = config(name)
+    cfg.local_cost.patch_size = 3
+    metric = build_metric(cfg, None)
+    generator = torch.Generator().manual_seed(1903)
+    first = torch.rand((1, 1, 4, 6, 8), generator=generator).half()
+    second = torch.rand(first.shape, generator=generator).half()
+    first_mapping = mapping_from_values(first, mapping(first.float()), torch.ones_like(first, dtype=torch.bool))
+    second_mapping = mapping_from_values(second, mapping(second.float()), torch.ones_like(second, dtype=torch.bool))
+    actual = metric.cost_volume(0, first_mapping, second_mapping, torch.zeros(3, 1), 2)
+    assert actual.dtype == torch.float32
+    assert actual.isfinite().all()
+
+
+@pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
+def test_histogram_costs_preserve_neutral_channels_and_sparse_support(name):
+    cfg = config(name)
+    cfg.channel_mode = "all"
+    cfg.num_bins = 23
+    cfg.local_cost.patch_size = 9
+    metric = build_metric(cfg, None)
+    first = torch.rand(1, 2, 4, 6, 8)
+    second = torch.rand_like(first)
+    first[:, 0] = 1
+    mask = torch.zeros(1, 1, 4, 6, 8, dtype=torch.bool)
+    mask[:, :, 1:3, 2:4, 3:5] = True
+    actual = metric.cost_volume(0, mapping(first, mask), mapping(second), torch.zeros(3, 1), 2)[0]
+    cfg.channel_mode = "first"
+    varying = build_metric(cfg, None).cost_volume(
+        0, mapping(first[:, 1:], mask), mapping(second[:, 1:]), torch.zeros(3, 1), 2
+    )[0]
+    torch.testing.assert_close(actual, (varying + metric.empty_cost) / 2)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA histogram parity")
+@pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
+@pytest.mark.parametrize("dtype", (torch.float32, torch.float16))
+def test_cuda_histogram_costs_match_upstream_windows(name, dtype):
+    cfg = config(name)
+    cfg.num_bins = 23
+    cfg.local_cost.patch_size = 9
+    metric = build_metric(cfg, None)
+    generator = torch.Generator().manual_seed(1953)
+    first = torch.rand((1, 1, 12, 14, 16), generator=generator).to(dtype)
+    second = torch.rand(first.shape, generator=generator).to(dtype)
+    mask = torch.rand(first.shape, generator=generator) > 0.2
+    fixed = mapping_from_values(first.cuda(), mapping(first.float().cuda()), mask.cuda())
+    moving = mapping_from_values(second.cuda(), mapping(second.float().cuda()), mask.cuda())
+    for displacement in ((0, 0, 0), (-2, 0, 2)):
+        actual = metric.local_costs(0, fixed, moving, displacement, 2)
+        shifted = shift_with_zeros(second, displacement)
+        supported = mask & shift_with_zeros(mask, displacement)
+        for index in ((0, 0, 0), (2, 3, 4)):
+            expected = []
+            for center in product(*[range(2 * v, 2 * v + 2) for v in index]):
+                patch = (slice(None), slice(None), *[
+                    slice(max(0, v - 4), min(n, v + 5))
+                    for v, n in zip(center, first.shape[2:])])
+                support = supported[patch]
+                a, b = first[patch][support][None], shifted[patch][support][None]
+                expected.append(metric.patch_losses(a, b)[0].to(dtype))
+            reference = torch.stack(expected).float().mean().to(dtype)
+            tolerance = 0.002 if dtype == torch.float16 else 2e-5
+            torch.testing.assert_close(actual[index].cpu(), reference, atol=tolerance, rtol=tolerance)

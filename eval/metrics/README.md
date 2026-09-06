@@ -79,11 +79,20 @@ control-grid box filtering. Empty cells receive the metric's neutral cost.
 Mattes MI and NMI use `local_cost.patch_size: 9` windows around every voxel.
 Boundary windows are cropped and histogram samples exclude invalid voxels.
 Constant windows retain neutral costs (MI: 0, NMI: -1). Windows are gathered
-in bounded batches (`local_cost.patch_batch_size: 64`) and grouped by valid
-sample count, so padding never enters the histograms. Mattes uses `vmap` on
-the unchanged MONAI loss: each patch retains its own intensity range even
-when batched. NMI uses the same B-spline estimator and per-patch `vmap` handling. This local
-extension of the continuous global losses is our integration choice.
+in bounded batches (`local_cost.patch_batch_size: 2048`). Both use `vmap` on
+MONAI's B-spline histogram estimator, preserving a separate intensity range
+for every patch. Masked samples receive zero histogram weight; valid counts
+normalize each histogram without grouping windows or synchronizing the CPU
+for every batch. Empty and constant windows are skipped while preserving
+their neutral cost and pooling support.
+
+`local_cost.compile: true` fuses histogram arithmetic on CUDA and retains
+PyTorch's eager precision casts. Batching and compilation affect execution,
+not window sizes or estimator settings. The continuous loss still uses the
+original uncompiled path. Unlike Gaussian fixed-bin memberships, B-spline
+memberships depend on each window's intensity range, so neither metric can
+reuse one full-image histogram representation for these local costs. This
+local extension of the continuous global losses is our integration choice.
 
 NCC computes MONAI's dense squared-NCC map (kernel size 3), averages supported
 scores in `local_cost.patch_size: 9` windows, and then averages them into

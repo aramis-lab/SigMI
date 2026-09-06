@@ -79,6 +79,17 @@ def pool_local_costs(costs, valid, spacing, empty_cost):
     return torch.where(fraction > 0, mean, empty_cost).mean(dim=(0, 1))
 
 
+def local_extrema(values, mask, width):
+    """find masked window extrema with three separable max-pooling passes."""
+    extrema = torch.cat((values, -values), dim=1).masked_fill(~mask, -torch.inf)
+    for axis in range(3):
+        kernel = tuple(width if i == axis else 1 for i in range(3))
+        padding = tuple(width // 2 if i == axis else 0 for i in range(3))
+        extrema = F.max_pool3d(extrema, kernel, stride=1, padding=padding)
+    maximum, negative_minimum = extrema.chunk(2, dim=1)
+    return -negative_minimum, maximum
+
+
 class PatchIntensityMetric(IntensityMetric):
     """score native-grid windows in batches, then average into control cells."""
 
@@ -92,6 +103,10 @@ class PatchIntensityMetric(IntensityMetric):
     @abstractmethod
     def patch_losses(self, fixed, moving):
         """return one loss per row of valid patch intensities."""
+
+    @abstractmethod
+    def masked_patch_losses(self, fixed, moving, support):
+        """score equally shaped windows without compacting their valid samples."""
 
     def local_costs(self, direction_index, fixed, moving, displacement, sampling_spacing):
         first, second, first_mask, second_mask, _ = sample_image_pair_and_masks(
@@ -109,10 +124,14 @@ class PatchIntensityMetric(IntensityMetric):
         n_voxels = shape[0] * shape[1] * shape[2]
         channels = first.shape[1]
         dense = first.new_full((n_voxels, channels), self.empty_cost)
-        valid = torch.zeros_like(dense, dtype=torch.bool)
-        for start in range(0, n_voxels, self.cost_patch_batch_size):
-            indices = torch.arange(start, min(start + self.cost_patch_batch_size, n_voxels),
-                                   device=first.device)
+        amin, amax = local_extrema(first, mask, width)
+        bmin, bmax = local_extrema(second, mask, width)
+        valid = (amax >= amin).reshape(channels, -1).T
+        informative = ((amax > amin) & (bmax > bmin)).reshape(channels, -1).T
+        # One device synchronization per candidate; never one per window batch.
+        active = informative.any(1).nonzero().flatten()
+        for start in range(0, active.numel(), self.cost_patch_batch_size):
+            indices = active[start:start + self.cost_patch_batch_size]
             x = indices // (shape[1] * shape[2])
             y = indices // shape[2] % shape[1]
             z = indices % shape[2]
@@ -120,25 +139,33 @@ class PatchIntensityMetric(IntensityMetric):
                              for window in windows]
             support = support.expand(-1, channels, -1).reshape(-1, width ** 3)
             a, b = a.reshape(-1, width ** 3), b.reshape(-1, width ** 3)
-            counts = support.sum(1)
-            losses = a.new_full((a.shape[0],), self.empty_cost)
-            # Equal support counts can share a batch without adding histogram samples.
-            for count in counts.unique().tolist():
-                if count == 0:
-                    continue
-                selection = counts == count
-                selected_mask = support[selection]
-                aa = a[selection][selected_mask].reshape(-1, count)
-                bb = b[selection][selected_mask].reshape(-1, count)
-                informative = (aa.amax(1) > aa.amin(1)) & (bb.amax(1) > bb.amin(1))
-                selected_losses = losses[selection]
-                if informative.any():
-                    selected_losses[informative] = self.patch_losses(
-                        aa[informative], bb[informative]
-                    )
-                losses[selection] = selected_losses
-            dense[indices] = losses.reshape(-1, channels)
-            valid[indices] = (counts > 0).reshape(-1, channels)
+            # Filling invalid samples with the valid minimum preserves MONAI's
+            # per-window intensity range; their histogram weights are excluded.
+            selected = informative[indices].reshape(-1)
+            aa_min = amin.reshape(channels, -1).T[indices].reshape(-1, 1)
+            bb_min = bmin.reshape(channels, -1).T[indices].reshape(-1, 1)
+            a = torch.where(support, a, aa_min)
+            b = torch.where(support, b, bb_min)
+            placeholder = (torch.arange(width ** 3, device=a.device) == 0).to(a)
+            a = torch.where(selected[:, None], a, placeholder)
+            b = torch.where(selected[:, None], b, placeholder)
+            losses = self.masked_patch_losses(a, b, support)
+            losses = torch.where(selected, losses, self.empty_cost)
+            dense[indices] = losses.to(dense).reshape(-1, channels)
         dense = dense.T.reshape(1, channels, *shape)
         valid = valid.T.reshape(1, channels, *shape)
         return pool_local_costs(dense, valid, sampling_spacing, self.empty_cost)
+
+
+def masked_parzen_histograms(upstream, fixed, moving, support):
+    """retain MONAI's per-window ranges while excluding masked samples."""
+    wa, _, wb, _ = torch.vmap(upstream.parzen_windowing)(
+        moving[:, None], fixed[:, None]
+    )
+    weights = support[:, :, None]
+    wa, wb = wa[:, 0] * weights, wb[:, 0] * weights
+    count = support.sum(1).clamp_min(1)[:, None, None]
+    pa = wa.sum(1, keepdim=True) / count
+    pb = wb.sum(1, keepdim=True) / count
+    joint = torch.bmm(wa.transpose(1, 2), wb.to(wa)) / count
+    return pa, pb, joint

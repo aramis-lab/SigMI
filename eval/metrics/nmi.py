@@ -1,7 +1,7 @@
 from monai.losses import GlobalMutualInformationLoss
 import torch
 
-from eval.metrics.intensity import PatchIntensityMetric
+from eval.metrics.intensity import PatchIntensityMetric, masked_parzen_histograms
 
 
 class NMIMetric(PatchIntensityMetric):
@@ -21,6 +21,12 @@ class NMIMetric(PatchIntensityMetric):
         assert self.entropy_epsilon > 0
         self.upstream = GlobalMutualInformationLoss(
             kernel_type="b-spline", num_bins=int(metric_cfg.num_bins),
+        )
+
+        self.histogram_loss = (
+            torch.compile(self._masked_patch_losses, fullgraph=True, dynamic=True,
+                          options={"emulate_precision_casts": True})
+            if metric_cfg.local_cost.compile else self._masked_patch_losses
         )
 
     def tensor_loss(self, fixed, moving, mask):
@@ -45,3 +51,15 @@ class NMIMetric(PatchIntensityMetric):
     def patch_losses(self, fixed, moving):
         # Match Mattes MI: intensity extrema belong to each patch independently.
         return torch.vmap(self._pair_loss)(moving[:, None], fixed[:, None])
+
+    def masked_patch_losses(self, fixed, moving, support):
+        if fixed.is_cuda:
+            return self.histogram_loss(fixed, moving, support)
+        return self._masked_patch_losses(fixed, moving, support)
+
+    def _masked_patch_losses(self, fixed, moving, support):
+        pa, pb, joint = masked_parzen_histograms(self.upstream, fixed, moving, support)
+        entropy_a = -(pa * pa.clamp_min(self.entropy_epsilon).log()).sum((1, 2))
+        entropy_b = -(pb * pb.clamp_min(self.entropy_epsilon).log()).sum((1, 2))
+        entropy_joint = -(joint * joint.clamp_min(self.entropy_epsilon).log()).sum((1, 2))
+        return -(entropy_a + entropy_b) / entropy_joint.clamp_min(self.entropy_epsilon)
