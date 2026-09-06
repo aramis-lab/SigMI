@@ -16,7 +16,7 @@ for the intended experiment as usual. They require no learned checkpoint.
 | --- | --- | --- |
 | `local_ncc` | negative mean squared local NCC | unchanged MONAI loss |
 | `mattes_mi` | negative global Mattes-style MI | unchanged MONAI B-spline loss |
-| `nmi` | `-(H(fixed) + H(moving)) / H(fixed,moving)` | unchanged MONAI Gaussian Parzen estimator plus project-owned entropy reduction |
+| `nmi` | `-(H(fixed) + H(moving)) / H(fixed,moving)` | MONAI Mattes B-spline histogram with Studholme's NMI normalization |
 | `srwcr` | spatially region-weighted unexplained variance | unchanged LoCoR authors' released SRWCR baseline |
 
 MONAI functions are imported directly from `monai.losses`, using the existing
@@ -39,12 +39,15 @@ deformation-gradient machinery cannot be used as a drop-in PyTorch loss.
 [scikit-image](https://scikit-image.org/docs/stable/api/skimage.metrics.html#skimage.metrics.normalized_mutual_information)
 also implements the same entropy normalization with a hard histogram, without
 autograd. To retain differentiation through our existing solvers, `nmi.py`
-uses MONAI's Gaussian soft assignments and applies the entropy ratio to their
+uses the same MONAI B-spline soft assignments as Mattes MI and applies the entropy ratio to their
 joint and marginal distributions. This is a documented estimator choice,
 **not numerical parity with NiftyReg or scikit-image's hard histogram**.
 `entropy_epsilon` clamps the log arguments, avoiding undefined gradients at
-zero-probability bins. An independent NumPy estimator and SciPy entropy check
-the resulting score; finite differences check its gradient.
+zero-probability bins. SciPy entropy independently checks the score from MONAI histograms; finite differences check its gradient.
+
+Both MI and NMI use 23 bins, cubic moving and boxcar fixed kernels, and the
+same local window defaults. Both estimators are direction-dependent. MI keeps
+MONAI's probability-ratio smoothing; NMI uses its configured entropy log floor.
 
 ## Mapping, masks, and channels
 
@@ -79,7 +82,7 @@ Constant windows retain neutral costs (MI: 0, NMI: -1). Windows are gathered
 in bounded batches (`local_cost.patch_batch_size: 64`) and grouped by valid
 sample count, so padding never enters the histograms. Mattes uses `vmap` on
 the unchanged MONAI loss: each patch retains its own intensity range even
-when batched. NMI uses the unchanged Gaussian Parzen estimator. This local
+when batched. NMI uses the same B-spline estimator and per-patch `vmap` handling. This local
 extension of the continuous global losses is our integration choice.
 
 NCC computes MONAI's dense squared-NCC map (kernel size 3), averages supported

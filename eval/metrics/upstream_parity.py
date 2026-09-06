@@ -75,20 +75,16 @@ def check(srwcr_source):
                 stride=cfg.window_stride, n_bins=cfg.num_bins,
             ).mean()
         else:
-            # Independent NumPy Gaussian histogram + SciPy entropy reduction.
-            # This validates our NMI extension, not a claim of NiftyReg parity.
-            centers = np.linspace(0, 1, cfg.num_bins)
-            sigma = np.diff(centers).mean() * cfg.sigma_ratio
-            a = np.exp(-0.5 * ((moving.detach().numpy().reshape(-1, 1) - centers) / sigma)**2)
-            b = np.exp(-0.5 * ((fixed.numpy().reshape(-1, 1) - centers) / sigma)**2)
-            a /= a.sum(axis=1, keepdims=True)
-            b /= b.sum(axis=1, keepdims=True)
-            joint = a.T @ b / a.shape[0]
+            # Use Mattes MI's upstream histogram; independently check the NMI formula.
+            # This validates the entropy calculation, not NiftyReg parity.
+            upstream = GlobalMutualInformationLoss(kernel_type="b-spline", num_bins=cfg.num_bins)
+            wa, _, wb, _ = upstream.parzen_windowing(moving, fixed)
+            joint = (wa.transpose(1, 2) @ wb / wa.shape[1])[0].detach().numpy()
             expected = -(entropy(joint.sum(axis=0)) + entropy(joint.sum(axis=1))) / entropy(joint.ravel())
             np.testing.assert_allclose(actual.item(), expected, atol=2e-6, rtol=2e-6)
             report[name] = {"loss": actual.item(), "reference": float(expected),
                             "gradient_norm": gradient.norm().item(),
-                            "reference_kind": "independent Gaussian Parzen + SciPy entropy"}
+                            "reference_kind": "MONAI Mattes histogram + independent SciPy entropy"}
             continue
         expected_gradient = torch.autograd.grad(reference, moving)[0]
         torch.testing.assert_close(actual, reference, atol=1e-6, rtol=1e-6)

@@ -1,8 +1,7 @@
 name: nmi
 channel_mode: first
-# MONAI gaussian Parzen defaults; Studholme entropy normalization.
+# Same MONAI b-spline histogram as Mattes MI; Studholme entropy normalization.
 num_bins: 23
-sigma_ratio: 0.5
 entropy_epsilon: 1.0e-7
 # Native-grid window NMI, averaged into control cells; continuous loss is global NMI.
 local_cost:
