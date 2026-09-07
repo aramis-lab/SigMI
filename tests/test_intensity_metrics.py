@@ -46,6 +46,56 @@ def mapping(values, mask=None):
     )
 
 
+def histogram_reference(metric, first, second, first_mask, second_mask, displacement):
+    # Upstream image-wide weights, explicitly gathered into each cropped window.
+    bins = metric.upstream.num_bins
+    memberships = []
+    for values, mask, order in ((first, first_mask, 0), (second, second_mask, 3)):
+        channels = []
+        for channel in values[0]:
+            selected = channel[mask[0, 0]].float()
+            weights = torch.zeros((*channel.shape, bins))
+            if selected.numel() and selected.max() > selected.min():
+                weights[mask[0, 0]] = metric.upstream.parzen_windowing_b_spline(
+                    selected[None], order,
+                )[0][0]
+            channels.append(weights.movedim(-1, 0))
+        memberships.append(torch.stack(channels))
+    fixed_weights, moving_weights = memberships
+    moving_weights = shift_with_zeros(moving_weights, displacement)
+    second = shift_with_zeros(second, displacement)
+    support = first_mask & shift_with_zeros(second_mask, displacement)
+    radius = metric.cost_patch_size // 2
+    dense = torch.full(first.shape, metric.empty_cost, dtype=torch.float32)
+    valid = torch.zeros_like(first, dtype=torch.bool)
+    for center in product(*[range(n) for n in first.shape[2:]]):
+        patch = tuple(slice(max(0, v - radius), min(n, v + radius + 1))
+                      for v, n in zip(center, first.shape[2:]))
+        mask = support[(0, 0, *patch)]
+        for channel in range(first.shape[1]):
+            valid[(0, channel, *center)] = mask.any()
+            a = first[(0, channel, *patch)][mask]
+            b = second[(0, channel, *patch)][mask]
+            if not a.numel() or a.max() == a.min() or b.max() == b.min():
+                continue
+            wa = moving_weights[(channel, slice(None), *patch)][:, mask].T
+            wb = fixed_weights[(channel, slice(None), *patch)][:, mask].T
+            joint = wa.T @ wb / len(wa)
+            pa, pb = wa.mean(0), wb.mean(0)
+            if metric.name == "mattes_mi":
+                score = -(joint * ((joint + metric.upstream.smooth_nr) /
+                          (pa[:, None] * pb[None] + metric.upstream.smooth_dr)
+                          + metric.upstream.smooth_dr).log()).sum()
+            else:
+                epsilon = metric.entropy_epsilon
+                ha = -(pa * pa.clamp_min(epsilon).log()).sum()
+                hb = -(pb * pb.clamp_min(epsilon).log()).sum()
+                hj = -(joint * joint.clamp_min(epsilon).log()).sum()
+                score = -(ha + hb) / hj.clamp_min(epsilon)
+            dense[(0, channel, *center)] = score
+    return intensity.pool_local_costs(dense, valid, 2, metric.empty_cost)
+
+
 @pytest.fixture(autouse=True)
 def single_thread():
     previous = torch.get_num_threads()
@@ -150,6 +200,12 @@ def test_cost_volume_xyz_direction_and_scalar_patch_parity(name):
     assert costs.isfinite().all()
     index = (1, 2, 2)
     assert costs[:, *index].argmin().item() == 1
+    if name != "local_ncc":
+        expected = histogram_reference(
+            metric, fixed, moving, torch.ones_like(mask), mask, (-2, 0, 0),
+        )
+        torch.testing.assert_close(costs[1], expected, atol=2e-6, rtol=2e-5)
+        return
     shifted = shift_with_zeros(moving, (-2, 0, 0))
     shifted_mask = shift_with_zeros(mask, (-2, 0, 0))
     scores = []
@@ -253,10 +309,11 @@ def test_short_solver_run_with_new_metric(name, solver_name):
 
 
 @pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
-def test_dense_histogram_costs_match_individual_masked_windows_and_batching(name):
+@pytest.mark.parametrize("displacement", ((0, 0, 0), (-2, 0, 2)))
+def test_dense_histogram_costs_match_shared_range_windows_and_batching(name, displacement):
     cfg = config(name)
     cfg.local_cost.patch_size = 3
-    cfg.local_cost.patch_batch_size = 7
+    cfg.local_cost.bin_pair_batch_size = 7
     metric = build_metric(cfg, None)
     generator = torch.Generator().manual_seed(1902)
     first = torch.rand((1, 2, 4, 6, 8), generator=generator)
@@ -264,31 +321,41 @@ def test_dense_histogram_costs_match_individual_masked_windows_and_batching(name
     mask = torch.rand((1, 1, 4, 6, 8), generator=generator) > 0.3
     cfg.channel_mode = "all"
     metric = build_metric(cfg, None)
-    expected = torch.empty((4, 6, 8))
-    for center in product(range(4), range(6), range(8)):
-        patch = (slice(None), slice(None), *[
-            slice(max(0, v - 1), min(n, v + 2))
-            for v, n in zip(center, first.shape[2:])])
-        expected[center] = metric.tensor_loss(first[patch], second[patch], mask[patch])
-    expected = F.avg_pool3d(expected[None, None], 2, 2)[0, 0]
+    expected = histogram_reference(metric, first, second, mask, torch.ones_like(mask), displacement)
     for batch_size in (7, 32):
-        cfg.local_cost.patch_batch_size = batch_size
-        actual = build_metric(cfg, None).cost_volume(
-            0, mapping(first, mask), mapping(second), torch.zeros(3, 1), 2
-        )[0]
+        cfg.local_cost.bin_pair_batch_size = batch_size
+        actual = build_metric(cfg, None).local_costs(
+            0, mapping(first, mask), mapping(second), displacement, 2,
+        )
         torch.testing.assert_close(actual, expected, rtol=2e-5, atol=2e-6)
 
 
 @pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
-def test_histogram_cost_volume_accepts_default_convex_adam_half_precision(monkeypatch, name):
-    # CPU lacks half avg_pool3d; test the preceding score-assignment boundary.
-    pool = intensity.pool_local_costs
+def test_histogram_ranges_ignore_invalid_values_and_memberships_are_reused(name, monkeypatch):
+    metric = build_metric(config(name), None)
+    first = torch.rand(1, 1, 4, 6, 8)
+    second = torch.rand_like(first)
+    mask = torch.ones_like(first, dtype=torch.bool)
+    mask[:, :, 0] = False
+    mesh = torch.tensor([[0., 1., 0.], [0., 0., 0.], [0., 0., -1.]])
+    upstream = metric.upstream.parzen_windowing_b_spline
+    orders = []
 
-    def cpu_pool(costs, valid, spacing, empty_cost):
-        assert costs.dtype == torch.float16
-        return pool(costs.float(), valid, spacing, empty_cost)
+    def counted(values, order):
+        orders.append(order)
+        return upstream(values, order)
 
-    monkeypatch.setattr(intensity, "pool_local_costs", cpu_pool)
+    monkeypatch.setattr(metric.upstream, "parzen_windowing_b_spline", counted)
+    expected = metric.cost_volume(0, mapping(first, mask), mapping(second, mask), mesh, 2)
+    assert orders == [0, 3]
+    first[~mask] = -1000
+    second[~mask] = 1000
+    actual = metric.cost_volume(0, mapping(first, mask), mapping(second, mask), mesh, 2)
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
+def test_histogram_cost_volume_accepts_default_convex_adam_half_precision(name):
     cfg = config(name)
     cfg.local_cost.patch_size = 3
     metric = build_metric(cfg, None)
@@ -325,7 +392,7 @@ def test_histogram_costs_preserve_neutral_channels_and_sparse_support(name):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA histogram parity")
 @pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
 @pytest.mark.parametrize("dtype", (torch.float32, torch.float16))
-def test_cuda_histogram_costs_match_upstream_windows(name, dtype):
+def test_cuda_histogram_costs_match_shared_range_upstream_windows(name, dtype):
     cfg = config(name)
     cfg.num_bins = 23
     cfg.local_cost.patch_size = 9
@@ -338,17 +405,5 @@ def test_cuda_histogram_costs_match_upstream_windows(name, dtype):
     moving = mapping_from_values(second.cuda(), mapping(second.float().cuda()), mask.cuda())
     for displacement in ((0, 0, 0), (-2, 0, 2)):
         actual = metric.local_costs(0, fixed, moving, displacement, 2)
-        shifted = shift_with_zeros(second, displacement)
-        supported = mask & shift_with_zeros(mask, displacement)
-        for index in ((0, 0, 0), (2, 3, 4)):
-            expected = []
-            for center in product(*[range(2 * v, 2 * v + 2) for v in index]):
-                patch = (slice(None), slice(None), *[
-                    slice(max(0, v - 4), min(n, v + 5))
-                    for v, n in zip(center, first.shape[2:])])
-                support = supported[patch]
-                a, b = first[patch][support][None], shifted[patch][support][None]
-                expected.append(metric.patch_losses(a, b)[0].to(dtype))
-            reference = torch.stack(expected).float().mean().to(dtype)
-            tolerance = 0.002 if dtype == torch.float16 else 2e-5
-            torch.testing.assert_close(actual[index].cpu(), reference, atol=tolerance, rtol=tolerance)
+        reference = histogram_reference(metric, first, second, mask, mask, displacement)
+        torch.testing.assert_close(actual.cpu(), reference, atol=2e-5, rtol=2e-5)

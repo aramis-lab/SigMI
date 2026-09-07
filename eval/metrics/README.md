@@ -64,7 +64,7 @@ padding remains MONAI's convention. A call with no image overlap raises
 `EmptyMetricOverlapError`. NCC returns zero if overlap exists but no full
 window is supported. These policies are explicit adapter behavior.
 
-## ConvexAdam cost volumes
+## Offset-cost volume for the ConvexAdam convex stage
 
 The continuous stage uses the full-image loss above. Displacement signs
 follow `enumerate_cost_volume`: candidate `d` samples moving at `x + spacing*d`.
@@ -78,21 +78,20 @@ control-grid box filtering. Empty cells receive the metric's neutral cost.
 
 Mattes MI and NMI use `local_cost.patch_size: 9` windows around every voxel.
 Boundary windows are cropped and histogram samples exclude invalid voxels.
-Constant windows retain neutral costs (MI: 0, NMI: -1). Windows are gathered
-in bounded batches (`local_cost.patch_batch_size: 2048`). Both use `vmap` on
-MONAI's B-spline histogram estimator, preserving a separate intensity range
-for every patch. Masked samples receive zero histogram weight; valid counts
-normalize each histogram without grouping windows or synchronizing the CPU
-for every batch. Empty and constant windows are skipped while preserving
-their neutral cost and pooling support.
+Constant windows retain neutral costs (MI: 0, NMI: -1). Each image/channel
+uses its own intensity range over its valid voxels, held fixed across all
+windows and candidate offsets. MONAI supplies the boxcar-fixed and
+cubic-moving memberships once per image/channel, in float32 even when the
+solver supplies half-precision images. Invalid voxels have zero membership.
+Separable box filters accumulate local marginals and joint histograms,
+normalized by each window's valid overlap. Joint bins are streamed in batches
+(`local_cost.bin_pair_batch_size: 16`) to avoid storing a full joint histogram
+at every voxel. This parameter controls execution memory only.
 
-`local_cost.compile: true` fuses histogram arithmetic on CUDA and retains
-PyTorch's eager precision casts. Batching and compilation affect execution,
-not window sizes or estimator settings. The continuous loss still uses the
-original uncompiled path. Unlike Gaussian fixed-bin memberships, B-spline
-memberships depend on each window's intensity range, so neither metric can
-reuse one full-image histogram representation for these local costs. This
-local extension of the continuous global losses is our integration choice.
+This replaces the previous per-window intensity ranges, so earlier
+ConvexAdam Mattes MI/NMI results do not describe this estimator. The
+differentiable full-image losses are unchanged: MONAI still determines
+ranges from the supplied current valid overlap on each evaluation.
 
 NCC computes MONAI's dense squared-NCC map (kernel size 3), averages supported
 scores in `local_cost.patch_size: 9` windows, and then averages them into

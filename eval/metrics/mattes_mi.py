@@ -1,10 +1,11 @@
 from monai.losses import GlobalMutualInformationLoss
 import torch
 
-from eval.metrics.intensity import PatchIntensityMetric, masked_parzen_histograms
+from eval.metrics.histogram_cost_volume import histogram_cost_volume, histogram_local_costs
+from eval.metrics.intensity import IntensityMetric
 
 
-class MattesMIMetric(PatchIntensityMetric):
+class MattesMIMetric(IntensityMetric):
     """use MONAI's cubic-moving, boxcar-fixed Mattes-style estimator."""
 
     name = "mattes_mi"
@@ -13,6 +14,10 @@ class MattesMIMetric(PatchIntensityMetric):
 
     def __init__(self, metric_cfg):
         super().__init__(metric_cfg)
+        self.cost_patch_size = int(metric_cfg.local_cost.patch_size)
+        self.bin_pair_batch_size = int(metric_cfg.local_cost.bin_pair_batch_size)
+        assert self.cost_patch_size > 1 and self.cost_patch_size % 2 == 1
+        assert self.bin_pair_batch_size > 0
         assert int(metric_cfg.num_bins) > 4
         self.upstream = GlobalMutualInformationLoss(
             kernel_type="b-spline", num_bins=int(metric_cfg.num_bins),
@@ -20,10 +25,14 @@ class MattesMIMetric(PatchIntensityMetric):
             smooth_dr=float(metric_cfg.smooth_dr), reduction="mean",
         )
 
-        self.histogram_loss = (
-            torch.compile(self._masked_patch_losses, fullgraph=True, dynamic=True,
-                          options={"emulate_precision_casts": True})
-            if metric_cfg.local_cost.compile else self._masked_patch_losses
+    def cost_volume(self, direction_index, fixed, moving, displacement_mesh, sampling_spacing):
+        return histogram_cost_volume(
+            self, direction_index, fixed, moving, displacement_mesh, sampling_spacing,
+        )
+
+    def local_costs(self, direction_index, fixed, moving, displacement, sampling_spacing):
+        return histogram_local_costs(
+            self, direction_index, fixed, moving, displacement, sampling_spacing,
         )
 
     def tensor_loss(self, fixed, moving, mask):
@@ -37,20 +46,11 @@ class MattesMIMetric(PatchIntensityMetric):
             losses.append(self.upstream(pred, target))
         return torch.stack(losses).mean()
 
-    def patch_losses(self, fixed, moving):
-        # vmap keeps MONAI's intensity extrema separate for every patch.
-        return torch.vmap(self.upstream)(moving[:, None], fixed[:, None])
-
-    def masked_patch_losses(self, fixed, moving, support):
-        if fixed.is_cuda:
-            return self.histogram_loss(fixed, moving, support)
-        return self._masked_patch_losses(fixed, moving, support)
-
-    def _masked_patch_losses(self, fixed, moving, support):
-        pa, pb, joint = masked_parzen_histograms(self.upstream, fixed, moving, support)
-        independent = torch.bmm(pa.transpose(1, 2), pb)
-        # MONAI forward's MI reduction, with valid-sample normalization.
-        return -(joint * torch.log(
+    def joint_terms(self, joint, independent):
+        return joint * torch.log(
             (joint + self.upstream.smooth_nr) /
             (independent + self.upstream.smooth_dr) + self.upstream.smooth_dr
-        )).sum((1, 2))
+        )
+
+    def histogram_cost(self, accumulated, pa, pb):
+        return self.empty_cost - accumulated
