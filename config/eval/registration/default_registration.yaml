@@ -26,6 +26,11 @@ visualization:
     landmark_occluded_opacity: 1.0
     connector_radius_mm: 0.8
     tre_color_range_mm: 10.0
+    # Approximate CT-space marker for visualization; TRE computation is in US space and doesn't require inverted deformation.
+    landmark_inverse:
+      max_evaluations: 100
+      convergence_tolerance: 1.0e-8
+      residual_tolerance_mm: 0.1
     connector_overlay:
       enabled: true
       color: [1.0, 1.0, 0.0]

@@ -1,0 +1,43 @@
+defaults:
+  - base
+  - _self_
+
+name: trusted
+root_dir: ${project_root}/ds/trusted_preprocessed
+
+metadata:
+  dir: ${..root_dir}
+  filename: dataset_metadata.json
+  file: ${.dir}/${.filename}
+  generate: false
+  force_overwrite: false
+
+registration_integration:
+  synthesize_moving_image: false
+  annotated_only: true
+  evaluation_format: trusted
+  skip_missing_annotations: false
+  default_split: val
+  exports:
+    lumir_learn2reg_2025: false
+    remind2reg_2025: false
+
+categories:
+  - name: default
+    code: null
+    enabled: true
+
+# The release has no registration ROI masks. Preprocessing writes acquisition
+# support masks separately; kidney GT labels are used exclusively by evaluation.
+modalities:
+  - name: ct
+    code: CT
+    mask_format: none
+  - name: us
+    code: US
+    mask_format: none
+
+limit_samples:
+  train: null
+  val: null
+  test: null

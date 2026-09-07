@@ -4,10 +4,17 @@ from eval.registration.evaluations import (
     learn2reg_abdomen_mrct_2021,
     lumir_learn2reg_2025,
     remind2reg_2025,
+    trusted,
 )
 
 
 _IMPLEMENTATIONS = {
+    "trusted": (
+        trusted.evaluate,
+        trusted.aggregate,
+        trusted.REQUIRED_SAMPLE_KEYS,
+        trusted.CURVE_METRIC,
+    ),
     "curious2018": (
         curious2018.evaluate,
         curious2018.aggregate,

@@ -6,6 +6,8 @@ from pathlib import Path
 
 import nibabel as nib
 import numpy as np
+from scipy.ndimage import map_coordinates
+from scipy.optimize import least_squares
 import torch
 
 from data.registration_transforms import (
@@ -15,6 +17,7 @@ from data.registration_transforms import (
 
 
 from eval.registration.slicer_bundle import write_slicer_bundle
+from eval.registration.evaluations.trusted import landmark_tre
 
 
 logger = logging.getLogger(__name__)
@@ -215,6 +218,45 @@ def _landmark_payload(fixed_world, moving_world):
     }
 
 
+def _trusted_landmark_payload(sample, displacement, inverse_cfg):
+    """approximate the US target's CT position for display, never for scoring."""
+    affine = sample["fixed_nifti_affine"].cpu().numpy().astype(np.float64)
+    field = displacement.detach().cpu().numpy().astype(np.float64)
+    metadata = sample["metadata"]
+    initial = np.asarray(metadata["initial_us_to_ct_world"], dtype=np.float64)
+    us_point = np.asarray(metadata["us_landmarks_world"], dtype=np.float64)[0]
+    target = (np.linalg.inv(affine) @ initial @ np.r_[us_point, 1])[:3]
+    upper = np.asarray(field.shape[1:]) - 1.0
+
+    def residual(point):
+        offset = np.asarray([
+            map_coordinates(channel, point[:, None], order=1, mode="nearest", prefilter=False)[0]
+            for channel in field
+        ])
+        return affine[:3, :3] @ (point + offset - target)
+
+    fit = least_squares(
+        residual, np.clip(target, 0, upper), bounds=(np.zeros(3), upper),
+        max_nfev=int(inverse_cfg.max_evaluations),
+        ftol=float(inverse_cfg.convergence_tolerance),
+        xtol=float(inverse_cfg.convergence_tolerance),
+        gtol=float(inverse_cfg.convergence_tolerance),
+    )
+    inverse_residual = float(np.linalg.norm(residual(fit.x)))
+    marker = (affine @ np.r_[fit.x, 1])[:3]
+    fixed_point = np.asarray(metadata["ct_landmarks_world"], dtype=np.float64)[0]
+    # Connector coordinates are CT-space positions, but colors/tables show the
+    # real US-space TRE. Their displayed line length is not that reported TRE.
+    tre = landmark_tre(metadata, affine, field)
+    return {
+        "fixed_ras_mm": [fixed_point.tolist()], "moving_ras_mm": [marker.tolist()],
+        "tre_mm": [tre], "tre_mean_mm": tre, "tre_median_mm": tre,
+        "tre_space": "native_us_world_mm", "marker_is_approximate": True,
+        "inverse_residual_mm": inverse_residual,
+        "inverse_converged": bool(fit.success and inverse_residual <= float(inverse_cfg.residual_tolerance_mm)),
+    }
+
+
 def _dice_payload(fixed_labels, moving_labels):
     """compute foreground-label dice for one visualized state."""
     labels = torch.unique(fixed_labels)
@@ -242,6 +284,7 @@ def _state_payload(
     displacement,
     evaluation_format,
     evaluation_metrics,
+    slicer_cfg,
 ):
     """write one optimizer state and return its Slicer manifest entry."""
     image_path = staging_dir / f"moving_{state_id}.nii.gz"
@@ -283,7 +326,9 @@ def _state_payload(
             sample["fixed_label_map"],
             warped_labels,
         )
-    if "reference_landmarks" in sample and "target_landmarks" in sample:
+    if evaluation_format == "trusted":
+        payload["landmarks"] = _trusted_landmark_payload(sample, displacement, slicer_cfg.landmark_inverse)
+    elif "reference_landmarks" in sample and "target_landmarks" in sample:
         fixed_world, _, warped_world = _landmark_points_world(
             sample,
             displacement,
@@ -293,7 +338,7 @@ def _state_payload(
     return payload
 
 
-def _unregistered_state(staging_dir, sample, evaluation_format):
+def _unregistered_state(staging_dir, sample, evaluation_format, slicer_cfg):
     """write the original moving image, labels, and landmarks."""
     moving_path = staging_dir / "moving_unregistered.nii.gz"
     _save_nifti(
@@ -330,7 +375,10 @@ def _unregistered_state(staging_dir, sample, evaluation_format):
             sample["fixed_label_map"],
             sample["moving_label_map"],
         )
-    if "reference_landmarks" in sample and "target_landmarks" in sample:
+    if evaluation_format == "trusted":
+        zero_displacement = torch.zeros((3, *sample["fixed"].shape[2:]), dtype=torch.float32)
+        payload["landmarks"] = _trusted_landmark_payload(sample, zero_displacement, slicer_cfg.landmark_inverse)
+    elif "reference_landmarks" in sample and "target_landmarks" in sample:
         zero_displacement = torch.zeros(
             (3, *sample["fixed"].shape[2:]),
             dtype=torch.float32,
@@ -394,7 +442,7 @@ def _write_manifest(
             },
         },
         "states": [
-            _unregistered_state(staging_dir, sample, evaluation_format)
+            _unregistered_state(staging_dir, sample, evaluation_format, slicer_cfg)
         ],
     }
     metrics_by_step = {int(row["step"]): row for row in debug_metrics}
@@ -415,6 +463,7 @@ def _write_manifest(
                 displacement=snapshot["displacement"],
                 evaluation_format=evaluation_format,
                 evaluation_metrics=metrics_by_step[step],
+                slicer_cfg=slicer_cfg,
             )
         )
 
@@ -430,6 +479,7 @@ def _write_manifest(
                 displacement=solution["displacement"],
                 evaluation_format=evaluation_format,
                 evaluation_metrics=final_metrics,
+                slicer_cfg=slicer_cfg,
             )
         )
     else:
@@ -437,6 +487,15 @@ def _write_manifest(
             f"{len(manifest['states']) - 1:02d} Final | Step {final_step:04d}"
         )
         manifest["states"][-1]["evaluation_metrics"] = final_metrics
+
+    if evaluation_format == "trusted":
+        for state in manifest["states"]:
+            landmarks = state["landmarks"]
+            status = "approximate" if landmarks["inverse_converged"] else "UNRELIABLE"
+            state["name"] += (
+                f" | {status} landmark, inverse residual {landmarks['inverse_residual_mm']:.3f} mm"
+                f" | TRE in US space"
+            )
 
     fixed_crop_bounds = _union_support_bounds_world(
         manifest["states"],
