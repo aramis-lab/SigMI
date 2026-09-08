@@ -1,5 +1,9 @@
 # Registration solver and metric interfaces
 
+The [FireANTs SyN adapter](solvers/fireants_syn.md) adds symmetric midpoint
+registration through the pinned upstream package. Select it with
+`eval/registration/solver=fireants_syn`.
+
 This package separates **how a deformation is optimized** from **how two
 images are compared**:
 

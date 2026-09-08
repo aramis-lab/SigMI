@@ -3,11 +3,11 @@ from dataclasses import dataclass
 from composable_mapping import mappable
 import torch
 
+from eval.metrics.srwcr_symmetric import differentiable_local_least_squares_error
 from eval.metrics.intensity import IntensityMetric, pool_local_costs
 from eval.metrics.srwcr_upstream.local_least_squares_error import (
     _extract_b_spline_features,
     _JointRegionalDensity,
-    local_least_squares_error,
 )
 from eval.registration.mapping_utils import sample_image_pair_and_masks, shift_with_zeros
 
@@ -137,9 +137,8 @@ class SRWCRMetric(IntensityMetric):
             source = moving[:, channel:channel + 1]
             assert target.amax() > target.amin(), "SRWCR needs non-constant fixed input"
             assert source.amax() > source.amin(), "SRWCR needs non-constant moving input"
-            # Upstream differentiates only its first argument, the warped image.
-            losses.append(local_least_squares_error(
-                mappable(source, mask=mask), mappable(target.detach(), mask=mask),
+            losses.append(differentiable_local_least_squares_error(
+                mappable(source, mask=mask), mappable(target, mask=mask),
                 stride=self.window_stride, n_bins=self.num_bins,
             ).mean())
         return torch.stack(losses).mean()

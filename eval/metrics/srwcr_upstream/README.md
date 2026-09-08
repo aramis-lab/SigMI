@@ -10,8 +10,11 @@ SRWCR baseline released with the [LoCoR experiments](https://github.com/honkamj/
 - Code SHA-256: `6a4f0d4c9d26e932b7ceb65365915ed1aa8c7caac6fbb5706ae000084e89c7bd`.
 
 This is the LoCoR authors' independent baseline, not the original SRWCR
-authors' implementation. The continuous wrapper calls it directly, with the
-moving image as source: its custom backward differentiates only the source.
+authors' implementation. Its custom backward differentiates only the source.
+The continuous metric now uses `../srwcr_symmetric.py`: the same loss equations
+with a single histogram forward and a shared spatial adjoint for both gradients.
+Tests compare its outputs and moving gradients against this unchanged reference,
+and check both histogram gradients against finite differences.
 Intensity ranges are estimated before masking, and constant images are
 undefined. With stride `s`, the cubic B-spline spatial kernel has width `4*s`.
 

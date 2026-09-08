@@ -66,12 +66,15 @@ optuna = ">=4.9.0, <5"
 hebo = ">=0.3.2, <0.4"
 pymoo = ">=0.5, <0.6"
 antspyx = "==0.6.3"
+fireants = "==1.5.0"
 evalutils = "==0.4.2"
 
 [pypi-options.dependency-overrides]
 # HEBO still pins the Python-3.12-incompatible GPy 1.9.9 even though its
 # optimizer path does not use GPy.
 gpy = ">=1.13.2, <2"
+# FireANTs pins an older SimpleITK without Python 3.12 wheels; keep our API-compatible version.
+simpleitk = ">=2.5.3, <3"
 
 [target.osx-arm64.pypi-dependencies]
 torch = { version = "==2.10.*", index = "https://download.pytorch.org/whl/cpu" }

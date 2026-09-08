@@ -265,12 +265,12 @@ class LocorMetric(Metric):
         self,
         fixed,
         warped_moving,
-        cache_key=0,
+        cache_key=None,
         visualization_dir=None,
     ):
         _ = visualization_dir
         loss_map = self._loss_map(
-            direction_index=int(cache_key),
+            direction_index=0 if cache_key is None else int(cache_key),
             fixed=fixed,
             moving=warped_moving,
             stride=self.window_stride,

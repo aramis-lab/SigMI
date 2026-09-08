@@ -276,7 +276,7 @@ class ANTsSyNSolver(RegistrationSolver):
             use_masks=True,
         )
         with torch.no_grad():
-            initial_loss = metric.loss(fixed, initial_warped_metric)
+            initial_loss = metric.loss(fixed, initial_warped_metric, cache_key=0)
 
         with TemporaryDirectory(prefix="deepmi-ants-syn-") as temp_dir:
             temp_dir = Path(temp_dir)
@@ -316,7 +316,7 @@ class ANTsSyNSolver(RegistrationSolver):
         )
         metric.initialize_fixed_cache(fixed)
         with torch.no_grad():
-            final_loss = metric.loss(fixed, final_warped_metric)
+            final_loss = metric.loss(fixed, final_warped_metric, cache_key=0)
 
         initial_warped_output = _warp_values(
             sample["moving"].float(),

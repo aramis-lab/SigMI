@@ -50,7 +50,7 @@ class IntensityMetric(Metric):
     def optimizers(self):
         return self.metric_optimizers
 
-    def loss(self, fixed, warped_moving, cache_key=0, visualization_dir=None):
+    def loss(self, fixed, warped_moving, cache_key=None, visualization_dir=None):
         fixed_values, moving_values, mask = sample_image_pair_and_valid_mask(
             fixed, warped_moving, self.channel_mode
         )

@@ -47,10 +47,10 @@ class Metric(ABC):
         self,
         fixed,
         warped_moving,
-        cache_key=0,
+        cache_key=None,
         visualization_dir=None,
     ):
-        """score one fixed and transformed-moving mapping pair."""
+        """score both inputs directly; an explicit key opts into a fixed cache."""
 
     @abstractmethod
     def optimizers(self):

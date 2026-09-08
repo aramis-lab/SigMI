@@ -197,7 +197,7 @@ class DeepMIStructuralRepMetric(Metric):
         self,
         fixed,
         warped_moving,
-        cache_key=0,
+        cache_key=None,
         visualization_dir=None,
     ):
         _ = cache_key, visualization_dir

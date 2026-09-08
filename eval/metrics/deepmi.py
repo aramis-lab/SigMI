@@ -219,11 +219,14 @@ class DeepMIMetric(EncodedMetric):
         self,
         fixed,
         warped_moving,
-        cache_key=0,
+        cache_key=None,
         visualization_dir=None,
     ):
-        _ = fixed, visualization_dir
-        fixed_features = self.fixed_cache[cache_key]
+        _ = visualization_dir
+        if cache_key is None:
+            fixed_features, _ = self._encode_mapping(fixed, stride=self.stride)
+        else:
+            fixed_features = self.fixed_cache[cache_key]
         moving_features, _ = self._encode_mapping(
             warped_moving,
             stride=self.stride,

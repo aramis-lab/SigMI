@@ -58,7 +58,7 @@ def _score(metric, fixed, moving, spacing_xyz):
         role="moving",
         mapping_filter=identity_mapping_filter,
     )
-    loss = metric.loss(fixed=fixed, warped_moving=moving_mapping)
+    loss = metric.loss(fixed=fixed, warped_moving=moving_mapping, cache_key=0)
     return float(loss.detach().cpu().item())
 
 

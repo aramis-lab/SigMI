@@ -352,6 +352,7 @@ def test_loss_reencodes_warped_image_and_differentiates_it():
     loss = metric.loss(
         fixed_mapping,
         _mapping(moving, mask),
+        cache_key=0,
     )
     loss.backward()
 
@@ -456,3 +457,17 @@ def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
     assert costs.shape == (1, 3, 3, 3)
     assert costs[0, 1, 1, 1] < 0
     assert model.encoded_strides == [1, 1]
+
+
+def test_direct_loss_reencodes_both_inputs_without_initialization():
+    model = DenseSiglipModel(receptive_field=1)
+    metric = DeepMIMetric(_deepmi_cfg(), model)
+    for value in (0.25, 0.4):
+        fixed = torch.full((1, 1, 2, 2, 2), value, requires_grad=True)
+        moving = torch.full((1, 1, 2, 2, 2), 0.75, requires_grad=True)
+        loss = metric.loss(_mapping(fixed), _mapping(moving))
+        gradients = torch.autograd.grad(loss, (fixed, moving))
+        assert all(torch.isfinite(grad).all() and grad.abs().sum() > 0 for grad in gradients)
+        assert metric.fixed_cache == {}
+    assert len(model.encoded_inputs) == 4
+    torch.testing.assert_close(model.encoded_inputs[-2], fixed.detach())

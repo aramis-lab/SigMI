@@ -475,6 +475,7 @@ class ConvexAdamSolver(RegistrationSolver):
             initial_loss = metric.loss(
                 fixed,
                 initial_warped,
+                cache_key=0,
                 visualization_dir=convex_visualization_dir,
             )
         history.append(
@@ -586,6 +587,7 @@ class ConvexAdamSolver(RegistrationSolver):
                 loss = metric.loss(
                     fixed=fixed_adam,
                     warped_moving=warped_moving,
+                    cache_key=0,
                     visualization_dir=(
                         adam_visualization_dir if iteration == 0 else None
                     ),
@@ -638,7 +640,7 @@ class ConvexAdamSolver(RegistrationSolver):
         warped_metric = _warp_mapping(moving, displacement, use_mask=use_masks)
         metric.initialize_fixed_cache(fixed)
         with torch.no_grad():
-            final_loss = metric.loss(fixed, warped_metric)
+            final_loss = metric.loss(fixed, warped_metric, cache_key=0)
         history.append(
             {
                 "step": len(history),
