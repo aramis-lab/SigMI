@@ -4,10 +4,10 @@ from composable_mapping import mappable
 import torch
 
 from eval.metrics.srwcr_symmetric import differentiable_local_least_squares_error
-from eval.metrics.intensity import IntensityMetric, pool_local_costs
+from eval.metrics.intensity import IntensityMetric
+from eval.metrics.union_windows import union_window_sum
 from eval.metrics.srwcr_upstream.local_least_squares_error import (
     _extract_b_spline_features,
-    _JointRegionalDensity,
 )
 from eval.registration.mapping_utils import sample_image_pair_and_masks, shift_with_zeros
 
@@ -38,23 +38,22 @@ def regional_features(values, mask, num_bins):
     return RegionalFeatures(torch.cat(probabilities), torch.cat(moments))
 
 
-def regional_costs(target, source, displacement, kernel, spacing, padding, chunk_size, epsilon):
+def regional_costs(target, source, displacement, native_width, spacing, chunk_size, epsilon):
     """reduce the upstream joint histogram to sufficient moments per region.
 
     return conditional costs and region masses separately; the discrete
     solver needs a cost at each cell, not a globally weighted scalar.
     """
     def spatial_sum(values):
-        return _JointRegionalDensity._spatially_separable_conv(
-            values, kernel, spacing, padding, (0, 1, 2)
-        )
+        return union_window_sum(values, native_width, spacing)
 
     moments = spatial_sum(
         shift_with_zeros(source.moments[:, :1], displacement) * target.moments
     )
     mass, first, second = moments.split(1, dim=1)
-    # Match upstream's global normalization before its regional epsilons.
-    denominator = mass + epsilon * mass.sum((2, 3, 4), keepdim=True)
+    # Each union is an independent global histogram, not one region of a
+    # jointly normalized collection of overlapping regions.
+    denominator = mass + epsilon * mass
     valid = mass > 0
     denominator = torch.where(valid, denominator, 1)
     variance = second / denominator - (first / denominator).square()
@@ -118,17 +117,11 @@ class SRWCRMetric(IntensityMetric):
         target, source = self.cost_feature_pairs[direction_index]
         assert sampling_spacing > 0
         assert all(size % sampling_spacing == 0 for size in target.moments.shape[2:])
-        # Sample the native B-spline support at every integer image voxel.
-        # The extra endpoint is zero; support width remains 4 * window_stride.
-        size = 4 * self.window_stride + 1
-        kernel = _JointRegionalDensity._build_kernel(
-            size, self.window_stride, target.moments.device, target.moments.dtype
-        )
         costs, mass = regional_costs(
-            target, source, displacement, kernel, 1,
-            size // 2, self.bin_chunk_size, self.epsilon,
+            target, source, displacement, 4 * self.window_stride,
+            sampling_spacing, self.bin_chunk_size, self.epsilon,
         )
-        return pool_local_costs(costs, mass > 0, sampling_spacing, self.empty_cost)
+        return costs.mean((0, 1))
 
     def tensor_loss(self, fixed, moving, mask):
         losses = []

@@ -66,14 +66,12 @@ def histogram_reference(metric, first, second, first_mask, second_mask, displace
     second = shift_with_zeros(second, displacement)
     support = first_mask & shift_with_zeros(second_mask, displacement)
     radius = metric.cost_patch_size // 2
-    dense = torch.full(first.shape, metric.empty_cost, dtype=torch.float32)
-    valid = torch.zeros_like(first, dtype=torch.bool)
-    for center in product(*[range(n) for n in first.shape[2:]]):
-        patch = tuple(slice(max(0, v - radius), min(n, v + radius + 1))
+    dense = torch.full((1, first.shape[1], *[n // 2 for n in first.shape[2:]]), metric.empty_cost)
+    for center in product(*[range(n // 2) for n in first.shape[2:]]):
+        patch = tuple(slice(max(0, 2 * v - radius), min(n, 2 * v + 2 + radius))
                       for v, n in zip(center, first.shape[2:]))
         mask = support[(0, 0, *patch)]
         for channel in range(first.shape[1]):
-            valid[(0, channel, *center)] = mask.any()
             a = first[(0, channel, *patch)][mask]
             b = second[(0, channel, *patch)][mask]
             if not a.numel() or a.max() == a.min() or b.max() == b.min():
@@ -93,7 +91,7 @@ def histogram_reference(metric, first, second, first_mask, second_mask, displace
                 hj = -(joint * joint.clamp_min(epsilon).log()).sum()
                 score = -(ha + hb) / hj.clamp_min(epsilon)
             dense[(0, channel, *center)] = score
-    return intensity.pool_local_costs(dense, valid, 2, metric.empty_cost)
+    return dense.mean((0, 1))
 
 
 @pytest.fixture(autouse=True)
@@ -208,20 +206,19 @@ def test_cost_volume_xyz_direction_and_scalar_patch_parity(name):
         return
     shifted = shift_with_zeros(moving, (-2, 0, 0))
     shifted_mask = shift_with_zeros(mask, (-2, 0, 0))
-    scores = []
-    if name == "local_ncc":
-        dense = metric.upstream(shifted, fixed)
-        supported = F.max_pool3d((~shifted_mask).float(), 3, 1, 1) == 0
-    for center in product(range(2, 4), range(4, 6), range(4, 6)):
-        slices = tuple(slice(max(0, v - 2), min(n, v + 3))
-                       for v, n in zip(center, fixed.shape[2:]))
-        patch = (slice(None), slice(None), *slices)
-        if name == "local_ncc":
-            scores.append(dense[patch][supported[patch]].mean())
-        else:
-            scores.append(metric.loss(mapping(fixed[patch]),
-                                      mapping(shifted[patch], shifted_mask[patch])))
-    torch.testing.assert_close(costs[1, *index], torch.stack(scores).mean())
+    # One squared NCC over the union, not an average of smaller NCCs.
+    radius = metric.cost_patch_size // 2
+    patch = (slice(None), slice(None), *[
+        slice(max(0, 2 * v - radius), min(n, 2 * v + 2 + radius))
+        for v, n in zip(index, fixed.shape[2:])
+    ])
+    support = shifted_mask[patch]
+    a, b = fixed[patch][support], shifted[patch][support]
+    a, b = a - a.mean(), b - b.mean()
+    expected = -((a * b).sum().square() + metric.upstream.smooth_nr) / (
+        a.square().sum().clamp_min(metric.upstream.smooth_dr)
+        * b.square().sum().clamp_min(metric.upstream.smooth_dr))
+    torch.testing.assert_close(costs[1, *index], expected)
 
 
 

@@ -30,9 +30,6 @@ def fill_masked_image(
     """reproduce upstream masked-convexadam nearest-fill preprocessing."""
     spatial_shape = tuple(int(value) for value in image.shape[2:])
     assert erosion_kernel_size % 2 == 1
-    assert all(value % downsample_factor == 0 for value in spatial_shape), (
-        "masked ConvexAdam preprocessing expects divisible spatial sizes"
-    )
     padding = erosion_kernel_size // 2
     average = nn.Sequential(
         nn.ReplicationPad3d(padding),
@@ -58,7 +55,7 @@ def fill_masked_image(
     filled_downsampled = downsampled[indices][None, None]
     filled = F.interpolate(
         filled_downsampled,
-        scale_factor=downsample_factor,
+        size=spatial_shape,
         mode="trilinear",
         align_corners=False,
     )

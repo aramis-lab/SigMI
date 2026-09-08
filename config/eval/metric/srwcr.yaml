@@ -2,7 +2,8 @@ name: srwcr
 channel_mode: first
 # LoCoR experiments' released SRWCR baseline defaults.
 num_bins: 32
-# Sets native cubic B-spline support to 4 * window_stride stage voxels.
+# Continuous B-spline support and native cost-window width: 4 * window_stride.
+# Discrete union width: 4 * window_stride + solver grid spacing - 1.
 window_stride: 4
 local_cost:
   # Execution batching only; does not change the objective.

@@ -3,8 +3,9 @@ channel_mode: first
 # Same MONAI b-spline histogram as Mattes MI; Studholme entropy normalization.
 num_bins: 23
 entropy_epsilon: 1.0e-7
-# Native-grid window NMI, averaged into control cells; continuous loss is global NMI.
+# One NMI score per control-cell window union; continuous loss remains global NMI.
 local_cost:
-  patch_size: 9
+  # Native window width; union width is patch_size + solver grid spacing - 1.
+  patch_size: 17
   # Execution memory limit; image-wide memberships are shared across windows.
   bin_pair_batch_size: 16

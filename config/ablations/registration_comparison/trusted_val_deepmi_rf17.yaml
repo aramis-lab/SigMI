@@ -1,0 +1,12 @@
+# @package _global_
+
+defaults:
+  - override /eval/metric@eval.registration.metric: deepmi
+  - _self_
+
+eval:
+  target:
+    run_id: 20260905_213134_rf_synthetic_bs32_100k
+    hydra_multirun_dir: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/outputs_multirun/20260905_213134_rf_synthetic_bs32_100k
+    hydra_run_dir: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/outputs_multirun/20260905_213134_rf_synthetic_bs32_100k/0_20260905_213134_rf_synthetic_bs32_100k
+    checkpoint_glob: last-100000.ckpt

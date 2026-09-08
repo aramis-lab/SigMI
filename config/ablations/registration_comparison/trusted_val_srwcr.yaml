@@ -1,0 +1,5 @@
+# @package _global_
+
+defaults:
+  - override /eval/metric@eval.registration.metric: srwcr
+  - _self_

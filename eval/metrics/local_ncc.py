@@ -1,7 +1,9 @@
 from monai.losses import LocalNormalizedCrossCorrelationLoss
+import torch
 import torch.nn.functional as F
 
-from eval.metrics.intensity import IntensityMetric, pool_local_costs
+from eval.metrics.intensity import IntensityMetric
+from eval.metrics.union_windows import union_window_sum, union_window_extrema
 from eval.registration.mapping_utils import sample_image_pair_and_masks, shift_with_zeros
 
 
@@ -41,26 +43,24 @@ class LocalNCCMetric(IntensityMetric):
 
     def local_costs(self, direction_index, fixed, moving, displacement, sampling_spacing):
         first, second, first_mask, second_mask, _ = sample_image_pair_and_masks(
-            fixed, moving, self.channel_mode
+            fixed, moving, self.channel_mode,
         )
-        second = shift_with_zeros(second, displacement)
+        first = first.float()
+        second = shift_with_zeros(second.float(), displacement)
         mask = first_mask & shift_with_zeros(second_mask, displacement)
-        scores = self.upstream(second, first)
-        supported = F.max_pool3d(
-            (~mask).float(), self.kernel_size, stride=1, padding=self.kernel_size // 2
-        ) == 0
         width = self.cost_patch_size
-        fraction = F.avg_pool3d(F.pad(supported.to(scores.dtype), (width // 2,) * 6), width, stride=1)
-        dense = F.avg_pool3d(F.pad(scores * supported, (width // 2,) * 6), width, stride=1)
-        dense = dense / fraction.clamp_min(1 / width ** 3)
-        # Constant local support carries no correspondence information.
-        informative = None
-        for image in (first, second):
-            high = F.max_pool3d(image.masked_fill(~mask, -float('inf')),
-                                width, stride=1, padding=width // 2)
-            low = -F.max_pool3d(-image.masked_fill(~mask, float('inf')),
-                                width, stride=1, padding=width // 2)
-            varying = high > low
-            informative = varying if informative is None else informative & varying
-        dense = dense * informative
-        return pool_local_costs(dense, fraction > 0, sampling_spacing, self.empty_cost)
+        count = union_window_sum(mask.float(), width, sampling_spacing)
+        denominator = count.clamp_min(1)
+        channels = first.shape[1]
+        moments = union_window_sum(torch.cat((
+            first, second, first.square(), second.square(), first * second,
+        ), 1) * mask, width, sampling_spacing)
+        a, b, aa, bb, ab = moments.split(channels, 1)
+        cross = ab - a * b / denominator
+        va = (aa - a.square() / denominator).clamp_min(self.upstream.smooth_dr)
+        vb = (bb - b.square() / denominator).clamp_min(self.upstream.smooth_dr)
+        scores = -(cross.square() + self.upstream.smooth_nr) / (va * vb)
+        amin, amax = union_window_extrema(first, mask, width, sampling_spacing)
+        bmin, bmax = union_window_extrema(second, mask, width, sampling_spacing)
+        informative = (count > 0) & (amax > amin) & (bmax > bmin)
+        return torch.where(informative, scores, self.empty_cost).mean((0, 1))

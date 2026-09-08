@@ -66,69 +66,42 @@ window is supported. These policies are explicit adapter behavior.
 
 ## Offset-cost volume for the ConvexAdam convex stage
 
-The continuous stage uses the full-image loss above. Displacement signs
-follow `enumerate_cost_volume`: candidate `d` samples moving at `x + spacing*d`.
-Channels are averaged independently.
+For NCC, Mattes MI, NMI and SRWCR, one comparison is made per control cell
+and candidate offset. A cell contains q consecutive native voxel centers per
+axis. If a voxel window has width w, the union has width w+q-1. Cell k uses
+[k*q-floor(w/2), (k+1)*q+w-1-floor(w/2)) per axis, clipped at image boundaries.
+For even w this explicitly assigns the extra halo voxel to the lower side.
+Only jointly valid fixed/moving voxel pairs contribute. Channels are scored
+independently and then averaged. There is no averaging of per-voxel metric
+scores or subsequent cost pooling in these four adapters.
 
-All four intensity metrics now follow DeepMI's dense-cost construction:
-score each native image voxel for a candidate displacement, then average the
-valid local scores inside each non-overlapping solver control cell. Images
-are not downsampled for this calculation, and costs receive no additional
-control-grid box filtering. Empty cells receive the metric's neutral cost.
+* NCC: one negative squared correlation over the union, using MONAI's
+  numerator smoothing and variance floors. Five summed moments and the valid
+  sample count replace the dense 3-cubed NCC map in this discrete stage.
+* Mattes MI/NMI: one joint histogram over the union, retaining separate
+  image-wide intensity ranges and MONAI boxcar-fixed/cubic-moving memberships.
+  MI uses its usual log-ratio reduction; NMI uses the Studholme entropy ratio.
+  Joint-bin batches bound execution memory; they do not alter the objective.
+* SRWCR: one global regional correlation ratio over the union with uniform
+  spatial weights, using the upstream B-spline intensity memberships and
+  target-bin centers. Its sufficient-moment reduction equals an explicit
+  normalized joint histogram. Each union is normalized independently,
+  including upstream-style epsilon terms; there is no cross-cell mass
+  normalization. This replaces spatial B-spline weighting in the cost volume.
 
-Mattes MI and NMI use `local_cost.patch_size: 9` windows around every voxel.
-Boundary windows are cropped and histogram samples exclude invalid voxels.
-Constant windows retain neutral costs (MI: 0, NMI: -1). Each image/channel
-uses its own intensity range over its valid voxels, held fixed across all
-windows and candidate offsets. MONAI supplies the boxcar-fixed and
-cubic-moving memberships once per image/channel, in float32 even when the
-solver supplies half-precision images. Invalid voxels have zero membership.
-Separable box filters accumulate local marginals and joint histograms,
-normalized by each window's valid overlap. Joint bins are streamed in batches
-(`local_cost.bin_pair_batch_size: 16`) to avoid storing a full joint histogram
-at every voxel. This parameter controls execution memory only.
+The same union rule applies to every image-based metric: w=17 for
+NCC/MI/NMI and w=4*window_stride=16 for SRWCR. No extra inner-kernel
+halo is added for NCC or any other metric.
+Separable reductions stride by q at each axis, yielding control-grid-sized
+histograms/moments directly rather than dense local histograms. Empty unions
+receive neutral costs (NCC/MI: 0, NMI: -1, SRWCR: 1). NCC/MI/NMI also assign
+neutral costs to constant-intensity unions, as before.
 
-This replaces the previous per-window intensity ranges, so earlier
-ConvexAdam Mattes MI/NMI results do not describe this estimator. The
-differentiable full-image losses are unchanged: MONAI still determines
-ranges from the supplied current valid overlap on each evaluation.
-
-NCC computes MONAI's dense squared-NCC map (kernel size 3), averages supported
-scores in `local_cost.patch_size: 9` windows, and then averages them into
-control cells. Invalid NCC support is excluded and constant windows have
-cost 0. The 9-voxel window defaults are our choice, not upstream defaults.
-
-SRWCR scores a native cubic B-spline region around every image voxel.
-`window_stride: 4` sets a **16-voxel-wide spatial support per axis**,
-independently of control-grid spacing. Integer-centered sampling uses 17
-taps with zero endpoint weights, so it does not enlarge that support.
-Boundary and invalid voxels carry zero weight. Only regions with nonzero
-mass enter the cell mean; an entirely empty cell has cost 1.
-
-Like DeepMI's cost path, SRWCR caches full-image representations once per pair
-and reuses them in both directions. These are the released code's soft
-intensity-bin assignments (one global intensity range per image/channel),
-plus their first two moments. Each displacement shifts moving assignments
-and evaluates separable B-spline weighted sums across all regions together.
-The local conditional-variance formula only needs zeroth/first moments per
-source bin and a second target moment, so we avoid the full bins-by-bins
-histogram. `local_cost.bin_chunk_size: 4` bounds temporary bin products and
-changes execution batching only. Cached storage still scales with image size
-and bin count; this is not constant-memory streaming.
-
-The regional calculation retains upstream's normalization and stabilization
-(`local_cost.epsilon: 1e-6`). It exposes **conditional regional costs** rather
-than their globally weighted sum: each CA cell needs its own score, without
-favoring regions with less overlap. On the original upstream sampling lattice,
-weighting these scores by their region masses recovers the released scalar
-loss. This is tested against upstream, and discrete scores are also checked
-against independently formed full joint histograms. The continuous loss and
-its custom backward still call the unchanged upstream implementation.
-
-These wrappers implement `Metric`, not `EncodedMetric`: they can be used by
-mapping-based registration but do not claim independent reusable feature
-encodings for retrieval. The existing native ANTs solver does not optimize
-arbitrary PyTorch metric losses; adding a FireANTs solver is separate work.
+DeepMI and descriptor metrics are unchanged, as are all continuous
+differentiable losses and the metric interface. In particular, continuous NCC
+still uses its native local kernel and continuous SRWCR retains its upstream
+spatial B-spline weighting. Previous dense-cost sanity runs evaluate a
+different discrete objective and must be labeled accordingly.
 
 ## Reproduce validation
 

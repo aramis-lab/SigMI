@@ -5,6 +5,7 @@ kernel_size: 3
 kernel_type: rectangular
 smooth_nr: 0.0
 smooth_dr: 1.0e-5
-# Average dense NCC scores in this native-grid window, then into control cells.
+# One global NCC score per control-cell window union.
 local_cost:
-  patch_size: 9
+  # Native window width; union width is patch_size + solver grid spacing - 1.
+  patch_size: 17

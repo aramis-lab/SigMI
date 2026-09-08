@@ -1,18 +1,8 @@
 import torch
-import torch.nn.functional as F
 
 from eval.metrics.cost_volume import enumerate_cost_volume
-from eval.metrics.intensity import local_extrema, pool_local_costs
+from eval.metrics.union_windows import union_window_sum, union_window_extrema
 from eval.registration.mapping_utils import sample_image_pair_and_masks, shift_with_zeros
-
-
-def window_mean(values, width):
-    """average a zero-padded cube with separable filters."""
-    for axis in range(3):
-        kernel = tuple(width if i == axis else 1 for i in range(3))
-        padding = tuple(width // 2 if i // 2 == 2 - axis else 0 for i in range(6))
-        values = F.avg_pool3d(F.pad(values, padding), kernel, stride=1)
-    return values
 
 
 def image_weights(upstream, values, mask, order):
@@ -77,30 +67,30 @@ def weighted_local_costs(
     second = shift_with_zeros(second, displacement)
     mask = first_mask & shift_with_zeros(second_mask, displacement)
     second_weights = shift_with_zeros(second_weights, displacement)
-    fraction = window_mean(mask.float(), width)
-    denominator = fraction.clamp_min(1 / width ** 3)
-    amin, amax = local_extrema(first.float(), mask, width)
-    bmin, bmax = local_extrema(second.float(), mask, width)
+    count = union_window_sum(mask.float(), width, sampling_spacing)
+    denominator = count.clamp_min(1)
+    amin, amax = union_window_extrema(first.float(), mask, width, sampling_spacing)
+    bmin, bmax = union_window_extrema(second.float(), mask, width, sampling_spacing)
     informative = (amax > amin) & (bmax > bmin)
     bins = metric.upstream.num_bins
     costs = []
     for channel in range(first.shape[1]):
         fixed_weights = first_weights[channel:channel + 1] * mask
         moving_weights = second_weights[channel:channel + 1] * mask
-        pa = window_mean(moving_weights, width) / denominator
-        pb = window_mean(fixed_weights, width) / denominator
-        accumulated = torch.zeros_like(fraction)
+        pa = union_window_sum(moving_weights, width, sampling_spacing) / denominator
+        pb = union_window_sum(fixed_weights, width, sampling_spacing) / denominator
+        accumulated = torch.zeros_like(count)
         for start in range(0, bins * bins, metric.bin_pair_batch_size):
             pairs = torch.arange(
                 start, min(start + metric.bin_pair_batch_size, bins * bins),
                 device=first.device,
             )
             a, b = pairs // bins, pairs % bins
-            joint = window_mean(
-                moving_weights[:, a] * fixed_weights[:, b], width,
+            joint = union_window_sum(
+                moving_weights[:, a] * fixed_weights[:, b], width, sampling_spacing,
             ) / denominator
             accumulated += metric.joint_terms(joint, pa[:, a] * pb[:, b]).sum(1, keepdim=True)
         loss = metric.histogram_cost(accumulated, pa, pb)
         costs.append(torch.where(informative[:, channel:channel + 1], loss, metric.empty_cost))
     dense = torch.cat(costs, dim=1)
-    return pool_local_costs(dense, fraction > 0, sampling_spacing, metric.empty_cost)
+    return dense.mean((0, 1))
