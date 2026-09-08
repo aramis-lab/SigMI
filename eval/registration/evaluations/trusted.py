@@ -55,7 +55,7 @@ def landmark_tre(metadata, grid_affine, displacement):
 
 def evaluate(sample, displacement):
     metadata = sample["metadata"]
-    assert metadata["preprocessing_format"] == "trusted_voxel_v3"
+    assert metadata["preprocessing_format"] == "trusted_voxel_v4"
     np.testing.assert_allclose(sample["fixed_nifti_affine"], sample["moving_nifti_affine"])
     field = displacement.detach().cpu().numpy()
     fixed = _label_map_xyz(sample["fixed_label_map"]) > 0

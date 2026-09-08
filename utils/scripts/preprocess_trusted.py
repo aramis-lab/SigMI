@@ -9,13 +9,21 @@ import re
 
 import nibabel as nib
 import numpy as np
-from scipy.ndimage import affine_transform, center_of_mass, label
+from scipy.ndimage import (
+    affine_transform,
+    binary_closing,
+    binary_fill_holes,
+    binary_opening,
+    center_of_mass,
+    label,
+)
 
 
 # Fixed preparation recipe; these are data-format choices, not solver settings.
 SPACING_MM = 2.0
-FORMAT = "trusted_voxel_v3"
+FORMAT = "trusted_voxel_v4"
 NOISE_LEVELS = (0, 2, 4, 6, 8, 10)
+US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS = 4
 # Source: release README.txt US_cv1--5 / IRCAD/trusted_code_nsd reganalysis.yml,
 # commit 1444db4938e3d5912f974828eb467da11061855f. Never generate new folds.
 OFFICIAL_FOLDS = (
@@ -77,6 +85,27 @@ def resample(values, source_affine, shape, affine, order):
     )
 
 
+def disk(radius):
+    y, x = np.ogrid[-radius:radius + 1, -radius:radius + 1]
+    return x * x + y * y <= radius * radius
+
+
+def ultrasound_acquisition_support(values):
+    """isolate the main ultrasound fan from graphics baked into the volume."""
+    assert values.ndim == 3
+    projected_signal = values.max(axis=2) > 0
+    structure = disk(US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS)
+    opened = binary_opening(projected_signal, structure=structure)
+    components, count = label(opened)
+    assert count > 0, "US volume has no connected signal after support-mask opening"
+    counts = np.bincount(components.ravel())
+    main_label = np.argmax(counts[1:]) + 1
+    support = binary_closing(components == main_label, structure=structure)
+    support = binary_fill_holes(support)
+    assert support.any()
+    return support
+
+
 def save_volume(path, values, affine):
     path.parent.mkdir(parents=True, exist_ok=True)
     image = nib.Nifti1Image(values, affine)
@@ -127,13 +156,25 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
     paths = {name: f"cases/{case}/{name}.nii.gz" for name in ("ct", "us", "ct_mask", "us_mask", "ct_valid", "us_valid")}
     for name, image, image_affine in (("ct", ct, ct.affine), ("us", us, initial @ us.affine)):
         values = np.asarray(image.dataobj, dtype=np.float32)
+        if name == "us":
+            support_2d = ultrasound_acquisition_support(values)
+            values *= support_2d[:, :, None]
+            support = np.broadcast_to(support_2d[:, :, None], image.shape).astype(np.uint8)
+        else:
+            support = np.ones(image.shape, dtype=np.uint8)
         prepared = resample(values, image_affine, shape, affine, order=1)
         assert np.isfinite(prepared).all()
         save_volume(output / paths[name], prepared, affine)
         del values, prepared
-        support = np.ones(image.shape, dtype=np.uint8)
         support = resample(support, image_affine, shape, affine, order=0)
         save_volume(output / paths[f"{name}_valid"], support, affine)
+    us_landmark_voxels = nib.affines.apply_affine(np.linalg.inv(us.affine), us_ldk)
+    us_landmark_indices = np.rint(us_landmark_voxels[:, :2]).astype(int)
+    assert np.all(us_landmark_indices >= 0)
+    assert np.all(us_landmark_indices < np.asarray(support_2d.shape))
+    assert support_2d[us_landmark_indices[:, 0], us_landmark_indices[:, 1]].all(), (
+        f"US support excludes a released landmark: {kidney}"
+    )
     for name, path, image_affine in (
         ("ct", root / f"CT_DATA/CT_masks/GT_estimated_masksCT/{patient}_maskCT.nii.gz", ct.affine),
         ("us", root / f"US_DATA/US_masks/GT_estimated_masksUS/{kidney}_maskUS.nii.gz", initial @ us.affine),
@@ -143,6 +184,10 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
         assert image.shape == original.shape
         np.testing.assert_allclose(image.affine, original.affine, atol=1e-4)
         values = kidney_mask(image, ct_world) if name == "ct" else (np.asanyarray(image.dataobj) > 0).astype(np.uint8)
+        if name == "us":
+            assert np.all(~values.astype(bool) | support_2d[:, :, None]), (
+                f"US support excludes part of the released kidney mask: {kidney}"
+            )
         prepared = resample(values, image_affine, shape, affine, order=0)
         assert prepared.any(), f"empty prepared {name} kidney: {case}"
         save_volume(output / paths[f"{name}_mask"], prepared, affine)
@@ -163,6 +208,8 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
         "initialization_relfile": str(init_path.relative_to(root)),
         "initialization_sha256": hashlib.sha256(init_path.read_bytes()).hexdigest(),
         "moving_resampled_to_fixed_grid": True, "preprocessing_format": FORMAT,
+        "us_support_method": "nonzero_z_projection_open_largest_close_fill",
+        "us_support_morphology_radius_pixels": US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS,
     }
 
 
@@ -202,6 +249,8 @@ def preprocess_trusted(root, output, noise_std_mm=0):
         "format": FORMAT, "dataset": "TRUSTED", "doi": "10.1038/s41597-025-04467-1",
         "spacing_policy": "ct_frame_isotropic", "spacing_mm": SPACING_MM, "noise_std_mm": noise_std_mm,
         "tre_space": "native_us_world_mm", "mask_metrics_grid": "prepared_ct_2mm",
+        "us_support_method": "nonzero_z_projection_open_largest_close_fill",
+        "us_support_morphology_radius_pixels": US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS,
         "official_fold_kidneys": folds,
         "readme_sha256": hashlib.sha256((root / "README.txt").read_bytes()).hexdigest(),
     }

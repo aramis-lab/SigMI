@@ -14,7 +14,13 @@ from eval.registration.solvers.factory import build_solver
 from eval.registration.evaluator import run_registration_eval
 from eval.registration.slicer_export import _unregistered_state, _trusted_landmark_payload
 from eval.metrics.factory import build_metric
-from utils.scripts.preprocess_trusted import OFFICIAL_FOLDS, ct_grid, prepare_pair, preprocess_trusted
+from utils.scripts.preprocess_trusted import (
+    OFFICIAL_FOLDS,
+    ct_grid,
+    prepare_pair,
+    preprocess_trusted,
+    ultrasound_acquisition_support,
+)
 
 
 def save_image(path, values, affine):
@@ -35,13 +41,15 @@ def release_pair(root, kidney):
     ct_mask = np.zeros((24, 28, 32), dtype=np.uint8)
     ct_mask[3:10, 8:20, 10:22] = 255
     ct_mask[15:22, 8:20, 10:22] = 255
-    us_mask = np.zeros((10, 12, 14), dtype=np.uint8)
-    us_mask[2:7, 3:8, 4:9] = 255
+    us_mask = np.zeros((24, 28, 14), dtype=np.uint8)
+    us_mask[7:14, 8:16, 4:9] = 255
+    us_values = np.zeros_like(us_mask, dtype=np.float32)
+    us_values[2:22, 2:26] = 1
     save_image(root / f"CT_DATA/CT_images/{patient}_imgCT.nii.gz", ct_mask.astype(np.float32), ct_affine)
     save_image(root / f"CT_DATA/CT_masks/GT_estimated_masksCT/{patient}_maskCT.nii.gz", ct_mask, ct_affine)
-    save_image(root / f"US_DATA/US_images/{kidney}_imgUS.nii.gz", us_mask.astype(np.float32), us_affine)
+    save_image(root / f"US_DATA/US_images/{kidney}_imgUS.nii.gz", us_values, us_affine)
     save_image(root / f"US_DATA/US_masks/GT_estimated_masksUS/{kidney}_maskUS.nii.gz", us_mask, us_affine)
-    us = nib.affines.apply_affine(us_affine, np.array([[4,5,6], [3,5,6], [5,5,6], [4,6,6], [4,5,7], [4,4,6], [4,5,5]]))
+    us = nib.affines.apply_affine(us_affine, np.array([[10,12,6], [9,12,6], [11,12,6], [10,13,6], [10,12,7], [10,11,6], [10,12,5]]))
     target = nib.affines.apply_affine(ct_affine, [6 if kidney[-1] == "L" else 18, 14, 16])
     initial = np.diag([1.2, 1.2, 1.2, 1.])
     initial[:3, 3] = target - initial[:3, :3] @ us[0]
@@ -125,6 +133,20 @@ def test_full_and_official_splits(prepared):
         image = nib.load(output / rows[0][relfile])
         assert image.shape == saved.shape
         np.testing.assert_array_equal(image.affine, saved.affine)
+
+
+def test_ultrasound_acquisition_support_removes_display_graphics():
+    values = np.zeros((64, 72, 8), dtype=np.uint8)
+    values[8:56, 12:62] = 20
+    values[25:35, 30:40] = 0
+    values[2:8, 3:9] = 255
+    values[3:61, 68] = 255
+    support = ultrasound_acquisition_support(values)
+    assert support.shape == values.shape[:2]
+    assert support[20, 20]
+    assert support[30, 35]
+    assert not support[4, 5]
+    assert not support[30, 68]
 
 
 def test_loading_geometry_tre_and_noise(prepared, tmp_path):
