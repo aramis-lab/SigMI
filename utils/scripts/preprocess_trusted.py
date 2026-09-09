@@ -21,9 +21,11 @@ from scipy.ndimage import (
 
 # Fixed preparation recipe; these are data-format choices, not solver settings.
 SPACING_MM = 2.0
-FORMAT = "trusted_voxel_v4"
+FORMAT = "trusted_voxel_v5"
 NOISE_LEVELS = (0, 2, 4, 6, 8, 10)
 US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS = 4
+US_PREVIEW_SEARCH_SLICES = 64
+US_PREVIEW_MAX_OCCUPANCY_RATIO = 0.25
 # Source: release README.txt US_cv1--5 / IRCAD/trusted_code_nsd reganalysis.yml,
 # commit 1444db4938e3d5912f974828eb467da11061855f. Never generate new folds.
 OFFICIAL_FOLDS = (
@@ -91,9 +93,18 @@ def disk(radius):
 
 
 def ultrasound_acquisition_support(values):
-    """isolate the main ultrasound fan from graphics baked into the volume."""
+    """find the real sweep and isolate its fan from baked-in graphics."""
     assert values.ndim == 3
-    projected_signal = values.max(axis=2) > 0
+    early_nonzero = np.count_nonzero(
+        values[:, :, :US_PREVIEW_SEARCH_SLICES + 1], axis=(0, 1)
+    )
+    assert np.all(early_nonzero > 0)
+    occupancy_ratios = early_nonzero[1:] / early_nonzero[:-1]
+    sweep_start = int(np.argmin(occupancy_ratios)) + 1
+    assert occupancy_ratios[sweep_start - 1] < US_PREVIEW_MAX_OCCUPANCY_RATIO, (
+        "US volume has no clear transition from the preview frames to the sweep"
+    )
+    projected_signal = values[:, :, sweep_start:].max(axis=2) > 0
     structure = disk(US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS)
     opened = binary_opening(projected_signal, structure=structure)
     components, count = label(opened)
@@ -103,7 +114,7 @@ def ultrasound_acquisition_support(values):
     support = binary_closing(components == main_label, structure=structure)
     support = binary_fill_holes(support)
     assert support.any()
-    return support
+    return support, sweep_start
 
 
 def save_volume(path, values, affine):
@@ -157,9 +168,12 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
     for name, image, image_affine in (("ct", ct, ct.affine), ("us", us, initial @ us.affine)):
         values = np.asarray(image.dataobj, dtype=np.float32)
         if name == "us":
-            support_2d = ultrasound_acquisition_support(values)
+            support_2d, sweep_start = ultrasound_acquisition_support(values)
             values *= support_2d[:, :, None]
+            values[:, :, :sweep_start] = 0
             support = np.broadcast_to(support_2d[:, :, None], image.shape).astype(np.uint8)
+            support[:, :, :sweep_start] = 0
+            source_us_support = support
         else:
             support = np.ones(image.shape, dtype=np.uint8)
         prepared = resample(values, image_affine, shape, affine, order=1)
@@ -169,10 +183,12 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
         support = resample(support, image_affine, shape, affine, order=0)
         save_volume(output / paths[f"{name}_valid"], support, affine)
     us_landmark_voxels = nib.affines.apply_affine(np.linalg.inv(us.affine), us_ldk)
-    us_landmark_indices = np.rint(us_landmark_voxels[:, :2]).astype(int)
+    us_landmark_indices = np.rint(us_landmark_voxels).astype(int)
     assert np.all(us_landmark_indices >= 0)
-    assert np.all(us_landmark_indices < np.asarray(support_2d.shape))
-    assert support_2d[us_landmark_indices[:, 0], us_landmark_indices[:, 1]].all(), (
+    assert np.all(us_landmark_indices < np.asarray(source_us_support.shape))
+    assert source_us_support[
+        us_landmark_indices[:, 0], us_landmark_indices[:, 1], us_landmark_indices[:, 2]
+    ].all(), (
         f"US support excludes a released landmark: {kidney}"
     )
     for name, path, image_affine in (
@@ -185,7 +201,7 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
         np.testing.assert_allclose(image.affine, original.affine, atol=1e-4)
         values = kidney_mask(image, ct_world) if name == "ct" else (np.asanyarray(image.dataobj) > 0).astype(np.uint8)
         if name == "us":
-            assert np.all(~values.astype(bool) | support_2d[:, :, None]), (
+            assert np.all(~values.astype(bool) | source_us_support.astype(bool)), (
                 f"US support excludes part of the released kidney mask: {kidney}"
             )
         prepared = resample(values, image_affine, shape, affine, order=0)
@@ -208,8 +224,9 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
         "initialization_relfile": str(init_path.relative_to(root)),
         "initialization_sha256": hashlib.sha256(init_path.read_bytes()).hexdigest(),
         "moving_resampled_to_fixed_grid": True, "preprocessing_format": FORMAT,
-        "us_support_method": "nonzero_z_projection_open_largest_close_fill",
+        "us_support_method": "detect_preview_then_nonzero_sweep_projection_open_largest_close_fill",
         "us_support_morphology_radius_pixels": US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS,
+        "us_preview_slices_removed": sweep_start,
     }
 
 
@@ -249,8 +266,10 @@ def preprocess_trusted(root, output, noise_std_mm=0):
         "format": FORMAT, "dataset": "TRUSTED", "doi": "10.1038/s41597-025-04467-1",
         "spacing_policy": "ct_frame_isotropic", "spacing_mm": SPACING_MM, "noise_std_mm": noise_std_mm,
         "tre_space": "native_us_world_mm", "mask_metrics_grid": "prepared_ct_2mm",
-        "us_support_method": "nonzero_z_projection_open_largest_close_fill",
+        "us_support_method": "detect_preview_then_nonzero_sweep_projection_open_largest_close_fill",
         "us_support_morphology_radius_pixels": US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS,
+        "us_preview_search_slices": US_PREVIEW_SEARCH_SLICES,
+        "us_preview_max_occupancy_ratio": US_PREVIEW_MAX_OCCUPANCY_RATIO,
         "official_fold_kidneys": folds,
         "readme_sha256": hashlib.sha256((root / "README.txt").read_bytes()).hexdigest(),
     }

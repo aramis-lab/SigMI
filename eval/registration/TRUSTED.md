@@ -23,7 +23,7 @@ the repo's fold-creation script. Use a separate output directory for each level.
 At zero noise there are 59 evaluations; otherwise there are 295, still only
 59 unique kidneys and 39 unique patients. All repetitions stay in the same split.
 
-The fixed recipe is versioned `trusted_voxel_v4`:
+The fixed recipe is versioned `trusted_voxel_v5`:
 
 - CT fixed, US moving; both images are trilinearly resampled onto a shared
   **2 mm isotropic grid** preserving CT orientation, origin and voxel-centre
@@ -39,14 +39,18 @@ The fixed recipe is versioned `trusted_voxel_v4`:
   the registration objective. No mesh conversion, closing or hole filling.
 - The dataset supplies **no registration ROI masks**. Generated `*_valid` masks
   describe acquisition coverage. The released US NIfTIs contain a miniature
-  3D render, rulers and text baked into the image canvas. To exclude them without
-  using kidney annotations, preprocessing thresholds the maximum projection
-  along the acquisition axis at nonzero intensity, applies a 4-pixel binary
-  opening, keeps the largest connected component, then closes and fills it with
-  the same 4-pixel disk. The resulting 2D fan support is extruded through the
-  acquisition axis, zeros the US graphics before resampling, and becomes
-  `us_valid`. This is a dataset-cleaning choice, not an ROI or part of the
-  published TRUSTED protocol. Existing `solver.use_masks` controls use of the
+  3D render, rulers and text baked into the image canvas. Each volume also starts
+  with several copies of a dense 2D preview frame before the reconstructed sweep.
+  Preprocessing finds the largest nonzero-occupancy drop among the first 64 slice
+  transitions and requires the occupancy after it to be below 25% of the previous
+  slice. It preserves the original shape and affine but zeros this preview prefix.
+  It then thresholds a maximum projection of only the real sweep at nonzero
+  intensity, applies a 4-pixel binary opening, keeps the largest connected
+  component, then closes and fills it with the same 4-pixel disk. The resulting
+  2D fan support is extruded through the remaining sweep, zeros the other US
+  graphics before resampling, and becomes `us_valid`. This is a dataset-cleaning
+  choice rather than an ROI or part of the published TRUSTED protocol. Existing
+  `solver.use_masks` controls use of the
   generated support during registration. GT kidney masks remain separate
   `*_label_map` fields and never enter the support calculation or objective.
   Preparation fails if the derived support excludes a supplied landmark or any
@@ -60,7 +64,7 @@ grid**, so downsampling affects these metrics as well as registration.
 The authors use a native CT reference for mesh voxelization; our resampling
 and voxel-mask evaluation are explicit protocol differences. TRE remains in
 original US physical millimetres. Regenerate earlier preparations for the
-current v4 metadata contract; the evaluator accepts only v4.
+current v5 metadata contract; the evaluator accepts only v5.
 
 ## JSONs and normal evaluation
 
@@ -142,8 +146,10 @@ artifacts and a short affine solver run. Identity refinement is the mandatory
 baseline: its initial/final metrics must match. Short ConvexAdam and ANTs SyN
 runs also verify that prepared pairs use the existing solver interfaces.
 
-The v4 support recipe was checked first on local `200R`, then independently on
-five fold-1 volumes (`263R`, `263L`, `794R`, `794L`, `592R`). It retained 100%
-of every supplied kidney mask and all 35 landmarks. This checks those annotations
-and the reviewed local projection; it does not prove that every non-annotated tissue
-voxel is useful or that all 59 volumes share exactly the same display layout.
+The v5 cleanup was checked first on local `200R`, where it detects ten preview
+slices. A cross-fold sample of ten further volumes detects 10--13 preview slices;
+the first sweep slice has 11.0--14.7% of the preceding preview's occupancy. The
+removed prefixes contain no supplied kidney-mask voxels or landmarks, and the
+derived fan supports retain 100% of every sampled kidney mask and landmark. The
+full conversion repeats these containment checks for all 59 volumes and fails on
+any exception.

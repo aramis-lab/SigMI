@@ -55,7 +55,7 @@ def landmark_tre(metadata, grid_affine, displacement):
 
 def evaluate(sample, displacement):
     metadata = sample["metadata"]
-    assert metadata["preprocessing_format"] == "trusted_voxel_v4"
+    assert metadata["preprocessing_format"] == "trusted_voxel_v5"
     np.testing.assert_allclose(sample["fixed_nifti_affine"], sample["moving_nifti_affine"])
     field = displacement.detach().cpu().numpy()
     fixed = _label_map_xyz(sample["fixed_label_map"]) > 0
@@ -67,7 +67,13 @@ def evaluate(sample, displacement):
     affine = sample["fixed_nifti_affine"].cpu().numpy()
     initial["tre_mm"] = landmark_tre(metadata, affine, np.zeros_like(field))
     final["tre_mm"] = landmark_tre(metadata, affine, field)
-    result = {key: metadata[key] for key in ("kidney_id", "official_fold", "noise_std_mm", "repetition", "initialization_sha256", "preprocessing_format")}
+    result = {
+        key: metadata[key]
+        for key in (
+            "kidney_id", "official_fold", "noise_std_mm", "repetition",
+            "initialization_sha256", "preprocessing_format", "us_preview_slices_removed",
+        )
+    }
     result.update({"tre_space": "native_us_world_mm", "mask_metrics_grid": "prepared_ct_2mm", "trusted_empty_warped_mask": not bool(warped.any())})
     for key in METRICS:
         result[f"trusted_{key}"] = final[key]

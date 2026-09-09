@@ -44,7 +44,9 @@ def release_pair(root, kidney):
     us_mask = np.zeros((24, 28, 14), dtype=np.uint8)
     us_mask[7:14, 8:16, 4:9] = 255
     us_values = np.zeros_like(us_mask, dtype=np.float32)
-    us_values[2:22, 2:26] = 1
+    us_values[1:23, 1:27, :2] = 2
+    us_values[10:14, 10:18, 2] = 1
+    us_values[4:20, 4:24, 3:] = 1
     save_image(root / f"CT_DATA/CT_images/{patient}_imgCT.nii.gz", ct_mask.astype(np.float32), ct_affine)
     save_image(root / f"CT_DATA/CT_masks/GT_estimated_masksCT/{patient}_maskCT.nii.gz", ct_mask, ct_affine)
     save_image(root / f"US_DATA/US_images/{kidney}_imgUS.nii.gz", us_values, us_affine)
@@ -129,6 +131,7 @@ def test_full_and_official_splits(prepared):
     np.testing.assert_allclose(saved.affine[:3, :3], np.diag([-2., -2., 2.]))
     np.testing.assert_allclose(rows[0]["spacing_mm"], [2., 2., 2.])
     assert custom["source"]["spacing_mm"] == 2.0
+    assert rows[0]["us_preview_slices_removed"] == 2
     for relfile in ("moving_relfile", "fixed_label_map_relfile", "moving_label_map_relfile", "fixed_mask_relfile", "moving_mask_relfile"):
         image = nib.load(output / rows[0][relfile])
         assert image.shape == saved.shape
@@ -137,11 +140,14 @@ def test_full_and_official_splits(prepared):
 
 def test_ultrasound_acquisition_support_removes_display_graphics():
     values = np.zeros((64, 72, 8), dtype=np.uint8)
-    values[8:56, 12:62] = 20
-    values[25:35, 30:40] = 0
-    values[2:8, 3:9] = 255
-    values[3:61, 68] = 255
-    support = ultrasound_acquisition_support(values)
+    values[8:56, 12:62, :3] = 20
+    values[28:36, 30:42, 3] = 20
+    values[12:52, 16:58, 4:] = 20
+    values[25:35, 30:40, 4:] = 0
+    values[2:8, 3:9, :] = 255
+    values[3:61, 68, :] = 255
+    support, sweep_start = ultrasound_acquisition_support(values)
+    assert sweep_start == 3
     assert support.shape == values.shape[:2]
     assert support[20, 20]
     assert support[30, 35]
