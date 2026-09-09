@@ -29,13 +29,12 @@ active/supported/enabled state.
 | validation repeat seeds | 1001, 1002, 1003 | Three full-validation confirmations per selected posterior candidate, using existing code only. |
 | objective | task validation metric | Mean Dice for LuMIR/abdomen; mean TRE for ReMIND2Reg/CuRIOUS2018. Folding is recorded but is not an HPO constraint. |
 
-Every profile defaults to `dataset_metadata_fold_0.json` and the complete `val`
-split (`n_samples: null`). LuMIR has three category-aware folds with 9 annotated
-validation pairs each. Abdomen has four folds with 2 validation pairs each.
-CuRIOUS2018 has four folds with 2 validation cases each and minimizes its
-case-mean TRE in millimetres.
-Select another fold by overriding only
-`eval.registration.data.metadata.filename=dataset_metadata_fold_<index>.json`.
+LuMIR, abdomen, and CuRIOUS2018 profiles use the published JSON assignments in
+`eval/registration/splits/` and the complete `val` split (`n_samples: null`): 9 scored LuMIR pairs
+(12 assigned, including 3 without annotations), 4 abdomen pairs, and 8 RESECT
+cases. CuRIOUS2018 minimizes case-mean TRE in millimetres. Dataset configs own
+these assignments; HPO profiles do not override metadata filenames. ReMIND2Reg
+retains its existing `dataset_metadata_fold_0.json` configuration.
 
 The 50-trial search plus 3 candidates x 3 repeat seeds means 59 complete
 validation evaluations per profile and fold. No trial evaluates a validation

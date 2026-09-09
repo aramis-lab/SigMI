@@ -7,9 +7,9 @@ name: curious2018
 root_dir: ${project_root}/ds/resect
 
 metadata:
-  # produced explicitly by utils.scripts.convert_curious2018_metadata
-  dir: ${..root_dir}
-  filename: dataset_metadata.json
+  # published evaluation split in the standard dataset metadata format
+  dir: ${project_root}/eval/registration/splits
+  filename: resect.json
   file: ${.dir}/${.filename}
   generate: false
   force_overwrite: false
@@ -19,7 +19,7 @@ registration_integration:
   annotated_only: true
   evaluation_format: curious2018
   skip_missing_annotations: false
-  default_split: train
+  default_split: val
   exports:
     lumir_learn2reg_2025: false
     remind2reg_2025: false

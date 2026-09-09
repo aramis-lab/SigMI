@@ -60,10 +60,8 @@ The unzipped submission tree is written under
 
 ### Learn2Reg abdomen MR-CT 2021 metadata
 
-The canonical `learn2reg-abdomen-mrct-2021` data config treats all eight
-released paired subjects as training data. Use
-`learn2reg-abdomen-mrct-2021-anatomix` when reproducing the paper's explicit
-one-validation/seven-test split.
+The `learn2reg-abdomen-mrct-2021` data config loads `eval/registration/splits/abdomen.json`,
+with four validation and four test pairs shared by all metrics.
 
 ### Category-aware registration folds
 

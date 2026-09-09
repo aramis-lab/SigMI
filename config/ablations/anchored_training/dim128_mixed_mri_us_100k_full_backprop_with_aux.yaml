@@ -1,9 +1,0 @@
-# @package _global_
-
-defaults:
-  - /ablations/anchored_training@_global_: dim128_mixed_mri_us_100k
-  - _self_
-
-train:
-  modality_gradients:
-    stop_modalities: []

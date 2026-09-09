@@ -19,7 +19,7 @@ registration_integration:
   annotated_only: true
   evaluation_format: remind2reg_2025
   skip_missing_annotations: false
-  default_split: test
+  default_split: val
   exports:
     lumir_learn2reg_2025: false
     remind2reg_2025: true

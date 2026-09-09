@@ -7,14 +7,15 @@ name: learn2reg-abdomen-mrct-2021
 root_dir: ${project_root}/ds/learn2reg_abdomen_mrct_2021
 
 metadata:
-  # canonical released inventory: all eight paired subjects belong to train.
-  dir: ${..root_dir}
-  filename: dataset_metadata.json
+  # published 4-val/4-test split of the public annotated pairs.
+  dir: ${project_root}/eval/registration/splits
+  filename: abdomen.json
   file: ${.dir}/${.filename}
   generate: false
   force_overwrite: false
 
 registration_integration:
+  default_split: val
   synthesize_moving_image: false
   evaluation_format: learn2reg_abdomen_mrct_2021
   skip_missing_annotations: false

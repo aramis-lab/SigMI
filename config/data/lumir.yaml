@@ -7,9 +7,9 @@ name: lumir
 root_dir: ${project_root}/ds/lumir
 
 metadata:
-  # produced explicitly by utils.scripts.convert_lumir_metadata
-  dir: ${..root_dir}
-  filename: dataset_metadata.json
+  # published evaluation split in the standard dataset metadata format
+  dir: ${project_root}/eval/registration/splits
+  filename: lumir.json
   file: ${.dir}/${.filename}
   generate: false
   force_overwrite: false
@@ -19,7 +19,7 @@ registration_integration:
   annotated_only: true
   evaluation_format: lumir_learn2reg_2025
   skip_missing_annotations: true
-  default_split: test
+  default_split: val
   exports:
     lumir_learn2reg_2025: true
 

@@ -171,7 +171,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
     assert cfg.eval.registration.dataset.n_samples is None
     assert cfg.eval.registration.dataset.sample_ids is None
     assert cfg.eval.registration.data.metadata.filename == (
-        "dataset_metadata_fold_0.json"
+        "lumir.json" if dataset == "lumir" else "abdomen.json"
     )
     assert hpo_cfg.sampler.name == "hebo"
     assert hpo_cfg.search.n_trials == 50
@@ -232,7 +232,7 @@ def test_curious2018_registration_hpo_profiles_compose(
         resolve=True,
     )
     assert cfg.eval.registration.data.metadata.filename == (
-        "dataset_metadata_fold_0.json"
+        "resect.json"
     )
     assert cfg.eval.registration.dataset.split == "val"
     assert cfg.eval.registration.dataset.n_samples is None

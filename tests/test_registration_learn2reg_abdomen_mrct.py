@@ -36,11 +36,11 @@ def test_learn2reg_config_uses_canonical_training_inventory():
     registration_cfg = cfg.eval.registration
     assert registration_cfg.data.metadata.generate is False
     assert registration_cfg.data.metadata.dir.endswith(
-        "/ds/learn2reg_abdomen_mrct_2021"
+        "/eval/registration/splits"
     )
-    assert registration_cfg.data.metadata.filename == "dataset_metadata.json"
+    assert registration_cfg.data.metadata.filename == "abdomen.json"
     assert registration_cfg.data.metadata.file.endswith(
-        "/ds/learn2reg_abdomen_mrct_2021/dataset_metadata.json"
+        "/eval/registration/splits/abdomen.json"
     )
     assert registration_cfg.dataset.synthesize_moving_image is False
     assert registration_cfg.dataset.split == "val"
@@ -59,31 +59,6 @@ def test_learn2reg_config_uses_canonical_training_inventory():
     assert modality_configs["mr_roi_mask"].mask_format == "nonzero_labelmap"
 
 
-def test_learn2reg_anatomix_config_uses_named_paper_split():
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=[
-                "run.name=test",
-                "data@eval.registration.data="
-                "learn2reg-abdomen-mrct-2021-anatomix",
-            ],
-        )
-
-    assert (
-        cfg.eval.registration.data.name
-        == "learn2reg-abdomen-mrct-2021-anatomix"
-    )
-    assert cfg.eval.registration.data.metadata.file.endswith(
-        "/ds/learn2reg_abdomen_mrct_2021/"
-        "dataset_metadata_anatomix_split.json"
-    )
-    assert (
-        cfg.eval.registration.data.metadata.filename
-        == "dataset_metadata_anatomix_split.json"
-    )
-
-
 def test_learn2reg_metadata_filename_override_resolves_in_dataset_dir():
     with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
         cfg = compose(
@@ -97,7 +72,7 @@ def test_learn2reg_metadata_filename_override_resolves_in_dataset_dir():
         )
 
     assert cfg.eval.registration.data.metadata.file.endswith(
-        "/ds/learn2reg_abdomen_mrct_2021/dataset_metadata_fold_2.json"
+        "/eval/registration/splits/dataset_metadata_fold_2.json"
     )
 
 
@@ -118,7 +93,7 @@ def test_learn2reg_anatomix_benchmark_gets_dataset_selection_from_command():
             overrides=[
                 "run.name=test",
                 "data@eval.registration.data="
-                "learn2reg-abdomen-mrct-2021-anatomix",
+                "learn2reg-abdomen-mrct-2021",
                 "+ablations/registration_benchmark=convex_adam_anatomix",
                 "eval.split=test",
                 "eval.registration.dataset.transform_types=[provided]",
@@ -127,7 +102,7 @@ def test_learn2reg_anatomix_benchmark_gets_dataset_selection_from_command():
 
     assert (
         cfg.eval.registration.data.name
-        == "learn2reg-abdomen-mrct-2021-anatomix"
+        == "learn2reg-abdomen-mrct-2021"
     )
     assert cfg.eval.registration.metric.name == "anatomix"
     assert cfg.eval.registration.solver.name == "convex_adam"

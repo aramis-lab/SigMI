@@ -1,0 +1,224 @@
+{
+  "source": {
+    "format": "learn2reg_abdomen_mrct_2021",
+    "name": "Learn2Reg AbdomenMRCT",
+    "release": "2021",
+    "public_paired_subject_order": [
+      "0002",
+      "0004",
+      "0006",
+      "0008",
+      "0010",
+      "0012",
+      "0014",
+      "0016"
+    ],
+    "split_protocol": "anatomix",
+    "split_protocol_reference": "subject 1 for hyperparameter tuning; subjects 2-8 for testing"
+  },
+  "label_map": {
+    "0": "background",
+    "1": "liver",
+    "2": "spleen",
+    "3": "right kidney",
+    "4": "left kidney"
+  },
+  "total_n_samples": 0,
+  "size_stats": {
+    "min_size": [
+      192,
+      160,
+      192
+    ],
+    "max_size": [
+      192,
+      160,
+      192
+    ]
+  },
+  "categories": {
+    "default": {
+      "category_n_samples": 0,
+      "size_stats": {
+        "min_size": [
+          192,
+          160,
+          192
+        ],
+        "max_size": [
+          192,
+          160,
+          192
+        ]
+      },
+      "splits": {
+        "train": {
+          "n_samples": 0,
+          "samples": []
+        },
+        "val": {
+          "n_samples": 0,
+          "samples": []
+        },
+        "test": {
+          "n_samples": 0,
+          "samples": []
+        }
+      }
+    }
+  },
+  "registration_pairs": {
+    "train": [],
+    "val": [
+      {
+        "sample_id": "0002_mr_to_ct",
+        "orig_id": "0002",
+        "pair_index": 0,
+        "anatomix_subject_index": 1,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0002_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0002_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0002_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0002_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0002_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0002_tcia_MR.nii.gz",
+        "fixed_subject_id": "0002",
+        "moving_subject_id": "0002",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      },
+      {
+        "sample_id": "0004_mr_to_ct",
+        "orig_id": "0004",
+        "pair_index": 1,
+        "anatomix_subject_index": 2,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0004_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0004_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0004_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0004_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0004_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0004_tcia_MR.nii.gz",
+        "fixed_subject_id": "0004",
+        "moving_subject_id": "0004",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      },
+      {
+        "sample_id": "0006_mr_to_ct",
+        "orig_id": "0006",
+        "pair_index": 2,
+        "anatomix_subject_index": 3,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0006_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0006_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0006_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0006_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0006_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0006_tcia_MR.nii.gz",
+        "fixed_subject_id": "0006",
+        "moving_subject_id": "0006",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      },
+      {
+        "sample_id": "0008_mr_to_ct",
+        "orig_id": "0008",
+        "pair_index": 3,
+        "anatomix_subject_index": 4,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0008_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0008_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0008_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0008_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0008_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0008_tcia_MR.nii.gz",
+        "fixed_subject_id": "0008",
+        "moving_subject_id": "0008",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      }
+    ],
+    "test": [
+      {
+        "sample_id": "0010_mr_to_ct",
+        "orig_id": "0010",
+        "pair_index": 4,
+        "anatomix_subject_index": 5,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0010_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0010_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0010_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0010_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0010_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0010_tcia_MR.nii.gz",
+        "fixed_subject_id": "0010",
+        "moving_subject_id": "0010",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      },
+      {
+        "sample_id": "0012_mr_to_ct",
+        "orig_id": "0012",
+        "pair_index": 5,
+        "anatomix_subject_index": 6,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0012_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0012_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0012_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0012_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0012_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0012_tcia_MR.nii.gz",
+        "fixed_subject_id": "0012",
+        "moving_subject_id": "0012",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      },
+      {
+        "sample_id": "0014_mr_to_ct",
+        "orig_id": "0014",
+        "pair_index": 6,
+        "anatomix_subject_index": 7,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0014_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0014_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0014_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0014_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0014_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0014_tcia_MR.nii.gz",
+        "fixed_subject_id": "0014",
+        "moving_subject_id": "0014",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      },
+      {
+        "sample_id": "0016_mr_to_ct",
+        "orig_id": "0016",
+        "pair_index": 7,
+        "anatomix_subject_index": 8,
+        "category": "default",
+        "transform_type": "provided",
+        "fixed_relfile": "Train/img0016_tcia_CT.nii.gz",
+        "moving_relfile": "Train/img0016_tcia_MR.nii.gz",
+        "fixed_label_map_relfile": "Train/seg0016_tcia_CT.nii.gz",
+        "moving_label_map_relfile": "Train/seg0016_tcia_MR.nii.gz",
+        "fixed_mask_relfile": "L2R_Task1_MRCT/Train/mask0016_tcia_CT.nii.gz",
+        "moving_mask_relfile": "L2R_Task1_MRCT/Train/mask0016_tcia_MR.nii.gz",
+        "fixed_subject_id": "0016",
+        "moving_subject_id": "0016",
+        "fixed_modality_id": "CT",
+        "moving_modality_id": "MR"
+      }
+    ]
+  },
+  "registration_split": {
+    "ordering": "ascending released subject ID; first 4 val, last 4 test"
+  }
+}
