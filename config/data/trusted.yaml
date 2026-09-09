@@ -6,8 +6,8 @@ name: trusted
 root_dir: ${project_root}/ds/trusted_preprocessed
 
 metadata:
-  dir: ${..root_dir}
-  filename: dataset_metadata.json
+  dir: ${project_root}/eval/registration/splits
+  filename: trusted.json
   file: ${.dir}/${.filename}
   generate: false
   force_overwrite: false
