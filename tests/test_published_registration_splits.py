@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
         ("lumir", "lumir", (12, 24)),
         ("learn2reg-abdomen-mrct-2021", "abdomen", (4, 4)),
         ("curious2018", "resect", (8, 14)),
+        ("trusted", "trusted", (12, 47)),
     ],
 )
 def test_published_metadata_loads_with_existing_loader(dataset, filename, counts):
