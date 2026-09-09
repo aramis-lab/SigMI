@@ -23,7 +23,7 @@ the repo's fold-creation script. Use a separate output directory for each level.
 At zero noise there are 59 evaluations; otherwise there are 295, still only
 59 unique kidneys and 39 unique patients. All repetitions stay in the same split.
 
-The fixed recipe is versioned `trusted_voxel_v5`:
+The fixed recipe is versioned `trusted_voxel_v6`:
 
 - CT fixed, US moving; both images are trilinearly resampled onto a shared
   **2 mm isotropic grid** preserving CT orientation, origin and voxel-centre
@@ -46,8 +46,10 @@ The fixed recipe is versioned `trusted_voxel_v5`:
   slice. It preserves the original shape and affine but zeros this preview prefix.
   It then thresholds a maximum projection of only the real sweep at nonzero
   intensity, applies a 4-pixel binary opening, keeps the largest connected
-  component, then closes and fills it with the same 4-pixel disk. The resulting
-  2D fan support is extruded through the remaining sweep, zeros the other US
+  component, then closes and fills it with the same 4-pixel disk. A final
+  3-pixel (0.9 mm native) dilation covers discretization at the fan boundary
+  without reconnecting discarded display components. The resulting 2D fan
+  support is extruded through the remaining sweep and zeros the other US
   graphics before resampling, and becomes `us_valid`. This is a dataset-cleaning
   choice rather than an ROI or part of the published TRUSTED protocol. Existing
   `solver.use_masks` controls use of the
@@ -64,7 +66,7 @@ grid**, so downsampling affects these metrics as well as registration.
 The authors use a native CT reference for mesh voxelization; our resampling
 and voxel-mask evaluation are explicit protocol differences. TRE remains in
 original US physical millimetres. Regenerate earlier preparations for the
-current v5 metadata contract; the evaluator accepts only v5.
+current v6 metadata contract; the evaluator accepts only v6.
 
 ## JSONs and normal evaluation
 
@@ -146,7 +148,7 @@ artifacts and a short affine solver run. Identity refinement is the mandatory
 baseline: its initial/final metrics must match. Short ConvexAdam and ANTs SyN
 runs also verify that prepared pairs use the existing solver interfaces.
 
-The v5 cleanup was checked first on local `200R`, where it detects ten preview
+The v6 cleanup was checked first on local `200R`, where it detects ten preview
 slices. A cross-fold sample of ten further volumes detects 10--13 preview slices;
 the first sweep slice has 11.0--14.7% of the preceding preview's occupancy. The
 removed prefixes contain no supplied kidney-mask voxels or landmarks, and the

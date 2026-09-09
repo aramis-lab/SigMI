@@ -12,6 +12,7 @@ import numpy as np
 from scipy.ndimage import (
     affine_transform,
     binary_closing,
+    binary_dilation,
     binary_fill_holes,
     binary_opening,
     center_of_mass,
@@ -21,9 +22,10 @@ from scipy.ndimage import (
 
 # Fixed preparation recipe; these are data-format choices, not solver settings.
 SPACING_MM = 2.0
-FORMAT = "trusted_voxel_v5"
+FORMAT = "trusted_voxel_v6"
 NOISE_LEVELS = (0, 2, 4, 6, 8, 10)
 US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS = 4
+US_SUPPORT_DILATION_RADIUS_PIXELS = 3
 US_PREVIEW_SEARCH_SLICES = 64
 US_PREVIEW_MAX_OCCUPANCY_RATIO = 0.25
 # Source: release README.txt US_cv1--5 / IRCAD/trusted_code_nsd reganalysis.yml,
@@ -113,6 +115,10 @@ def ultrasound_acquisition_support(values):
     main_label = np.argmax(counts[1:]) + 1
     support = binary_closing(components == main_label, structure=structure)
     support = binary_fill_holes(support)
+    support = binary_dilation(
+        support,
+        structure=disk(US_SUPPORT_DILATION_RADIUS_PIXELS),
+    )
     assert support.any()
     return support, sweep_start
 
@@ -226,6 +232,7 @@ def prepare_pair(root, output, kidney, fold, repetition, noise):
         "moving_resampled_to_fixed_grid": True, "preprocessing_format": FORMAT,
         "us_support_method": "detect_preview_then_nonzero_sweep_projection_open_largest_close_fill",
         "us_support_morphology_radius_pixels": US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS,
+        "us_support_dilation_radius_pixels": US_SUPPORT_DILATION_RADIUS_PIXELS,
         "us_preview_slices_removed": sweep_start,
     }
 
@@ -268,6 +275,7 @@ def preprocess_trusted(root, output, noise_std_mm=0):
         "tre_space": "native_us_world_mm", "mask_metrics_grid": "prepared_ct_2mm",
         "us_support_method": "detect_preview_then_nonzero_sweep_projection_open_largest_close_fill",
         "us_support_morphology_radius_pixels": US_SUPPORT_MORPHOLOGY_RADIUS_PIXELS,
+        "us_support_dilation_radius_pixels": US_SUPPORT_DILATION_RADIUS_PIXELS,
         "us_preview_search_slices": US_PREVIEW_SEARCH_SLICES,
         "us_preview_max_occupancy_ratio": US_PREVIEW_MAX_OCCUPANCY_RATIO,
         "official_fold_kidneys": folds,
