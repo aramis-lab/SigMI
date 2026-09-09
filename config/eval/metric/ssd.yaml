@@ -1,6 +1,0 @@
-name: ssd
-channel_mode: first # first | all
-# source: upstream ConvexAdam correlate applies a 3-control-point box filter twice.
-local_cost:
-  kernel_size: 3
-  aggregation_passes: 2

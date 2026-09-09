@@ -1,7 +1,0 @@
-defaults:
-  - fireants_syn
-  - _self_
-
-# Ultrasound variant: remove only the coarsest stage.
-scales: [2, 1]
-iterations: [200, 100]

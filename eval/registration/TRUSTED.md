@@ -52,7 +52,7 @@ The fixed recipe is versioned `trusted_voxel_v6`:
   support is extruded through the remaining sweep and zeros the other US
   graphics before resampling, and becomes `us_valid`. This is a dataset-cleaning
   choice rather than an ROI or part of the published TRUSTED protocol. Existing
-  `solver.use_masks` controls use of the
+  `dataset.use_masks` controls use of the
   generated support during registration. GT kidney masks remain separate
   `*_label_map` fields and never enter the support calculation or objective.
   Preparation fails if the derived support excludes a supplied landmark or any

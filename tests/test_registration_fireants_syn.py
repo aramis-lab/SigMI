@@ -26,6 +26,7 @@ ROOT = Path(__file__).parents[1]
 
 def config(iterations=(2, 2)):
     cfg = OmegaConf.create({"eval": {"registration": {
+        "dataset": {"use_masks": False},
         "solver": OmegaConf.load(ROOT / "config/eval/registration/solver/fireants_syn.yaml"),
         "visualization": {"step_indices": [0, sum(iterations)]},
     }}})

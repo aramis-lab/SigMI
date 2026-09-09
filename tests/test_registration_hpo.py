@@ -184,7 +184,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
     if dataset == "lumir":
         assert cfg.eval.registration.data.name == "lumir"
         assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
-        assert cfg.eval.registration.solver.use_masks is False
+        assert cfg.eval.registration.dataset.use_masks is False
     else:
         assert cfg.eval.registration.data.name == (
             "learn2reg-abdomen-mrct-2021"
@@ -216,7 +216,7 @@ def test_curious2018_registration_hpo_profiles_compose(
     assert cfg.eval.registration.data.name == "curious2018"
     assert cfg.eval.registration.metric.name == metric
     assert cfg.eval.registration.solver.name == solver
-    assert cfg.eval.registration.solver.use_masks is True
+    assert cfg.eval.registration.dataset.use_masks is True
     assert OmegaConf.to_container(
         cfg.eval.registration.solver,
         resolve=True,
@@ -332,7 +332,7 @@ def test_abdomen_sigmi_searches_whether_roi_masks_are_used(solver):
         "sigmi",
     )
     use_masks = cfg.eval.registration.hpo.search_space.use_masks
-    assert str(use_masks.path) == "eval.registration.solver.use_masks"
+    assert str(use_masks.path) == "eval.registration.dataset.use_masks"
     assert list(use_masks.choices) == [False, True]
     assert set(cfg.eval.registration.metric) == {
         "name",
@@ -371,9 +371,9 @@ def test_remind2reg_multires_svf_profiles_search_masks(metric):
     assert hpo_cfg.search.n_trials == 50
     assert hpo_cfg.selection.n_candidates == 3
     assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
-    assert str(use_masks.path) == "eval.registration.solver.use_masks"
+    assert str(use_masks.path) == "eval.registration.dataset.use_masks"
     assert list(use_masks.choices) == [False, True]
-    assert cfg.eval.registration.solver.use_masks is False
+    assert cfg.eval.registration.dataset.use_masks is False
     assert "zero_outside_mask" not in cfg.eval.registration.metric
     _assert_search_space_covers_current_defaults(cfg)
 

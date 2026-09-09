@@ -213,7 +213,7 @@ class ANTsSyNSolver(RegistrationSolver):
     def register(self, metric, sample, sample_dir):
         _ = sample_dir
         solver_cfg = self.registration_cfg.solver
-        assert bool(solver_cfg.use_masks)
+        assert bool(self.registration_cfg.dataset.use_masks)
         assert sample["fixed_mask"] is not None
         assert sample["moving_mask"] is not None
         assert len(solver_cfg.iterations) == len(solver_cfg.shrink_factors)

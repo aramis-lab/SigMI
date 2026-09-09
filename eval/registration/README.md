@@ -17,6 +17,22 @@ images are compared**:
 That is the intended boundary. The current implementation still has a few
 cross-boundary responsibilities, which are listed below.
 
+## Dataset masks and HPO targets
+
+Each data config owns its registration mask policy through
+`registration_integration.use_masks`. The registration config interpolates it
+into `eval.registration.dataset.use_masks`, which all solvers read. This controls
+whether supplied masks participate in optimization; evaluation label maps remain
+separate. ANTs SyN still requires masks for its existing masked protocol.
+
+HPO filters the composed search space before constructing its sampler. A target
+path absent from the run configuration is warned about and excluded from trials,
+candidate validation, and selected overrides. Explicit `null`, `false`, and zero
+values are supplied keys and remain searchable; unresolved mandatory values fail.
+The effective space is saved as `effective_search_space.yaml`. Filtered grid
+searches use the smaller Cartesian grid. If no dimensions apply, one unchanged
+configuration is evaluated, followed by the configured candidate-validation repeats.
+
 ## Runtime flow
 
 `evaluator.py` constructs one metric and one solver from the registration
@@ -115,7 +131,7 @@ The returned dictionary must contain:
 | Responsibility | MultiResSVF solver | ConvexAdam solver |
 | --- | --- | --- |
 | Input mapping | native fixed and moving world-coordinate mappings, then stage-specific device casts | native mappings padded with header origins preserved, then moving data materialized on the fixed grid |
-| Mask policy | uses masks only when `solver.use_masks` is true; enabled masks are required | uses available masks when `solver.use_masks` is true |
+| Mask policy | uses masks only when `dataset.use_masks` is true; enabled masks are required | uses available masks when `dataset.use_masks` is true |
 | Metric preparation | `preprocess` at each stage with LoCoR Gaussian filtering and the stage grid | `preprocess` once with the identity filter on the native padded grid |
 | Initialization | initial affine and symmetric deformation models | metric cost volume, coupled-convex refinement, optional inverse consistency |
 | Continuous deformation | configurable affine or rigid initial stage followed by spline/SVF dense stages | low-resolution displacement optimized with Adam |

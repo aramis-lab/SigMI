@@ -52,9 +52,9 @@ def _metric_cfg():
 def _registration_cfg():
     return OmegaConf.create(
         {
+            "dataset": {"use_masks": False},
             "solver": {
                 "name": "multires_svf",
-                "use_masks": False,
                 "learning_rate_multiplier": 1.0,
                 "bidirectional_for_symmetric_metrics": False,
                 "base_dense_learning_rate": 0.04,
@@ -107,13 +107,14 @@ def test_remind2reg_multires_svf_and_locor_profiles_match_configurable_settings(
             overrides=[
                 "run.name=test",
                 "eval/registration/solver=remind2reg_multires_svf",
+                "data@eval.registration.data=remind2reg-2025",
                 "eval/metric@eval.registration.metric=remind2reg_locor",
             ],
         )
 
     solver_cfg = cfg.eval.registration.solver
     assert solver_cfg.name == "multires_svf"
-    assert solver_cfg.use_masks is True
+    assert cfg.eval.registration.dataset.use_masks is True
     assert solver_cfg.initial.transformation_type == "rigid"
     assert solver_cfg.initial.n_iterations == 500
     assert solver_cfg.initial.transformation_learning_rate == 0.005
@@ -202,7 +203,8 @@ class VisualizationRecordingSSDMetric(SSDMetric):
         )
 
 
-def test_multires_svf_solver_uses_the_mapping_metric_boundary():
+@pytest.mark.parametrize("use_masks", [False, True])
+def test_multires_svf_solver_uses_the_mapping_metric_boundary(use_masks):
     fixed = torch.rand(
         (1, 1, 8, 10, 12),
         generator=torch.Generator().manual_seed(21),
@@ -219,8 +221,14 @@ def test_multires_svf_solver_uses_the_mapping_metric_boundary():
         "initial_affine": identity_affine(),
     }
 
+    cfg = _registration_cfg()
+    cfg.dataset.use_masks = use_masks
+    assert "use_masks" not in cfg.solver
+    if use_masks:
+        sample["fixed_mask"] = torch.ones_like(fixed, dtype=torch.bool)
+        sample["moving_mask"] = torch.ones_like(fixed, dtype=torch.bool)
     solution = MultiResSVFSolver(
-        registration_cfg=_registration_cfg(),
+        registration_cfg=cfg,
         device="cpu",
     ).register(
         metric=LocorMetric(_metric_cfg()),

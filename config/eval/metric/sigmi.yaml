@@ -1,4 +1,0 @@
-name: sigmi
-stride: 1
-cost_volume: negative_pmi # negative_pmi | negative_softmax_pmi
-inference_dtype: bfloat16 # float32 | bfloat16

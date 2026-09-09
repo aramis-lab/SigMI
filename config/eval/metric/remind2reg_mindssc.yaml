@@ -1,7 +1,0 @@
-defaults:
-  - mindssc
-  - _self_
-
-# source: ReMIND2Reg run_convexadam.py challenge baseline.
-radius: 3
-dilation: 3

@@ -22,6 +22,7 @@ def test_materializes_selected_hpo_values_as_test_config(tmp_path):
                             }
                         },
                         "dataset": {
+                            "use_masks": True,
                             "split": "val",
                             "n_samples": None,
                             "sample_ids": None,
@@ -29,7 +30,6 @@ def test_materializes_selected_hpo_values_as_test_config(tmp_path):
                         "solver": {
                             "lambda_weight": 1.0,
                             "grid_spacing": 1,
-                            "use_masks": True,
                         },
                         "visualization": {"max_samples": 5},
                     },
@@ -47,7 +47,7 @@ def test_materializes_selected_hpo_values_as_test_config(tmp_path):
                         0.11757480092456749
                     ),
                     "eval.registration.solver.grid_spacing": 2,
-                    "eval.registration.solver.use_masks": False,
+                    "eval.registration.dataset.use_masks": False,
                 },
             }
         ),
@@ -83,4 +83,4 @@ def test_materializes_selected_hpo_values_as_test_config(tmp_path):
         0.11757480092456749
     )
     assert config.eval.registration.solver.grid_spacing == 2
-    assert config.eval.registration.solver.use_masks is False
+    assert config.eval.registration.dataset.use_masks is False

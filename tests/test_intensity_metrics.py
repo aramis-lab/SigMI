@@ -272,7 +272,7 @@ def test_short_solver_run_with_new_metric(name, solver_name):
     registration.metric = config(name)
     registration.visualization.step_indices = []
     solver_cfg = registration.solver
-    solver_cfg.use_masks = False
+    registration.dataset.use_masks = False
     if solver_name == "multires_svf":
         solver_cfg.initial.n_iterations = 1
         solver_cfg.initial.image_sampling_spacing_multiplier = 1

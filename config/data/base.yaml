@@ -6,6 +6,7 @@ metadata:
   generate: true
 
 registration_integration:
+  use_masks: false
   synthesize_moving_image: true
   annotated_only: true
   evaluation_format: landmark_tre

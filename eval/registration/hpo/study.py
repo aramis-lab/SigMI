@@ -80,9 +80,31 @@ def _copy_config(cfg):
     return OmegaConf.create(OmegaConf.to_container(cfg, resolve=False))
 
 
+def _has_config_path(cfg, path):
+    """check whether a target is supplied, including explicit null values."""
+    absent = object()
+    return OmegaConf.select(
+        cfg, path, default=absent, throw_on_missing=True,
+    ) is not absent
+
+
+def _filter_search_space(cfg):
+    """keep only search dimensions whose targets exist in this run."""
+    configured = _copy_config(cfg)
+    search_space = configured.eval.registration.hpo.search_space
+    for name in list(search_space):
+        path = str(search_space[name].path)
+        if not _has_config_path(configured, path):
+            logger.warning(
+                f"Skipping HPO parameter={name}: config path is absent: {path}"
+            )
+            del search_space[name]
+    return configured
+
+
 def _set_existing_path(cfg, path, value):
-    assert OmegaConf.select(cfg, path) is not None, (
-        f"HPO parameter path does not exist or is null: {path}"
+    assert _has_config_path(cfg, path), (
+        f"HPO parameter path does not exist: {path}"
     )
     OmegaConf.update(cfg, path, value, merge=False)
 
@@ -358,16 +380,22 @@ def _selected_overrides(hpo_cfg, selected):
 
 def run_registration_hpo(cfg, model, output_dir):
     """run and resume LoCoR-style registration hyperparameter selection."""
+    configured_space_size = len(cfg.eval.registration.hpo.search_space)
+    cfg = _filter_search_space(cfg)
     hpo_cfg = cfg.eval.registration.hpo
     assert hpo_cfg.sampler.name in ("hebo", "grid")
     assert hpo_cfg.objective.direction in ("minimize", "maximize")
-    assert len(hpo_cfg.search_space) > 0, (
-        "runnable HPO methods must define a non-empty search space"
-    )
     assert len(hpo_cfg.selection.repeat_seeds) > 0
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if len(hpo_cfg.search_space) == 0:
+        logger.warning(
+            f"No applicable HPO parameters; evaluating the unchanged configuration once."
+        )
+        hpo_cfg.sampler.name = "grid"
+        hpo_cfg.search.n_trials = 1
+    OmegaConf.save(hpo_cfg.search_space, output_dir / "effective_search_space.yaml")
     sample_ids = _validation_sample_ids(cfg, output_dir)
     distributions = build_search_distributions(hpo_cfg.search_space)
     if hpo_cfg.sampler.name == "hebo":
@@ -382,6 +410,8 @@ def run_registration_hpo(cfg, model, output_dir):
             seed=int(hpo_cfg.sampler.seed),
         )
         configured_grid_size = prod(len(values) for values in grid.values())
+        if len(hpo_cfg.search_space) != configured_space_size:
+            hpo_cfg.search.n_trials = configured_grid_size
         assert int(hpo_cfg.search.n_trials) == configured_grid_size, (
             f"grid HPO must evaluate the complete Cartesian grid: "
             f"configured={hpo_cfg.search.n_trials}, "

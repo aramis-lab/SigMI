@@ -209,8 +209,8 @@ class FireANTsSyNSolver(RegistrationSolver):
         cfg = self.registration_cfg.solver
         _ = sample_dir
         assert self.device.type in ("cpu", "cuda")
-        fixed_raw = registration_sample_mapping(sample, "fixed", self.device, bool(cfg.use_masks))
-        moving_raw = registration_sample_mapping(sample, "moving", self.device, bool(cfg.use_masks))
+        fixed_raw = registration_sample_mapping(sample, "fixed", self.device, bool(self.registration_cfg.dataset.use_masks))
+        moving_raw = registration_sample_mapping(sample, "moving", self.device, bool(self.registration_cfg.dataset.use_masks))
         fixed = metric.preprocess(fixed_raw, "fixed", identity_mapping_filter)
         moving = metric.preprocess(moving_raw, "moving", identity_mapping_filter)
         assert fixed.coordinate_system.spatial_shape == fixed_raw.coordinate_system.spatial_shape
