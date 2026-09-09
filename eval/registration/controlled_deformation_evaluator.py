@@ -445,7 +445,7 @@ def evaluate_controlled_deformations(
     metric = build_metric(controlled_cfg.metric, model=model)
     assert metric.name != "locor", (
         "LoCoR learns its metric inside a registration solve and cannot score "
-        "standalone patch pairs; select ssd or deepmi"
+        "standalone patch pairs; select ssd or sigmi"
     )
     evaluators = _enabled_evaluators(controlled_cfg)
     device = torch.device(device)

@@ -1,6 +1,6 @@
 # @package eval.registration.hpo
 
-study_name: multires_svf_deepmi
+study_name: multires_svf_sigmi
 
 search_space:
   stride:

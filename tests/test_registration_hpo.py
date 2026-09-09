@@ -26,11 +26,11 @@ CONFIG_DIR = Path(__file__).parents[1] / "config"
 
 DATASETS = ("lumir", "learn2reg_abdomen_mrct")
 PROFILES = (
-    ("convex_adam", "deepmi"),
+    ("convex_adam", "sigmi"),
     ("convex_adam", "anatomix"),
     ("convex_adam", "mindssc"),
     ("multires_svf", "locor"),
-    ("multires_svf", "deepmi"),
+    ("multires_svf", "sigmi"),
 )
 CURIOUS_PROFILES = (
     (
@@ -40,8 +40,8 @@ CURIOUS_PROFILES = (
     ),
     (
         "convex_adam",
-        "deepmi",
-        "curious2018_remind_convex_adam_deepmi_bs32_100k",
+        "sigmi",
+        "curious2018_remind_convex_adam_sigmi_bs32_100k",
     ),
     (
         "multires_svf",
@@ -50,8 +50,8 @@ CURIOUS_PROFILES = (
     ),
     (
         "multires_svf",
-        "deepmi",
-        "curious2018_remind_multires_svf_deepmi_bs32_100k",
+        "sigmi",
+        "curious2018_remind_multires_svf_sigmi_bs32_100k",
     ),
 )
 
@@ -126,7 +126,7 @@ def _expected_search_space(dataset, solver, metric):
         if solver == "convex_adam"
         else MULTIRES_SVF_SOLVER_SPACE
     )
-    if metric == "deepmi":
+    if metric == "sigmi":
         expected["stride"] = ("int", 1, 8, False)
     if metric == "locor":
         expected.update(LOCOR_METRIC_SPACE)
@@ -245,7 +245,7 @@ def test_curious2018_registration_hpo_profiles_compose(
     assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
     assert cfg.eval.registration.visualization.max_samples == 0
     _assert_search_space_covers_current_defaults(cfg)
-    if metric == "deepmi":
+    if metric == "sigmi":
         assert cfg.eval.target.run_id == comparison_cfg.eval.target.run_id
         assert cfg.eval.target.checkpoint_glob == (
             comparison_cfg.eval.target.checkpoint_glob
@@ -256,12 +256,12 @@ def test_curious2018_registration_hpo_profiles_compose(
     "profile,transformation_type,transformation_learning_rate",
     [
         (
-            "lumir_multires_svf_deepmi_bs32_hpo",
+            "lumir_multires_svf_sigmi_bs32_hpo",
             "affine",
             0.0010341229190643252,
         ),
         (
-            "abdomen_multires_svf_deepmi_bs32_hpo",
+            "abdomen_multires_svf_sigmi_bs32_hpo",
             "affine",
             0.05050887824067606,
         ),
@@ -271,7 +271,7 @@ def test_curious2018_registration_hpo_profiles_compose(
             0.0010038965353484557,
         ),
         (
-            "curious2018_multires_svf_deepmi_bs32_hpo_test",
+            "curious2018_multires_svf_sigmi_bs32_hpo_test",
             "rigid",
             0.001000098769038046,
         ),
@@ -299,8 +299,8 @@ def test_selected_multires_svf_profiles_use_initial_namespace(
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
-def test_deepmi_searches_arbitrary_integer_stride(solver):
-    cfg = _compose_profile("lumir", solver, "deepmi")
+def test_sigmi_searches_arbitrary_integer_stride(solver):
+    cfg = _compose_profile("lumir", solver, "sigmi")
     metric_cfg = cfg.eval.registration.metric
 
     assert set(metric_cfg) == {
@@ -325,11 +325,11 @@ def test_deepmi_searches_arbitrary_integer_stride(solver):
 
 
 @pytest.mark.parametrize("solver", ("convex_adam", "multires_svf"))
-def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
+def test_abdomen_sigmi_searches_whether_roi_masks_are_used(solver):
     cfg = _compose_profile(
         "learn2reg_abdomen_mrct",
         solver,
-        "deepmi",
+        "sigmi",
     )
     use_masks = cfg.eval.registration.hpo.search_space.use_masks
     assert str(use_masks.path) == "eval.registration.solver.use_masks"
@@ -344,7 +344,7 @@ def test_abdomen_deepmi_searches_whether_roi_masks_are_used(solver):
     assert cfg.eval.registration.metric.inference_dtype == "bfloat16"
 
 
-@pytest.mark.parametrize("metric", ("locor", "deepmi"))
+@pytest.mark.parametrize("metric", ("locor", "sigmi"))
 def test_remind2reg_multires_svf_profiles_search_masks(metric):
     cfg = _compose_profile("remind2reg_2025", "multires_svf", metric)
     hpo_cfg = cfg.eval.registration.hpo
@@ -470,7 +470,7 @@ def test_hebo_sampler_observes_failed_trials_as_worst_objectives(tmp_path):
     "dataset,solver,metric",
     [
         ("learn2reg_abdomen_mrct", "convex_adam", "anatomix"),
-        ("lumir", "multires_svf", "deepmi"),
+        ("lumir", "multires_svf", "sigmi"),
     ],
 )
 def test_hebo_sampler_runs_first_model_based_suggestion(

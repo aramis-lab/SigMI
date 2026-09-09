@@ -278,7 +278,7 @@ class ANTsSyNSolver(RegistrationSolver):
         with torch.no_grad():
             initial_loss = metric.loss(fixed, initial_warped_metric, cache_key=0)
 
-        with TemporaryDirectory(prefix="deepmi-ants-syn-") as temp_dir:
+        with TemporaryDirectory(prefix="sigmi-ants-syn-") as temp_dir:
             temp_dir = Path(temp_dir)
             output_prefix = temp_dir / "moved_"
             warped_path = temp_dir / "warped_metric.nii.gz"

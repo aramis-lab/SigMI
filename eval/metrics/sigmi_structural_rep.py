@@ -29,25 +29,25 @@ def _pair_rms_feature_norm(fixed_features, fixed_mask, moving_features, moving_m
     return mean_squared_norm.sqrt()
 
 
-class DeepMIStructuralRepMetric(Metric):
-    """replace each initial image with dense normalized DeepMI features.
+class SigMIStructuralRepMetric(Metric):
+    """replace each initial image with dense normalized SigMI features.
 
-    DeepMI descriptors start at unit norm. Squared L2 therefore preserves the
-    ordering induced by dot products, cosine similarity, and DeepMI PMI. When
-    MIND-SSC is included, one shared RMS-norm ratio rescales both DeepMI
+    SigMI descriptors start at unit norm. Squared L2 therefore preserves the
+    ordering induced by dot products, cosine similarity, and SigMI PMI. When
+    MIND-SSC is included, one shared RMS-norm ratio rescales both SigMI
     representations.
     """
 
-    name = "deepmi_structural_rep"
+    name = "sigmi_structural_rep"
     is_symmetric = True
     channel_mode = "all"
 
     def __init__(self, metric_cfg, model):
         assert model is not None, (
-            "deepmi structural representation requires a checkpoint model"
+            "sigmi structural representation requires a checkpoint model"
         )
         assert str(metric_cfg.inference_dtype) in ("float32", "bfloat16"), (
-            "deepmi structural representation inference_dtype must be "
+            "sigmi structural representation inference_dtype must be "
             "float32 or bfloat16"
         )
         self.model = model.eval()
@@ -101,11 +101,11 @@ class DeepMIStructuralRepMetric(Metric):
         image = mapping_filter(image)
         values, mask = mapping_values_and_mask(image)
         assert values.ndim == 5 and values.shape[0] == 1, (
-            "DeepMI structural preprocessing expects one 3D registration image"
+            "SigMI structural preprocessing expects one 3D registration image"
         )
         values = values[:, :1].float()
         with torch.no_grad():
-            deepmi_features = self._encode(minmax_normalize_values(values))
+            sigmi_features = self._encode(minmax_normalize_values(values))
             if self.include_mind:
                 mind_input = fill_masked_image(
                     values,
@@ -121,9 +121,9 @@ class DeepMIStructuralRepMetric(Metric):
                     device=values.device,
                 )
                 self.n_mind_features = mind_features.shape[1]
-                features = torch.cat([mind_features, deepmi_features], dim=1)
+                features = torch.cat([mind_features, sigmi_features], dim=1)
             else:
-                features = deepmi_features
+                features = sigmi_features
             features = features * mask.to(features.dtype)
         prepared = mapping_from_values(features, image, mask)
         if output_coordinate_system is not None:
@@ -137,22 +137,22 @@ class DeepMIStructuralRepMetric(Metric):
         moving_values, moving_mask = mapping_values_and_mask(moving)
         fixed_mind = fixed_values[:, : self.n_mind_features]
         moving_mind = moving_values[:, : self.n_mind_features]
-        fixed_deepmi = fixed_values[:, self.n_mind_features :]
-        moving_deepmi = moving_values[:, self.n_mind_features :]
+        fixed_sigmi = fixed_values[:, self.n_mind_features :]
+        moving_sigmi = moving_values[:, self.n_mind_features :]
         self.feature_scale = _pair_rms_feature_norm(
             fixed_mind,
             fixed_mask,
             moving_mind,
             moving_mask,
         ) / _pair_rms_feature_norm(
-            fixed_deepmi,
+            fixed_sigmi,
             fixed_mask,
-            moving_deepmi,
+            moving_sigmi,
             moving_mask,
         )
 
     def _scale_feature_values(self, values):
-        """apply the one pair-level scalar to every DeepMI descriptor."""
+        """apply the one pair-level scalar to every SigMI descriptor."""
         if not self.include_mind:
             return values
         assert self.feature_scale is not None, (

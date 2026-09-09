@@ -214,13 +214,13 @@ def test_curious2018_aggregate_matches_published_training_summary():
             "multires_svf",
         ),
         (
-            "curious2018_remind_convex_adam_deepmi_bs32_100k",
-            "deepmi",
+            "curious2018_remind_convex_adam_sigmi_bs32_100k",
+            "sigmi",
             "convex_adam",
         ),
         (
-            "curious2018_remind_multires_svf_deepmi_bs32_100k",
-            "deepmi",
+            "curious2018_remind_multires_svf_sigmi_bs32_100k",
+            "sigmi",
             "multires_svf",
         ),
     ],
@@ -247,7 +247,7 @@ def test_curious2018_fold0_profiles_compose(profile, metric, solver):
     assert registration_cfg.metric.name == metric
     assert registration_cfg.solver.name == solver
     assert registration_cfg.visualization.max_samples == 5
-    if metric == "deepmi":
+    if metric == "sigmi":
         assert cfg.eval.target.run_id == (
             "20260820_233456_fullyconv_siglip_100k"
         )

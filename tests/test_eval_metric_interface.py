@@ -68,9 +68,9 @@ def test_each_downstream_task_owns_its_metric_configuration():
 
     assert "metric" not in cfg.eval
     assert cfg.eval.registration.metric.name == "ssd"
-    assert cfg.eval.cbr.metric.name == "deepmi"
+    assert cfg.eval.cbr.metric.name == "sigmi"
     assert cfg.eval.cbr.metric.stride == 4
-    assert cfg.eval.km.metric.name == "deepmi"
+    assert cfg.eval.km.metric.name == "sigmi"
     assert cfg.eval.km.metric.stride == 1
-    assert cfg.eval.controlled_deformation.metric.name == "deepmi"
+    assert cfg.eval.controlled_deformation.metric.name == "sigmi"
     assert cfg.eval.controlled_deformation.metric.stride == 1

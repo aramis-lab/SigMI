@@ -16,8 +16,8 @@ from eval.registration.convex_adam_upstream.convex_adam_utils import (
     inverse_consistency,
 )
 from eval.metrics.anatomix import AnatomixMetric
-from eval.metrics.deepmi import DeepMIMetric
-from eval.metrics.deepmi_structural_rep import DeepMIStructuralRepMetric
+from eval.metrics.sigmi import SigMIMetric
+from eval.metrics.sigmi_structural_rep import SigMIStructuralRepMetric
 from eval.metrics.factory import build_metric
 from eval.metrics.interface import (
     Metric,
@@ -80,10 +80,10 @@ def _mindssc_cfg():
     )
 
 
-def _deepmi_cfg(stride=1):
+def _sigmi_cfg(stride=1):
     return OmegaConf.create(
         {
-            "name": "deepmi",
+            "name": "sigmi",
             "stride": stride,
             "cost_volume": "negative_pmi",
             "inference_dtype": "float32",
@@ -91,10 +91,10 @@ def _deepmi_cfg(stride=1):
     )
 
 
-def _deepmi_structural_rep_cfg():
+def _sigmi_structural_rep_cfg():
     return OmegaConf.create(
         {
-            "name": "deepmi_structural_rep",
+            "name": "sigmi_structural_rep",
             "inference_dtype": "float32",
             "loss_scale": 1.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
@@ -215,7 +215,7 @@ def test_convex_adam_keeps_full_grid_and_reencodes_warped_adam_images():
         device="cpu",
         convex_stage_metric=None,
     ).register(
-        metric=DeepMIMetric(_deepmi_cfg(), model),
+        metric=SigMIMetric(_sigmi_cfg(), model),
         sample=_sample(fixed, moving),
         sample_dir=None,
     )
@@ -446,9 +446,9 @@ def _cross_solver_metrics():
             )
         ),
         "locor": LocorMetric(_locor_cfg()),
-        "deepmi": DeepMIMetric(_deepmi_cfg(), MeanEnergyEmbeddingModel()),
-        "deepmi_structural_rep": DeepMIStructuralRepMetric(
-            _deepmi_structural_rep_cfg(),
+        "sigmi": SigMIMetric(_sigmi_cfg(), MeanEnergyEmbeddingModel()),
+        "sigmi_structural_rep": SigMIStructuralRepMetric(
+            _sigmi_structural_rep_cfg(),
             PaddedMeanEnergyEmbeddingModel(),
         ),
     }
@@ -622,7 +622,7 @@ def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
 
 @pytest.mark.parametrize(
     "metric_name",
-    ["ssd", "locor", "deepmi", "deepmi_structural_rep"],
+    ["ssd", "locor", "sigmi", "sigmi_structural_rep"],
 )
 def test_convex_adam_runs_spatial_metrics(metric_name):
     fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(8))
@@ -766,8 +766,8 @@ def test_convex_adam_mindssc_override_composes_default_metric_settings():
     "metric_name",
     [
         "locor",
-        "deepmi",
-        "deepmi_structural_rep",
+        "sigmi",
+        "sigmi_structural_rep",
         "mindssc",
         "anatomix",
         "ssd",
@@ -1135,7 +1135,7 @@ def test_parameterized_anatomix_metric_reproduces_ants_ours_channels():
     [
         ("lumir_convex_adam_mindssc", "mindssc"),
         ("lumir_convex_adam_anatomix", "anatomix"),
-        ("lumir_convex_adam_deepmi", "deepmi"),
+        ("lumir_convex_adam_sigmi", "sigmi"),
     ],
 )
 def test_convex_adam_hpo_profiles_use_one_metric_for_both_stages(

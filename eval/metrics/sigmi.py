@@ -38,22 +38,22 @@ def _valid_encoding_geometry(spatial_shape, receptive_field, stride):
     return torch_padding, tuple(output_shape), tuple(input_start)
 
 
-class DeepMIMetric(EncodedMetric):
+class SigMIMetric(EncodedMetric):
     """compare independently encoded local volumes using mean PMI."""
 
-    name = "deepmi"
+    name = "sigmi"
     is_symmetric = True
     channel_mode = "all"
 
     def __init__(self, metric_cfg, model):
-        assert model is not None, "deepmi requires a checkpoint model"
-        assert int(metric_cfg.stride) >= 1, "deepmi stride must be positive"
+        assert model is not None, "sigmi requires a checkpoint model"
+        assert int(metric_cfg.stride) >= 1, "sigmi stride must be positive"
         assert str(metric_cfg.cost_volume) in (
             "negative_pmi",
             "negative_softmax_pmi",
-        ), "deepmi cost_volume must be negative_pmi or negative_softmax_pmi"
+        ), "sigmi cost_volume must be negative_pmi or negative_softmax_pmi"
         assert str(metric_cfg.inference_dtype) in ("float32", "bfloat16"), (
-            "deepmi inference_dtype must be float32 or bfloat16"
+            "sigmi inference_dtype must be float32 or bfloat16"
         )
         self.model = model.eval()
         self.stride = int(metric_cfg.stride)
@@ -211,7 +211,7 @@ class DeepMIMetric(EncodedMetric):
         valid_mask = valid_mask.to(pmi.dtype)
         if not bool(valid_mask.any()):
             raise EmptyMetricOverlapError(
-                "deepmi requires nonempty feature overlap"
+                "sigmi requires nonempty feature overlap"
             )
         return (pmi * valid_mask).sum() / valid_mask.sum()
 

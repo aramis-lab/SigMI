@@ -1,4 +1,4 @@
-# deepmi
+# SigMI
 
 ## Installation and Setup
 

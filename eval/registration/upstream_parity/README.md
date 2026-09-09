@@ -1,7 +1,7 @@
 # Upstream registration parity checks
 
 This directory contains small executable experiments supporting the claim that
-DeepMI's modular registration components reproduce the original implementations.
+SigMI's modular registration components reproduce the original implementations.
 They compare internal optimization state, not only a final registration score.
 
 The checks are deliberately ordinary Python programs. They do not import
@@ -11,7 +11,7 @@ writes a machine-readable JSON report under `results/`.
 
 ## Upstream revisions
 
-| Component | Repository | Commit used by DeepMI | Status |
+| Component | Repository | Commit used by SigMI | Status |
 | --- | --- | --- | --- |
 | LoCoR | [`honkamj/locor`](https://github.com/honkamj/locor) | `d1b67058ba5e54d09283bb31b9d12d058881188f` | checked here |
 | ConvexAdam | [`multimodallearning/convexAdam`](https://github.com/multimodallearning/convexAdam) | `b229e52e44b114e2040a503334c92269750c16b2` | checked here |
@@ -22,7 +22,7 @@ error rather than an undocumented comparison against moving upstream code.
 
 ## Setup
 
-Use the normal DeepMI runtime environment. No dataset or testing framework is
+Use the normal SigMI runtime environment. No dataset or testing framework is
 needed. In the development checkout this is:
 
 ```bash
@@ -65,12 +65,12 @@ one inference window. The complete default check is intended to take roughly
 
 ### Source snapshots
 
-DeepMI keeps only the small dependency closure needed at runtime under
+SigMI keeps only the small dependency closure needed at runtime under
 `eval/registration/locor_upstream/` and
 `eval/registration/convex_adam_upstream/`, plus the network definition under
 `eval/registration/anatomix_upstream/`. The source check proves that every
 declared upstream source snapshot is byte-for-byte identical to the file at the
-pinned revision. DeepMI-owned package markers and READMEs are not treated as
+pinned revision. SigMI-owned package markers and READMEs are not treated as
 upstream snapshots:
 
 ```bash
@@ -130,7 +130,7 @@ plus an identity control. In both cases it compares, in pipeline order:
 4. both fields returned by 15 inverse-consistency iterations;
 5. the displacement parameter, both Adam moments, and the step counter before
    optimization and after every Adam iteration;
-6. the final full-resolution displacement in DeepMI's public output convention.
+6. the final full-resolution displacement in SigMI's public output convention.
 
 The translated texture is the non-trivial equality check. The identity arm is a
 separate invariant check that catches coordinate-order, interpolation, or
@@ -170,7 +170,7 @@ download occurs.
 
 The check records an important upstream distinction: Anatomix's ConvexAdam fork
 accumulates coupled-convex penalties into its SSD tensor in place, while original
-ConvexAdam does not. DeepMI exposes these as `coupled_convex_variant: anatomix`
+ConvexAdam does not. SigMI exposes these as `coupled_convex_variant: anatomix`
 and `coupled_convex_variant: convex_adam`. All experiment profiles use original
 ConvexAdam behavior; only this Anatomix reproduction check selects the former.
 

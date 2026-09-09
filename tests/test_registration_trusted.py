@@ -88,6 +88,8 @@ def config(output, solver="multires_svf"):
     with initialize_config_dir(config_dir=str(Path(__file__).resolve().parents[1] / "config"), version_base="1.3"):
         cfg = compose(config_name="pipeline", overrides=["data@eval.registration.data=trusted", f"eval/registration/solver={solver}", "device=cpu", "run.name=trusted_test"])
     cfg.eval.registration.data.root_dir = str(output)
+    cfg.eval.registration.data.metadata.dir = str(output)
+    cfg.eval.registration.data.metadata.filename = "dataset_metadata.json"
     if solver == "multires_svf":
         cfg.eval.registration.solver.initial.n_iterations = 1
         cfg.eval.registration.solver.dense_stages = []

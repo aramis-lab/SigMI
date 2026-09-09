@@ -42,7 +42,7 @@ class _Scene:
     def node(self, tag, name, **attributes):
         template = deepcopy(_TEMPLATES[tag])
         self.count += 1
-        template.update(id=f"DeepMI{self.count}", name=name)
+        template.update(id=f"SigMI{self.count}", name=name)
         for key in ("references", "attributes", "singletonTag", "indexValues"):
             template.pop(key, None)
         for key in list(template):

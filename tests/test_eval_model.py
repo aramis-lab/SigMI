@@ -19,9 +19,9 @@ class _Model:
         return self
 
 
-def test_only_deepmi_metric_names_use_the_external_evaluation_model():
-    assert eval_model.metric_uses_evaluation_model("deepmi") is True
-    assert eval_model.metric_uses_evaluation_model("deepmi_structural_rep") is True
+def test_only_sigmi_metric_names_use_the_external_evaluation_model():
+    assert eval_model.metric_uses_evaluation_model("sigmi") is True
+    assert eval_model.metric_uses_evaluation_model("sigmi_structural_rep") is True
     assert eval_model.metric_uses_evaluation_model("ssd") is False
     assert eval_model.metric_uses_evaluation_model("locor") is False
     assert eval_model.metric_uses_evaluation_model("mindssc") is False
@@ -84,7 +84,7 @@ def test_load_evaluation_model_uses_shared_eval_target(
 
     loaded = eval_model.load_evaluation_model(
         cfg,
-        metric_name="deepmi_structural_rep",
+        metric_name="sigmi_structural_rep",
     )
 
     assert loaded is model

@@ -326,7 +326,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert registration_cfg.data.registration.output_dir.endswith(
         "/ds/registration/synthetic"
     )
-    assert registration_cfg.metric.name == "deepmi"
+    assert registration_cfg.metric.name == "sigmi"
     assert set(registration_cfg.metric) == {
         "name",
         "stride",

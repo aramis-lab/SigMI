@@ -5,7 +5,7 @@ from omegaconf import OmegaConf
 import torch
 import torch.nn as nn
 
-from eval.metrics.deepmi_structural_rep import DeepMIStructuralRepMetric
+from eval.metrics.sigmi_structural_rep import SigMIStructuralRepMetric
 from eval.metrics.factory import build_metric
 from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
@@ -37,7 +37,7 @@ class RecordingDenseModel(nn.Module):
 def _cfg(include_mind=False):
     return OmegaConf.create(
         {
-            "name": "deepmi_structural_rep",
+            "name": "sigmi_structural_rep",
             "inference_dtype": "float32",
             "loss_scale": 1.0,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
@@ -77,13 +77,13 @@ def test_hydra_config_exposes_optional_mind_concatenation():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "eval/metric@eval.registration.metric=deepmi_structural_rep",
+                "eval/metric@eval.registration.metric=sigmi_structural_rep",
                 "eval.registration.metric.mind.enabled=true",
             ],
         )
 
     metric_cfg = cfg.eval.registration.metric
-    assert metric_cfg.name == "deepmi_structural_rep"
+    assert metric_cfg.name == "sigmi_structural_rep"
     assert metric_cfg.mind.enabled is True
     assert metric_cfg.inference_dtype == "bfloat16"
 
@@ -93,7 +93,7 @@ def test_factory_builds_structural_metric_and_freezes_checkpoint_model():
 
     metric = build_metric(_cfg(), model=model)
 
-    assert isinstance(metric, DeepMIStructuralRepMetric)
+    assert isinstance(metric, SigMIStructuralRepMetric)
     assert metric.model is model
     assert model.training is False
     assert model.scale.requires_grad is False
@@ -101,7 +101,7 @@ def test_factory_builds_structural_metric_and_freezes_checkpoint_model():
 
 def test_preprocess_extracts_padded_normalized_features_once_at_full_size():
     model = RecordingDenseModel()
-    metric = DeepMIStructuralRepMetric(_cfg(), model)
+    metric = SigMIStructuralRepMetric(_cfg(), model)
     fixed_values = torch.linspace(2.0, 6.0, 4 * 5 * 6).reshape(1, 1, 4, 5, 6)
     fixed_values.requires_grad_()
     moving_values = torch.flip(fixed_values, dims=(4,))
@@ -148,11 +148,11 @@ def test_mind_concat_uses_one_shared_scale_for_the_initial_pair(monkeypatch):
         )
 
     monkeypatch.setattr(
-        "eval.metrics.deepmi_structural_rep.MINDSSC",
+        "eval.metrics.sigmi_structural_rep.MINDSSC",
         constant_mind,
     )
     model = RecordingDenseModel()
-    metric = DeepMIStructuralRepMetric(_cfg(include_mind=True), model)
+    metric = SigMIStructuralRepMetric(_cfg(include_mind=True), model)
     values = torch.linspace(0.0, 1.0, 6**3).reshape(1, 1, 6, 6, 6)
     mask = torch.ones_like(values, dtype=torch.bool)
     mask[..., 0, 0, 0] = False
@@ -192,7 +192,7 @@ def test_mind_concat_uses_one_shared_scale_for_the_initial_pair(monkeypatch):
 
 
 def test_normalized_feature_l2_has_reverse_cosine_ordering():
-    metric = DeepMIStructuralRepMetric(_cfg(), RecordingDenseModel())
+    metric = SigMIStructuralRepMetric(_cfg(), RecordingDenseModel())
     fixed = _mapping(torch.tensor([1.0, 0.0]).reshape(1, 2, 1, 1, 1))
     aligned = _mapping(torch.tensor([1.0, 0.0]).reshape(1, 2, 1, 1, 1))
     orthogonal = _mapping(torch.tensor([0.0, 1.0]).reshape(1, 2, 1, 1, 1))

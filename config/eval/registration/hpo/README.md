@@ -4,13 +4,13 @@ The runnable profiles live in `config/ablations/registration_hpo/`. Each of the
 two segmentation datasets (`lumir` and `learn2reg_abdomen_mrct`) has these five
 profiles:
 
-- ConvexAdam with DeepMI, MIND-SSC, or Anatomix
-- LoCoR with LoCoR or DeepMI
+- ConvexAdam with SigMI, MIND-SSC, or Anatomix
+- LoCoR with LoCoR or SigMI
 
-ReMIND2Reg has MultiResSVF profiles for LoCoR and DeepMI. These use the
+ReMIND2Reg has MultiResSVF profiles for LoCoR and SigMI. These use the
 ReMIND submission schedule: rigid initialization and diffusion regularization.
 CuRIOUS2018 has the four combinations used by the fold-0 sanity run:
-ConvexAdam with MIND-SSC or DeepMI, and MultiResSVF with LoCoR or DeepMI. These
+ConvexAdam with MIND-SSC or SigMI, and MultiResSVF with LoCoR or SigMI. These
 profiles inherit the ReMIND solver and metric defaults.
 
 Each profile selects its data, solver, metric, objective, and reusable
@@ -43,7 +43,7 @@ subset.
 ## ConvexAdam solver space
 
 This five-parameter block is identical for every ConvexAdam metric profile.
-During discrete initialization DeepMI encodes each complete image into a dense
+During discrete initialization SigMI encodes each complete image into a dense
 valid descriptor volume once, pads its local costs to the full control grid,
 and supplies that complete cost volume to the coupled-convex stage. Adam
 subsequently deforms images and re-encodes the warped moving image for each loss
@@ -53,7 +53,7 @@ evaluation.
 | --- | --- | --- |
 | `adam_grid_spacing` | integer uniform `[1,2]` | Anatomix Appendix A.2 endpoints. It controls tensor-grid resolution and therefore cannot be meaningfully continuous. |
 | `lambda_weight` | log-uniform `[0.01,2]` | Shared across all ConvexAdam metrics. The lower bound retains weak-regularization values favored by completed searches; the upper bound contains the upstream and current default `1.25`. |
-| `grid_spacing` | integer uniform `[2,6]` | Anatomix Appendix A.2 exact integer range. The fully convolutional DeepMI implementation makes the complete dense control-grid range feasible for every metric. |
+| `grid_spacing` | integer uniform `[2,6]` | Anatomix Appendix A.2 exact integer range. The fully convolutional SigMI implementation makes the complete dense control-grid range feasible for every metric. |
 | `displacement_half_width` | integer uniform `[1,6]` | Extends the Anatomix Appendix A.2 range by one to include the ReMIND baseline default `6`. It counts candidate control-point offsets. |
 | `deformation_learning_rate` | log-uniform `[0.01,10]` | Shared completed-study range. It contains the upstream fixed value `1.0` and both boundaries selected by earlier studies. |
 
@@ -90,7 +90,7 @@ dimensions tune the selected fixed solver schedule.
 
 ## Metric-specific space
 
-LoCoR exposes its upstream metric parameters, while DeepMI searches the spacing
+LoCoR exposes its upstream metric parameters, while SigMI searches the spacing
 of its exact local descriptor lattice.
 
 | Solver-metric | Additional parameter | Distribution | Source and decision |
@@ -98,7 +98,7 @@ of its exact local descriptor lattice.
 | LoCoR + LoCoR | `feature_learning_rate` | log-uniform `[0.001,0.1]` | Exact upstream LoCoR feature-Adam range. This optimizer is separate from deformation Adam. |
 | LoCoR + LoCoR | `window_std` | uniform `[0.35,4]` | Exact upstream LoCoR Gaussian-window search and distribution. |
 | LoCoR + LoCoR | `n_features` | integer uniform `[1,5]` | Exact upstream LoCoR learned-basis count. |
-| ConvexAdam/LoCoR + DeepMI | `stride` | integer uniform `[1,8]` | Every positive integer is valid. It spaces 33-cubed local descriptors without changing their receptive field; ConvexAdam initialization remains dense. |
+| ConvexAdam/LoCoR + SigMI | `stride` | integer uniform `[1,8]` | Every positive integer is valid. It spaces 33-cubed local descriptors without changing their receptive field; ConvexAdam initialization remains dense. |
 
 The remaining metrics deliberately add no metric dimensions:
 
@@ -111,7 +111,7 @@ The remaining metrics deliberately add no metric dimensions:
   upstream LoCoR's MIND ablation nor Anatomix searches these descriptor settings.
 
 This yields 5 dimensions for ConvexAdam with Anatomix/MIND-SSC, 6 for
-ConvexAdam with DeepMI or LoCoR with LoCoR, and 4 for LoCoR with DeepMI.
+ConvexAdam with SigMI or LoCoR with LoCoR, and 4 for LoCoR with SigMI.
 Abdomen adds the mask dimension to every study, producing 6, 7, and 5
 dimensions respectively.
 

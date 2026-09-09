@@ -1,6 +1,6 @@
 defaults:
   - /data@data: synthetic
-  - /eval/metric@metric: deepmi
+  - /eval/metric@metric: sigmi
   - _self_
 
 n_samples: null # use all samples from split

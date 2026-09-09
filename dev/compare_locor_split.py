@@ -181,7 +181,7 @@ def _case(output_dir, name, include_dense, seed, device, n_iterations):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--output-dir", type=Path, default=Path("/tmp/deepmi_locor_split_compare"))
+    parser.add_argument("--output-dir", type=Path, default=Path("/tmp/sigmi_locor_split_compare"))
     parser.add_argument("--seed", type=int, default=1337)
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--n-iterations", type=int, default=2)

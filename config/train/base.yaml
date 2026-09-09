@@ -6,7 +6,7 @@ defaults:
   - /data@datasets.synthetic_us: synthetic-mri-us
   - /train/data@datasets.synthetic_us.data_pipeline: synthetic_us
   - /data@extensive_validation.registration.data: synthetic
-  - /eval/metric@extensive_validation.registration.metric: deepmi
+  - /eval/metric@extensive_validation.registration.metric: sigmi
   - /eval/registration/solver@extensive_validation.registration.solver: multires_svf
   - /eval/controlled_deformation@extensive_validation.controlled_deformation: default
   - override /data@extensive_validation.controlled_deformation.data: synthetic

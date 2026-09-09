@@ -15,21 +15,21 @@ from eval.registration.evaluator import _aggregate_runtime
 OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
 
 
-def test_standalone_and_training_validation_use_the_dense_deepmi_metric():
+def test_standalone_and_training_validation_use_the_dense_sigmi_metric():
     config_dir = Path(__file__).parents[1] / "config"
-    eval_metric_cfg = OmegaConf.load(config_dir / "eval/metric/deepmi.yaml")
+    eval_metric_cfg = OmegaConf.load(config_dir / "eval/metric/sigmi.yaml")
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         train_cfg = compose(config_name="pipeline", overrides=["run.name=test"])
     training_registration_cfg = train_cfg.train.extensive_validation.registration
 
     assert OmegaConf.to_container(eval_metric_cfg) == {
-        "name": "deepmi",
+        "name": "sigmi",
         "stride": 1,
         "cost_volume": "negative_pmi",
         "inference_dtype": "bfloat16",
     }
     assert OmegaConf.to_container(training_registration_cfg.metric) == {
-        "name": "deepmi",
+        "name": "sigmi",
         "stride": 1,
         "cost_volume": "negative_pmi",
         "inference_dtype": "bfloat16",

@@ -163,7 +163,7 @@ live in the individual wrappers. See [their contracts and provenance](../metrics
 Regular-grid discrete search is part of the metric contract because every
 current metric supports it:
 
-- `enumerate_cost_volume(...)` is an explicit helper used by DeepMI and LoCoR;
+- `enumerate_cost_volume(...)` is an explicit helper used by SigMI and LoCoR;
 - `spatial_feature_ssd_cost_volume(...)` keeps the optimized upstream
   correlation path used explicitly by SSD, MIND-SSC, and Anatomix.
 
@@ -181,14 +181,14 @@ upstream order without giving metrics image-pyramid policy.
 | SSD | min-max-normalized image channels | symmetric | none | upstream-style pooled SSD correlation | after normalization |
 | MIND-SSC | MIND-SSC descriptors, including masked-image filling | symmetric | none | upstream-style pooled descriptor SSD correlation | before descriptor extraction |
 | Anatomix | scaled Anatomix U-Net features concatenated with MIND-SSC | symmetric | none | upstream-style pooled descriptor SSD correlation | before feature extraction |
-| DeepMI | min-max-normalized single-channel images; regularly strided local descriptors are metric-internal | symmetric | none | dense valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
+| SigMI | min-max-normalized single-channel images; regularly strided local descriptors are metric-internal | symmetric | none | dense valid-window mean PMI padded onto the full solver control grid | after normalization and before loss-time descriptor extraction; descriptors are masked afterward |
 | LoCoR | normalized intensity and derivative-magnitude channels | asymmetric | two directional feature extractors | local least-squares scores over candidates | after normalization and before derivative construction |
 | Local NCC | normalized intensity channels | symmetric | none | dense local NCC scores averaged into control cells | after normalization |
 | Mattes MI | normalized intensity channels | asymmetric estimator | none | dense window MI averaged into control cells | after normalization |
 | NMI | normalized intensity channels | symmetric | none | dense window NMI averaged into control cells | after normalization |
 | SRWCR | normalized intensity channels | asymmetric | none | dense 16-voxel-wide B-spline regions averaged into control cells; cached soft bins | after normalization |
 
-DeepMI never changes the solver's deformation grid. For coupled-convex
+SigMI never changes the solver's deformation grid. For coupled-convex
 initialization it encodes the fixed and moving images densely once, scores the
 compact valid descriptor lattice, and pads those costs back onto the complete
 control grid. During continuous optimization it uses the configured descriptor
@@ -230,10 +230,10 @@ normal metric configuration.
    steps, while `metric.optimizers()` constructs optimizers for learned metric
    state.
 
-2. **Checkpoint ownership differs by learned metric.** DeepMI metric names
+2. **Checkpoint ownership differs by learned metric.** SigMI metric names
    request the externally prepared evaluation model in `eval/model.py`, while
    Anatomix loads its own configured checkpoint inside the metric. Evaluation
-   model loading checks only the primary metric name, so a DeepMI secondary
+   model loading checks only the primary metric name, so a SigMI secondary
    `solver.convex_stage_metric` cannot request that model independently.
 
 3. **Generic helpers depend on solver-named upstream modules.**

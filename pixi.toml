@@ -1,7 +1,7 @@
 [workspace]
 authors = ["NicoStellwag <nico.stellwag@gmail.com>"]
 channels = ["conda-forge"]
-name = "deepmi"
+name = "sigmi"
 platforms = ["linux-64", "osx-arm64"]
 version = "0.1.0"
 

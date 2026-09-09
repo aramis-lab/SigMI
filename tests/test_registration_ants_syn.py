@@ -267,7 +267,7 @@ def test_ants_benchmark_configs_define_matched_three_arm_protocol():
     assert anatomix_cfg.mind.enabled
     assert anatomix_arm.eval.registration.metric.feature_scale == 1.0
     assert not anatomix_arm.eval.registration.metric.mind.enabled
-    for arm in ("ants_mi", "ants_anatomix", "ants_deepmi"):
+    for arm in ("ants_mi", "ants_anatomix", "ants_sigmi"):
         assert Path(
             f"config/ablations/registration_benchmark/{arm}.yaml"
         ).is_file()

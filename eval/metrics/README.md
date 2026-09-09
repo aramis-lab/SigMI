@@ -97,7 +97,7 @@ histograms/moments directly rather than dense local histograms. Empty unions
 receive neutral costs (NCC/MI: 0, NMI: -1, SRWCR: 1). NCC/MI/NMI also assign
 neutral costs to constant-intensity unions, as before.
 
-DeepMI and descriptor metrics are unchanged, as are all continuous
+SigMI and descriptor metrics are unchanged, as are all continuous
 differentiable losses and the metric interface. In particular, continuous NCC
 still uses its native local kernel and continuous SRWCR retains its upstream
 spatial B-spline weighting. Previous dense-cost sanity runs evaluate a

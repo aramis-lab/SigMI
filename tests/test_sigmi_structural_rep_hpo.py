@@ -14,26 +14,26 @@ SOLVER_SPACE = {
 }
 PROFILE_CASES = (
     (
-        "lumir_convex_adam_deepmi_structural_rep",
-        "convex_adam_deepmi_structural_rep",
+        "lumir_convex_adam_sigmi_structural_rep",
+        "convex_adam_sigmi_structural_rep",
         False,
         False,
     ),
     (
-        "lumir_convex_adam_deepmi_structural_rep_mind",
-        "convex_adam_deepmi_structural_rep_mind",
+        "lumir_convex_adam_sigmi_structural_rep_mind",
+        "convex_adam_sigmi_structural_rep_mind",
         True,
         False,
     ),
     (
-        "learn2reg_abdomen_mrct_convex_adam_deepmi_structural_rep",
-        "convex_adam_deepmi_structural_rep",
+        "learn2reg_abdomen_mrct_convex_adam_sigmi_structural_rep",
+        "convex_adam_sigmi_structural_rep",
         False,
         True,
     ),
     (
-        "learn2reg_abdomen_mrct_convex_adam_deepmi_structural_rep_mind",
-        "convex_adam_deepmi_structural_rep_mind",
+        "learn2reg_abdomen_mrct_convex_adam_sigmi_structural_rep_mind",
+        "convex_adam_sigmi_structural_rep_mind",
         True,
         True,
     ),
@@ -76,7 +76,7 @@ def test_structural_rep_hpo_profiles_use_explicit_search_spaces(
     }
     assert actual_solver_space == SOLVER_SPACE
     assert cfg.eval.registration.hpo.study_name == study_name
-    assert cfg.eval.registration.metric.name == "deepmi_structural_rep"
+    assert cfg.eval.registration.metric.name == "sigmi_structural_rep"
     assert cfg.eval.registration.metric.inference_dtype == "bfloat16"
     assert bool(cfg.eval.registration.metric.mind.enabled) is include_mind
     assert ("use_masks" in search_space) is searches_masks

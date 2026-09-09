@@ -1,38 +1,26 @@
 # @package eval.registration.hpo
 
-study_name: convex_adam_deepmi
+study_name: convex_adam_sigmi_structural_rep
 
 search_space:
-  stride:
-    path: eval.registration.metric.stride
-    distribution: int
-    low: 1
-    high: 8
-    log: false
-  # Anatomix Appendix A.2 endpoint range; integral displacement-grid spacing.
   adam_grid_spacing:
     path: eval.registration.solver.adam_grid_spacing
     distribution: int
     low: 1
     high: 2
     log: false
-  # Shared ConvexAdam range. It includes the upstream default 1.25 while
-  # retaining the weak-regularization values favored by completed searches.
   lambda_weight:
     path: eval.registration.solver.lambda_weight
     distribution: float
     low: 1.0e-2
     high: 2.0
     log: true
-  # Exact Anatomix Appendix A.2 integer range; the fully convolutional DeepMI
-  # implementation makes the full dense control-grid range feasible.
   grid_spacing:
     path: eval.registration.solver.grid_spacing
     distribution: int
     low: 2
     high: 6
     log: false
-  # Extends Anatomix Appendix A.2 by one to include the ReMIND baseline default.
   displacement_half_width:
     path: eval.registration.solver.displacement_half_width
     distribution: int

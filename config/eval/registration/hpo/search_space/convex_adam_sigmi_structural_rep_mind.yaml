@@ -1,6 +1,6 @@
 # @package eval.registration.hpo
 
-study_name: convex_adam_deepmi_structural_rep_mind
+study_name: convex_adam_sigmi_structural_rep_mind
 
 search_space:
   adam_grid_spacing:

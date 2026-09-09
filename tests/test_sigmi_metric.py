@@ -11,8 +11,8 @@ from eval.registration.mapping_utils import (
     shift_with_zeros,
     tensor_to_mapping,
 )
-from eval.metrics.deepmi import (
-    DeepMIMetric,
+from eval.metrics.sigmi import (
+    SigMIMetric,
     _valid_encoding_geometry,
 )
 from eval.metrics.factory import build_encoded_metric, build_metric
@@ -65,14 +65,14 @@ def _mapping(values, mask=None):
     )
 
 
-def _deepmi_cfg(
+def _sigmi_cfg(
     stride=1,
     cost_volume="negative_pmi",
     inference_dtype="float32",
 ):
     return OmegaConf.create(
         {
-            "name": "deepmi",
+            "name": "sigmi",
             "stride": stride,
             "cost_volume": cost_volume,
             "inference_dtype": inference_dtype,
@@ -95,28 +95,28 @@ class ConvolutionalSiglipModel(DenseSiglipModel):
         return features[..., ::stride, ::stride, ::stride]
 
 
-def test_factory_builds_dense_deepmi_directly_from_the_checkpoint_model():
+def test_factory_builds_dense_sigmi_directly_from_the_checkpoint_model():
     model = DenseSiglipModel()
 
-    metric_cfg = _deepmi_cfg(stride=4)
+    metric_cfg = _sigmi_cfg(stride=4)
     metric = build_metric(metric_cfg, model)
 
-    assert isinstance(metric, DeepMIMetric)
+    assert isinstance(metric, SigMIMetric)
     assert metric.model is model
     assert metric.stride == 4
     assert metric.cost_volume_kind == "negative_pmi"
     assert metric.inference_dtype == "float32"
 
 
-def test_factory_builds_deepmi_as_an_encoded_metric():
-    metric = build_encoded_metric(_deepmi_cfg(), DenseSiglipModel())
+def test_factory_builds_sigmi_as_an_encoded_metric():
+    metric = build_encoded_metric(_sigmi_cfg(), DenseSiglipModel())
 
     assert isinstance(metric, EncodedMetric)
 
 
 def test_public_encode_pads_small_volumes_and_compare_returns_mean_pmi():
     model = DenseSiglipModel()
-    metric = DeepMIMetric(_deepmi_cfg(), model)
+    metric = SigMIMetric(_sigmi_cfg(), model)
     zeros = torch.zeros((2, 1, 32, 32, 32))
     comparisons = torch.stack(
         [
@@ -136,8 +136,8 @@ def test_public_encode_pads_small_volumes_and_compare_returns_mean_pmi():
 
 def test_bfloat16_inference_keeps_pmi_and_input_gradients_in_float32():
     model = ConvolutionalSiglipModel()
-    metric = DeepMIMetric(
-        _deepmi_cfg(inference_dtype="bfloat16"),
+    metric = SigMIMetric(
+        _sigmi_cfg(inference_dtype="bfloat16"),
         model,
     )
     first = torch.rand((1, 1, 3, 3, 3), requires_grad=True)
@@ -158,9 +158,9 @@ def test_bfloat16_inference_keeps_pmi_and_input_gradients_in_float32():
     assert all(not parameter.requires_grad for parameter in model.parameters())
 
 
-def test_deepmi_rejects_unknown_inference_dtype():
+def test_sigmi_rejects_unknown_inference_dtype():
     with pytest.raises(AssertionError, match="float32 or bfloat16"):
-        DeepMIMetric(_deepmi_cfg(inference_dtype="float16"), DenseSiglipModel())
+        SigMIMetric(_sigmi_cfg(inference_dtype="float16"), DenseSiglipModel())
 
 
 def test_valid_encoding_geometry_handles_mixed_axis_sizes():
@@ -189,7 +189,7 @@ def test_valid_encoding_geometry_supports_non_power_of_two_stride():
 
 def test_fixed_cache_encodes_one_unmasked_volume_then_masks_dense_features():
     model = DenseSiglipModel()
-    metric = DeepMIMetric(_deepmi_cfg(), model)
+    metric = SigMIMetric(_sigmi_cfg(), model)
     values = torch.arange(35**3, dtype=torch.float32).reshape(1, 1, 35, 35, 35)
     mask = torch.ones_like(values, dtype=torch.bool)
     mask[:, :, 17, 17, 17] = False
@@ -233,7 +233,7 @@ def test_fixed_cache_encodes_one_unmasked_volume_then_masks_dense_features():
 
 def test_encoding_pads_an_undersized_volume_to_one_receptive_field():
     model = DenseSiglipModel()
-    metric = DeepMIMetric(_deepmi_cfg(), model)
+    metric = SigMIMetric(_sigmi_cfg(), model)
     values = torch.arange(32**3, dtype=torch.float32).reshape(1, 1, 32, 32, 32)
     mask = torch.ones_like(values, dtype=torch.bool)
     mask[:, :, 16, 16, 16] = False
@@ -266,7 +266,7 @@ def test_encoding_pads_an_undersized_volume_to_one_receptive_field():
 
 def test_stride_three_masks_features_on_the_stride_three_coordinate_grid():
     model = DenseSiglipModel()
-    metric = DeepMIMetric(_deepmi_cfg(stride=3), model)
+    metric = SigMIMetric(_sigmi_cfg(stride=3), model)
     values = torch.arange(
         41 * 42 * 43,
         dtype=torch.float32,
@@ -295,8 +295,8 @@ def test_stride_three_masks_features_on_the_stride_three_coordinate_grid():
 
 
 def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
-    metric = DeepMIMetric(
-        _deepmi_cfg(),
+    metric = SigMIMetric(
+        _sigmi_cfg(),
         DenseSiglipModel(receptive_field=1),
     )
     fixed = torch.zeros((1, 1, 2, 2, 2))
@@ -317,8 +317,8 @@ def test_loss_is_negative_mean_pmi_over_the_valid_voxel_intersection():
 
 
 def test_loss_reports_empty_feature_overlap_as_invalid_registration():
-    metric = DeepMIMetric(
-        _deepmi_cfg(),
+    metric = SigMIMetric(
+        _sigmi_cfg(),
         DenseSiglipModel(receptive_field=1),
     )
     values = torch.zeros((1, 1, 2, 2, 2))
@@ -328,7 +328,7 @@ def test_loss_reports_empty_feature_overlap_as_invalid_registration():
     metric.initialize_fixed_cache(_mapping(values, fixed_mask))
     with pytest.raises(
         EmptyMetricOverlapError,
-        match="deepmi requires nonempty feature overlap",
+        match="sigmi requires nonempty feature overlap",
     ):
         metric.loss(
             _mapping(values, fixed_mask),
@@ -338,7 +338,7 @@ def test_loss_reports_empty_feature_overlap_as_invalid_registration():
 
 def test_loss_reencodes_warped_image_and_differentiates_it():
     model = DenseSiglipModel(receptive_field=1)
-    metric = DeepMIMetric(_deepmi_cfg(), model)
+    metric = SigMIMetric(_sigmi_cfg(), model)
     fixed = torch.full((1, 1, 2, 2, 2), 0.25)
     moving_values = torch.full((1, 1, 2, 2, 2), 0.75)
     moving = moving_values.requires_grad_()
@@ -366,8 +366,8 @@ def test_loss_reencodes_warped_image_and_differentiates_it():
 
 
 def test_dense_cost_volume_prefers_the_known_feature_displacement():
-    metric = DeepMIMetric(
-        _deepmi_cfg(stride=4),
+    metric = SigMIMetric(
+        _sigmi_cfg(stride=4),
         DenseSiglipModel(receptive_field=1),
     )
     fixed = torch.rand(
@@ -418,12 +418,12 @@ def test_dense_cost_volume_can_use_negative_softmax_pmi():
         "sampling_spacing": 2,
     }
 
-    negative_pmi = DeepMIMetric(
-        _deepmi_cfg(cost_volume="negative_pmi"),
+    negative_pmi = SigMIMetric(
+        _sigmi_cfg(cost_volume="negative_pmi"),
         DenseSiglipModel(receptive_field=1),
     ).cost_volume(**inputs)
-    negative_softmax_pmi = DeepMIMetric(
-        _deepmi_cfg(cost_volume="negative_softmax_pmi"),
+    negative_softmax_pmi = SigMIMetric(
+        _sigmi_cfg(cost_volume="negative_softmax_pmi"),
         DenseSiglipModel(receptive_field=1),
     ).cost_volume(**inputs)
 
@@ -439,7 +439,7 @@ def test_dense_cost_volume_can_use_negative_softmax_pmi():
 
 def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
     model = DenseSiglipModel(receptive_field=3)
-    metric = DeepMIMetric(_deepmi_cfg(stride=4), model)
+    metric = SigMIMetric(_sigmi_cfg(stride=4), model)
     fixed = torch.rand(
         (1, 1, 6, 6, 6),
         generator=torch.Generator().manual_seed(18),
@@ -461,7 +461,7 @@ def test_dense_cost_volume_pads_valid_features_to_the_full_image_grid():
 
 def test_direct_loss_reencodes_both_inputs_without_initialization():
     model = DenseSiglipModel(receptive_field=1)
-    metric = DeepMIMetric(_deepmi_cfg(), model)
+    metric = SigMIMetric(_sigmi_cfg(), model)
     for value in (0.25, 0.4):
         fixed = torch.full((1, 1, 2, 2, 2), value, requires_grad=True)
         moving = torch.full((1, 1, 2, 2, 2), 0.75, requires_grad=True)

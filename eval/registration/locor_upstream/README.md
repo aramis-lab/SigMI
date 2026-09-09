@@ -5,6 +5,6 @@ The Python files in this directory are copied byte-for-byte from
 `d1b67058ba5e54d09283bb31b9d12d058881188f`. They are unmodified upstream
 source files and remain covered by the included MIT license.
 
-Only the dependency closure used by the DeepMI metric and LoCoR solver is
-included. DeepMI integration and behavioral changes belong outside this
+Only the dependency closure used by the SigMI metric and LoCoR solver is
+included. SigMI integration and behavioral changes belong outside this
 directory, under `eval/metrics` and `eval/registration/solvers`.

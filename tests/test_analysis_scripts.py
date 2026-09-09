@@ -85,7 +85,7 @@ def test_areg_pools_category_aware_fold_sample_metrics():
     configs = [
         {
             "seed": 42,
-            "eval.registration.metric.name": "deepmi",
+            "eval.registration.metric.name": "sigmi",
             "eval.registration.solver.name": "multires_svf",
             "eval.registration.evaluation.format": (
                 "learn2reg_abdomen_mrct_2021"
@@ -130,7 +130,7 @@ def test_areg_pools_category_aware_fold_sample_metrics():
             source_run_dir=None,
             source_multirun_name="",
             source_run_name="",
-            label="deepmi",
+            label="sigmi",
             status="ok",
             eval_overrides={},
             eval_config=configs[fold_index],
@@ -229,7 +229,7 @@ def test_areg_compares_lumir_summary_metrics_without_tre():
         status="ok",
         eval_overrides={},
         eval_config={
-            "eval.registration.metric.name": "deepmi",
+            "eval.registration.metric.name": "sigmi",
             "eval.registration.solver.name": "convex_adam",
             "eval.registration.evaluation.format": "lumir_learn2reg_2025",
             "eval.registration.data.name": "lumir",
@@ -314,7 +314,7 @@ def test_areg_uses_benchmark_label_for_a_shared_checkpoint():
         overrides={},
         config={},
         varying_key_names={},
-        shared_source_fallback="convex_adam_deepmi",
+        shared_source_fallback="convex_adam_sigmi",
     )
 
-    assert label == "convex_adam_deepmi"
+    assert label == "convex_adam_sigmi"
