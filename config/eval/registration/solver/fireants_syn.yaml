@@ -6,7 +6,7 @@ symmetrize_asymmetric_metrics: false # Give both image directions equal weight.
 
 # Upstream SyN example schedule; the library requires these explicitly.
 scales: [4, 2, 1]
-iterations: [100, 50, 20]
+iterations: [200, 200, 100]
 
 # Library SyN defaults.
 deformation_type: compositive
@@ -17,7 +17,7 @@ smooth_warp_sigma: 0.5
 blur: true
 tolerance: 1.0e-6
 max_tolerance_iters: 10
-progress_bar: true
+progress_bar: false
 warp_reg: null
 displacement_reg: null
 # Equivalent to the library's default identity initialization.
