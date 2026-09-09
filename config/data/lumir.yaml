@@ -15,6 +15,7 @@ metadata:
   force_overwrite: false
 
 registration_integration:
+  use_masks: false # no registration ROI masking
   synthesize_moving_image: false
   annotated_only: true
   evaluation_format: lumir_learn2reg_2025

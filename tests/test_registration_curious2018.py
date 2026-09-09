@@ -237,7 +237,7 @@ def test_curious2018_fold0_profiles_compose(profile, metric, solver):
         )
 
     registration_cfg = cfg.eval.registration
-    assert registration_cfg.data.name == "curious2018"
+    assert registration_cfg.data.name == "resect"
     assert registration_cfg.data.metadata.filename == (
         "dataset_metadata_fold_0.json"
     )

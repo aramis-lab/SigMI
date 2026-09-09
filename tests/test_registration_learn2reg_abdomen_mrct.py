@@ -29,7 +29,7 @@ def test_learn2reg_config_uses_canonical_training_inventory():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "data@eval.registration.data=abdomen",
             ],
         )
 
@@ -65,7 +65,7 @@ def test_learn2reg_metadata_filename_override_resolves_in_dataset_dir():
             config_name="pipeline",
             overrides=[
                 "run.name=test",
-                "data@eval.registration.data=learn2reg-abdomen-mrct-2021",
+                "data@eval.registration.data=abdomen",
                 "eval.registration.data.metadata.filename="
                 "dataset_metadata_fold_2.json",
             ],
@@ -93,7 +93,7 @@ def test_learn2reg_anatomix_benchmark_gets_dataset_selection_from_command():
             overrides=[
                 "run.name=test",
                 "data@eval.registration.data="
-                "learn2reg-abdomen-mrct-2021",
+                "abdomen",
                 "+ablations/registration_benchmark=convex_adam_anatomix",
                 "eval.split=test",
                 "eval.registration.dataset.transform_types=[provided]",
@@ -102,7 +102,7 @@ def test_learn2reg_anatomix_benchmark_gets_dataset_selection_from_command():
 
     assert (
         cfg.eval.registration.data.name
-        == "learn2reg-abdomen-mrct-2021"
+        == "abdomen"
     )
     assert cfg.eval.registration.metric.name == "anatomix"
     assert cfg.eval.registration.solver.name == "convex_adam"

@@ -90,7 +90,7 @@ def test_areg_pools_category_aware_fold_sample_metrics():
             "eval.registration.evaluation.format": (
                 "learn2reg_abdomen_mrct_2021"
             ),
-            "eval.registration.data.name": "learn2reg-abdomen-mrct-2021",
+            "eval.registration.data.name": "abdomen",
             "eval.registration.data.metadata.filename": (
                 f"dataset_metadata_fold_{fold_index}.json"
             ),

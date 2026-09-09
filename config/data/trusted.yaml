@@ -13,6 +13,7 @@ metadata:
   force_overwrite: false
 
 registration_integration:
+  use_masks: true
   synthesize_moving_image: false
   annotated_only: true
   evaluation_format: trusted
@@ -28,6 +29,7 @@ categories:
     enabled: true
 
 # Derive the US registration ROI with the ReMIND2Reg pooled nonzero recipe.
+# Average-pool the binary nonzero mask in 6^3 blocks, threshold >0.5, expand back.
 # Intersect it with acquisition support; kidney GT labels are evaluation-only.
 modalities:
   - name: ct

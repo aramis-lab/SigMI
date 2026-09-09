@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
     "dataset,filename,counts",
     [
         ("lumir", "lumir", (12, 24)),
-        ("learn2reg-abdomen-mrct-2021", "abdomen", (4, 4)),
-        ("curious2018", "resect", (8, 14)),
+        ("abdomen", "abdomen", (4, 4)),
+        ("resect", "resect", (8, 14)),
         ("trusted", "trusted", (12, 47)),
     ],
 )

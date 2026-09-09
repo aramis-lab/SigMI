@@ -187,7 +187,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
         assert cfg.eval.registration.dataset.use_masks is False
     else:
         assert cfg.eval.registration.data.name == (
-            "learn2reg-abdomen-mrct-2021"
+            "abdomen"
         )
         assert hpo_cfg.objective.metric == (
             "learn2reg_abdomen_mrct_dice_mean"
@@ -213,7 +213,7 @@ def test_curious2018_registration_hpo_profiles_compose(
 
     assert actual == _expected_search_space("curious2018", solver, metric)
     assert hpo_cfg.study_name == f"{solver}_{metric}"
-    assert cfg.eval.registration.data.name == "curious2018"
+    assert cfg.eval.registration.data.name == "resect"
     assert cfg.eval.registration.metric.name == metric
     assert cfg.eval.registration.solver.name == solver
     assert cfg.eval.registration.dataset.use_masks is True

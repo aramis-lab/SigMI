@@ -2,7 +2,7 @@ defaults:
   - base
   - _self_
 
-name: curious2018
+name: resect
 
 root_dir: ${project_root}/ds/resect
 
@@ -15,6 +15,7 @@ metadata:
   force_overwrite: false
 
 registration_integration:
+  use_masks: true
   synthesize_moving_image: false
   annotated_only: true
   evaluation_format: curious2018
@@ -29,12 +30,12 @@ categories:
     code: null
     enabled: true
 
+# Registration ROI: US only, using the ReMIND2Reg pooled nonzero recipe.
+# Average-pool the binary nonzero mask in 6^3 blocks, threshold >0.5, expand back.
 modalities:
   - name: flair
     code: FLAIR
-    mask_format: pooled_nonzero
-    mask_pool_size: 6
-    mask_pool_threshold: 0.5
+    mask_format: none
   - name: ius
     code: US-before
     mask_format: pooled_nonzero

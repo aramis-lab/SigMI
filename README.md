@@ -60,7 +60,7 @@ The unzipped submission tree is written under
 
 ### Learn2Reg abdomen MR-CT 2021 metadata
 
-The `learn2reg-abdomen-mrct-2021` data config loads `eval/registration/splits/abdomen.json`,
+The `abdomen` data config loads `eval/registration/splits/abdomen.json`,
 with four validation and four test pairs shared by all metrics.
 
 ### Category-aware registration folds

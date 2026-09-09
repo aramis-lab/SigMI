@@ -93,8 +93,8 @@ def test_missing_mandatory_value_fails_instead_of_being_silently_skipped():
 
 
 @pytest.mark.parametrize("dataset,expected", [
-    ("lumir", False), ("learn2reg-abdomen-mrct-2021", False),
-    ("curious2018", True), ("remind2reg-2025", True), ("trusted", True),
+    ("lumir", False), ("abdomen", False),
+    ("resect", True), ("remind2reg-2025", True), ("trusted", True),
 ])
 def test_dataset_owns_mask_policy(dataset, expected):
     config_dir = Path(__file__).parents[1] / "config"

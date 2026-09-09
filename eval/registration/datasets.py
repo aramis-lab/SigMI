@@ -98,8 +98,8 @@ def _modality_masks(data_cfg, row, fixed, moving):
             sources.append(("fixed", modality_cfg, fixed))
         if modality_code == str(row["moving_modality_id"]):
             sources.append(("moving", modality_cfg, moving))
-    fixed_mask = None
-    moving_mask = None
+    fixed_mask = torch.ones_like(fixed, dtype=torch.bool)
+    moving_mask = torch.ones_like(moving, dtype=torch.bool)
     for role, modality_cfg, image in sources:
         assert str(modality_cfg.mask_format) == "pooled_nonzero"
         mask = pooled_nonzero_mask(
@@ -208,8 +208,8 @@ class RegistrationDataset:
             if "fixed_mask_path" in row:
                 fixed_support = load_foreground_mask(row["fixed_mask_path"])
                 moving_support = load_foreground_mask(row["moving_mask_path"])
-                fixed_mask = fixed_support if fixed_mask is None else fixed_support & fixed_mask
-                moving_mask = moving_support if moving_mask is None else moving_support & moving_mask
+                fixed_mask = fixed_support & fixed_mask
+                moving_mask = moving_support & moving_mask
 
         sample = {
             "sample_id": row["sample_id"],
