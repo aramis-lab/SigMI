@@ -8,6 +8,8 @@ import torch
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
+from data.dataset import pooled_nonzero_mask
+from data.registration_transforms import load_foreground_mask
 from eval.registration.datasets import RegistrationDataset
 from eval.registration.evaluations.trusted import aggregate, evaluate, landmark_tre, mask_metrics
 from eval.registration.solvers.factory import build_solver
@@ -266,3 +268,23 @@ def test_ct_grid_extent():
     assert shape == (6, 10, 14)
     native_extent = (np.array([13, 17, 21]) - 1) * [0.8, 1.1, 1.3]
     assert np.all((np.asarray(shape) - 1) * 2 >= native_extent)
+
+
+def test_derived_us_roi_intersects_acquisition_support(prepared):
+    _, output, _ = prepared
+    cfg = config(output)
+    sample = RegistrationDataset(cfg.data, cfg.dataset, 42)[0]
+    metadata = sample["metadata"]
+    fixed_support = load_foreground_mask(metadata["fixed_mask_path"])
+    moving_support = load_foreground_mask(metadata["moving_mask_path"])
+    roi = pooled_nonzero_mask(sample["moving"][0], pool_size=6, threshold=0.5).unsqueeze(0)
+    assert torch.equal(sample["fixed_mask"], fixed_support)
+    assert torch.equal(sample["moving_mask"], moving_support & roi)
+    assert sample["moving_mask"].any()
+    assert sample["moving_mask"].sum() < moving_support.sum()
+
+    cfg.data.modalities[1].mask_format = "none"
+    unmasked = RegistrationDataset(cfg.data, cfg.dataset, 42)[0]
+    assert torch.equal(unmasked["moving_mask"], moving_support)
+    for key in ("fixed", "moving", "fixed_label_map", "moving_label_map"):
+        assert torch.equal(sample[key], unmasked[key])

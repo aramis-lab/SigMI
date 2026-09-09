@@ -113,6 +113,7 @@ def test_identity_and_affine_geometry(tmp_path):
     torch.testing.assert_close(result['displacement'], torch.zeros_like(result['displacement']), atol=5e-4, rtol=0)
     torch.testing.assert_close(result['warped_moving'], data['fixed'], atol=1e-4, rtol=0)
     assert len(result['history']) == 3
+    assert len({entry['step'] for entry in result['history']}) == len(result['history'])
     assert len(result['debug_warped']) == 2
 
 

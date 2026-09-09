@@ -27,15 +27,17 @@ categories:
     code: null
     enabled: true
 
-# The release has no registration ROI masks. Preprocessing writes acquisition
-# support masks separately; kidney GT labels are used exclusively by evaluation.
+# Derive the US registration ROI with the ReMIND2Reg pooled nonzero recipe.
+# Intersect it with acquisition support; kidney GT labels are evaluation-only.
 modalities:
   - name: ct
     code: CT
     mask_format: none
   - name: us
     code: US
-    mask_format: none
+    mask_format: pooled_nonzero
+    mask_pool_size: 6
+    mask_pool_threshold: 0.5
 
 limit_samples:
   train: null

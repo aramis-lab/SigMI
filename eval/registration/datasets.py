@@ -198,9 +198,6 @@ class RegistrationDataset:
                 moving_affine,
                 moving_displacement,
             ) > 0.5
-        elif "fixed_mask_path" in row:
-            fixed_mask = load_foreground_mask(row["fixed_mask_path"])
-            moving_mask = load_foreground_mask(row["moving_mask_path"])
         else:
             fixed_mask, moving_mask = _modality_masks(
                 self.data_cfg,
@@ -208,6 +205,11 @@ class RegistrationDataset:
                 fixed,
                 moving,
             )
+            if "fixed_mask_path" in row:
+                fixed_support = load_foreground_mask(row["fixed_mask_path"])
+                moving_support = load_foreground_mask(row["moving_mask_path"])
+                fixed_mask = fixed_support if fixed_mask is None else fixed_support & fixed_mask
+                moving_mask = moving_support if moving_mask is None else moving_support & moving_mask
 
         sample = {
             "sample_id": row["sample_id"],

@@ -253,7 +253,7 @@ class FireANTsSyNSolver(RegistrationSolver):
             ).item()
         history = [{"step": 0, "stage": "initial", "stage_step": 0, "loss": initial_loss}]
         history.extend(loss.history)
-        history.append({"step": len(loss.history), "stage": "final", "stage_step": 0, "loss": final_loss})
+        history.append({"step": len(loss.history) + 1, "stage": "final", "stage_step": 0, "loss": final_loss})
         return {
             "affine": sample["initial_affine"].clone(),
             "displacement": displacement, "warped_moving": warped,
