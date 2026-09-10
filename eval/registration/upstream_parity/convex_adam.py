@@ -41,8 +41,9 @@ def _metric_cfg():
 def _registration_cfg(n_iterations):
     return OmegaConf.create(
         {
-            "dataset": {"use_masks": True},
+            "dataset": {},
             "solver": {
+                "use_masks": True,
                 "name": "convex_adam",
                 "convex_stage_metric": None,
                 "coupled_convex_variant": "convex_adam",

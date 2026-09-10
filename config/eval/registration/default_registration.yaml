@@ -2,6 +2,7 @@ defaults:
   - /data@data: upenn-gbm
   - /eval/metric@metric: ssd
   - solver: multires_svf
+  - hpo: hebo
   - _self_
 
 artifact_dir: registration_eval
@@ -46,7 +47,6 @@ visualization:
       opacity_scale: 2.0
 
 dataset:
-  use_masks: ${eval.registration.data.registration_integration.use_masks}
   synthesize_moving_image: ${eval.registration.data.registration_integration.synthesize_moving_image}
   annotated_only: ${eval.registration.data.registration_integration.annotated_only}
   split: ${oc.select:eval.registration.data.registration_integration.default_split,${eval.split}}

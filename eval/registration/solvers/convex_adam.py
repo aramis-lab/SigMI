@@ -345,7 +345,7 @@ class ConvexAdamSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         solver_cfg = self.registration_cfg.solver
-        use_masks = bool(self.registration_cfg.dataset.use_masks)
+        use_masks = bool(self.registration_cfg.solver.use_masks)
         fixed_nifti_affine = sample["fixed_nifti_affine"]
         moving_nifti_affine = sample["moving_nifti_affine"]
         preprocess_spatial_multiple = lcm(

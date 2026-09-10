@@ -1,5 +1,6 @@
 # source: honkamj/locor src/locor/default_config.py and config_parameters.py (d1b67058ba5e54d09283bb31b9d12d058881188f); null learning rates and regularization base weight must be tuned separately for each metric.
 name: multires_svf
+use_masks: ${..data.registration_integration.use_masks}
 learning_rate_multiplier: 1.0
 bidirectional_for_symmetric_metrics: false
 base_dense_learning_rate: null

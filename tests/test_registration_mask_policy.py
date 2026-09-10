@@ -8,7 +8,7 @@ from eval.registration.upstream_parity.convex_adam import _metric_cfg, _registra
 
 
 @pytest.mark.parametrize("use_masks", [False, True])
-def test_convex_adam_reads_dataset_mask_policy(monkeypatch, use_masks):
+def test_convex_adam_reads_solver_mask_policy(monkeypatch, use_masks):
     fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(44))
     mask = torch.zeros_like(fixed, dtype=torch.bool)
     mask[:, :, 1:7, 1:7, 1:7] = True
@@ -21,8 +21,8 @@ def test_convex_adam_reads_dataset_mask_policy(monkeypatch, use_masks):
         "initial_affine": identity_affine(),
     }
     cfg = _registration_cfg(n_iterations=0)
-    cfg.dataset.use_masks = use_masks
-    assert "use_masks" not in cfg.solver
+    cfg.solver.use_masks = use_masks
+    assert "use_masks" not in cfg.dataset
     observed = []
     original = convex_adam.registration_sample_mapping
 

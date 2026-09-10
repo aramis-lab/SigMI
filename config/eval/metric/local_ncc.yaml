@@ -1,0 +1,9 @@
+# source: MONAI LocalNormalizedCrossCorrelationLoss constructor defaults; our native cost-volume window size 17 (union width is patch_size + solver grid spacing - 1).
+name: local_ncc
+channel_mode: first
+kernel_size: 3
+kernel_type: rectangular
+smooth_nr: 0.0
+smooth_dr: 1.0e-5
+local_cost:
+  patch_size: 17

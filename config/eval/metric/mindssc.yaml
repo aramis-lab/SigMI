@@ -1,0 +1,12 @@
+# source: multimodallearning/convexAdam convex_adam_MIND.py registration defaults, masked feature extraction and Adam SSD scale; convex_adam_utils.py correlate aggregation (b229e52e44b114e2040a503334c92269750c16b2).
+name: mindssc
+radius: 1
+dilation: 2
+mask:
+  erosion_kernel_size: 3
+  erosion_threshold: 0.9
+  downsample_factor: 2
+loss_scale: 12.0
+local_cost:
+  kernel_size: 3
+  aggregation_passes: 2

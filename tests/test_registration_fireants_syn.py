@@ -26,10 +26,11 @@ ROOT = Path(__file__).parents[1]
 
 def config(iterations=(2, 2)):
     cfg = OmegaConf.create({"eval": {"registration": {
-        "dataset": {"use_masks": False},
+        "dataset": {},
         "solver": OmegaConf.load(ROOT / "config/eval/registration/solver/fireants_syn.yaml"),
         "visualization": {},
     }}})
+    cfg.eval.registration.solver.use_masks = False
     cfg.eval.registration.solver.scales = [2, 1] if len(iterations) == 2 else [1]
     cfg.eval.registration.solver.iterations = list(iterations)
     return cfg.eval.registration

@@ -115,8 +115,9 @@ def _sigmi_structural_rep_cfg():
 def _solver_registration_cfg(n_iterations=2):
     return OmegaConf.create(
         {
-            "dataset": {"use_masks": True},
+            "dataset": {},
             "solver": {
+                "use_masks": True,
                 "name": "convex_adam",
                 "convex_stage_metric": None,
                 "coupled_convex_variant": "convex_adam",
@@ -242,7 +243,7 @@ def test_convex_adam_passes_configured_mask_policy(monkeypatch, use_masks):
     sample["fixed_mask"] = mask
     sample["moving_mask"] = mask
     registration_cfg = _solver_registration_cfg(n_iterations=0)
-    registration_cfg.dataset.use_masks = use_masks
+    registration_cfg.solver.use_masks = use_masks
     observed = []
     original = convex_adam_module.registration_sample_mapping
 

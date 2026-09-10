@@ -1,0 +1,23 @@
+# source: HEBO sequential search; select the best observed validation score without posterior refits or repeat registrations.
+defaults:
+  - search_space: convex_adam
+  - _self_
+
+artifact_dir: registration_hpo
+study_name: ${eval.registration.data.name}_${eval.registration.solver.name}_${eval.registration.metric.name}
+
+objective:
+  metric: ${eval.registration.data.registration_integration.hpo_objective.metric}
+  direction: ${eval.registration.data.registration_integration.hpo_objective.direction}
+  constraint: null
+
+sampler:
+  name: hebo
+  seed: 42
+
+search:
+  n_trials: 20
+  seed: 1001
+
+selection:
+  method: best_observed

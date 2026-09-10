@@ -15,6 +15,9 @@ metadata:
   force_overwrite: false
 
 registration_integration:
+  hpo_objective:
+    metric: learn2reg_abdomen_mrct_dice_mean
+    direction: maximize
   use_masks: false # no registration ROI masking
   default_split: val
   synthesize_moving_image: false

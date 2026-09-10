@@ -70,8 +70,9 @@ def _solver_cfg(metric_name="mean_squares", n_iterations=1):
     }
     return OmegaConf.create(
         {
-            "dataset": {"use_masks": True},
+            "dataset": {},
             "solver": {
+                "use_masks": True,
                 "name": "ants_syn",
                 "gradient_step": 0.15,
                 "iterations": [n_iterations],

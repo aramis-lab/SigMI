@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from hydra import compose, initialize_config_dir
+from hebo.acq_optimizers.evolution_optimizer import EvolutionOpt
+from hebo.optimizers import hebo as hebo_module
 import optuna
 from optuna.distributions import (
     CategoricalDistribution,
@@ -184,7 +186,7 @@ def test_all_registration_hpo_profiles_compose(dataset, solver, metric):
     if dataset == "lumir":
         assert cfg.eval.registration.data.name == "lumir"
         assert hpo_cfg.objective.metric == "lumir_public_dice_mean"
-        assert cfg.eval.registration.dataset.use_masks is False
+        assert cfg.eval.registration.solver.use_masks is False
     else:
         assert cfg.eval.registration.data.name == (
             "abdomen"
@@ -216,7 +218,7 @@ def test_curious2018_registration_hpo_profiles_compose(
     assert cfg.eval.registration.data.name == "resect"
     assert cfg.eval.registration.metric.name == metric
     assert cfg.eval.registration.solver.name == solver
-    assert cfg.eval.registration.dataset.use_masks is True
+    assert cfg.eval.registration.solver.use_masks is True
     assert OmegaConf.to_container(
         cfg.eval.registration.solver,
         resolve=True,
@@ -332,7 +334,7 @@ def test_abdomen_sigmi_searches_whether_roi_masks_are_used(solver):
         "sigmi",
     )
     use_masks = cfg.eval.registration.hpo.search_space.use_masks
-    assert str(use_masks.path) == "eval.registration.dataset.use_masks"
+    assert str(use_masks.path) == "eval.registration.solver.use_masks"
     assert list(use_masks.choices) == [False, True]
     assert set(cfg.eval.registration.metric) == {
         "name",
@@ -371,9 +373,9 @@ def test_remind2reg_multires_svf_profiles_search_masks(metric):
     assert hpo_cfg.search.n_trials == 50
     assert hpo_cfg.selection.n_candidates == 3
     assert list(hpo_cfg.selection.repeat_seeds) == [1001, 1002, 1003]
-    assert str(use_masks.path) == "eval.registration.dataset.use_masks"
+    assert str(use_masks.path) == "eval.registration.solver.use_masks"
     assert list(use_masks.choices) == [False, True]
-    assert cfg.eval.registration.dataset.use_masks is False
+    assert cfg.eval.registration.solver.use_masks is False
     assert "zero_outside_mask" not in cfg.eval.registration.metric
     _assert_search_space_covers_current_defaults(cfg)
 
@@ -466,22 +468,8 @@ def test_hebo_sampler_observes_failed_trials_as_worst_objectives(tmp_path):
     assert restored_sampler._hebo.y[1, 0] > restored_sampler._hebo.y[0, 0]
 
 
-@pytest.mark.parametrize(
-    "dataset,solver,metric",
-    [
-        ("learn2reg_abdomen_mrct", "convex_adam", "anatomix"),
-        ("lumir", "multires_svf", "sigmi"),
-    ],
-)
-def test_hebo_sampler_runs_first_model_based_suggestion(
-    dataset,
-    solver,
-    metric,
-    monkeypatch,
-):
-    from hebo.acq_optimizers.evolution_optimizer import EvolutionOpt
-    from hebo.optimizers import hebo as hebo_module
-
+@pytest.mark.parametrize("space_name", ["convex_adam", "svf"])
+def test_hebo_sampler_runs_first_model_based_suggestion(space_name, monkeypatch):
     class FastEvolutionOpt(EvolutionOpt):
         def __init__(self, design_space, acq, es=None, **conf):
             super().__init__(
@@ -494,8 +482,7 @@ def test_hebo_sampler_runs_first_model_based_suggestion(
             )
 
     monkeypatch.setattr(hebo_module, "EvolutionOpt", FastEvolutionOpt)
-    cfg = _compose_profile(dataset, solver, metric)
-    hpo_cfg = cfg.eval.registration.hpo
+    hpo_cfg = OmegaConf.load(CONFIG_DIR / f"eval/registration/hpo/search_space/{space_name}.yaml")
     search_space = build_search_distributions(hpo_cfg.search_space)
     sampler = HEBOSampler(search_space=search_space, seed=42)
     study = optuna.create_study(direction="minimize", sampler=sampler)

@@ -241,7 +241,7 @@ class MultiResSVFSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         device = self.device
-        use_masks = self.registration_cfg.dataset.use_masks
+        use_masks = self.registration_cfg.solver.use_masks
         if use_masks:
             assert sample["fixed_mask"] is not None
             assert sample["moving_mask"] is not None

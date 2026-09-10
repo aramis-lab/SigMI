@@ -21,7 +21,7 @@ def _config(sampler, all_absent):
                 "study_name": "filter_test",
                 "sampler": {"name": sampler, "seed": 42},
                 "search": {"n_trials": 2 if sampler == "hebo" else 4, "seed": 42},
-                "selection": {"n_candidates": 1, "posterior_repeats": 1, "repeat_seeds": [11]},
+                "selection": {"method": "posterior_repeats", "n_candidates": 1, "posterior_repeats": 1, "repeat_seeds": [11]},
                 "objective": {"metric": "score", "direction": "maximize", "constraint": None},
                 "search_space": {
                     "weight": {"path": "eval.registration.solver.weight",
@@ -107,7 +107,8 @@ def test_dataset_owns_mask_policy(dataset, expected):
     registration = OmegaConf.load(config_dir / "eval/registration/default_registration.yaml")
     del registration.defaults
     registration.data = cfg.data
+    registration.solver = OmegaConf.load(config_dir / "eval/registration/solver/ca_lumir.yaml")
     root = OmegaConf.create({"eval": {"registration": registration}})
-    assert root.eval.registration.dataset.use_masks is expected
+    assert root.eval.registration.solver.use_masks is expected
     root.eval.registration.data.registration_integration.use_masks = not expected
-    assert root.eval.registration.dataset.use_masks is not expected
+    assert root.eval.registration.solver.use_masks is not expected

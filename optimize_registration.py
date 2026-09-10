@@ -27,9 +27,6 @@ def main(cfg):
         error_message=f"registration HPO job failed | run_id={cfg.run.id}",
         finish_wandb=False,
     ):
-        assert cfg.eval.registration.hpo is not None, (
-            "registration HPO requires a +ablations/registration_hpo=<profile> override"
-        )
         seed_everything(cfg)
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)

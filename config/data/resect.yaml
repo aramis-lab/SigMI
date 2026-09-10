@@ -15,6 +15,9 @@ metadata:
   force_overwrite: false
 
 registration_integration:
+  hpo_objective:
+    metric: curious2018_tre_mean_mm_mean
+    direction: minimize
   use_masks: true
   synthesize_moving_image: false
   annotated_only: true

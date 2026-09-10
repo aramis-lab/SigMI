@@ -20,6 +20,7 @@ from eval.registration.hpo.candidate_selection import (
 )
 from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.hpo.hebo_sampler import HEBOSampler
+from eval.registration.hpo.convergence import write_convergence
 from utils.determinism import seed_everything
 from utils.offline_logging import write_json
 
@@ -313,6 +314,17 @@ def _select_candidate(
     model,
     output_dir,
 ):
+    if hpo_cfg.selection.method == "best_observed":
+        trial = study.best_trial
+        selected = {
+            "trial_number": trial.number,
+            "parameters": _decode_trial_parameters(trial.params, hpo_cfg.search_space),
+            "repeat_values": [],
+            "mean_objective": float(trial.value),
+        }
+        return selected, [selected]
+    assert hpo_cfg.selection.method == "posterior_repeats"
+    assert len(hpo_cfg.selection.repeat_seeds) > 0
     if hpo_cfg.sampler.name == "hebo":
         candidate_numbers = best_posterior_trial_numbers(
             study=study,
@@ -389,7 +401,7 @@ def run_registration_hpo(cfg, model, output_dir):
     hpo_cfg = cfg.eval.registration.hpo
     assert hpo_cfg.sampler.name in ("hebo", "grid")
     assert hpo_cfg.objective.direction in ("minimize", "maximize")
-    assert len(hpo_cfg.selection.repeat_seeds) > 0
+    assert hpo_cfg.selection.method in ("best_observed", "posterior_repeats")
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -460,8 +472,12 @@ def run_registration_hpo(cfg, model, output_dir):
             n_trials=remaining_trials,
             catch=(EmptyMetricOverlapError, ValueError),
             gc_after_trial=True,
+            callbacks=[lambda current_study, trial: write_convergence(
+                current_study, output_dir, str(hpo_cfg.objective.metric),
+            )],
         )
 
+    write_convergence(study, output_dir, str(hpo_cfg.objective.metric))
     selected, candidates = _select_candidate(
         cfg=cfg,
         hpo_cfg=hpo_cfg,

@@ -52,8 +52,9 @@ def _metric_cfg():
 def _registration_cfg():
     return OmegaConf.create(
         {
-            "dataset": {"use_masks": False},
+            "dataset": {},
             "solver": {
+                "use_masks": False,
                 "name": "multires_svf",
                 "learning_rate_multiplier": 1.0,
                 "bidirectional_for_symmetric_metrics": False,
@@ -114,7 +115,7 @@ def test_remind2reg_multires_svf_and_locor_profiles_match_configurable_settings(
 
     solver_cfg = cfg.eval.registration.solver
     assert solver_cfg.name == "multires_svf"
-    assert cfg.eval.registration.dataset.use_masks is True
+    assert cfg.eval.registration.solver.use_masks is True
     assert solver_cfg.initial.transformation_type == "rigid"
     assert solver_cfg.initial.n_iterations == 500
     assert solver_cfg.initial.transformation_learning_rate == 0.005
@@ -223,8 +224,8 @@ def test_multires_svf_solver_uses_the_mapping_metric_boundary(use_masks, tmp_pat
     }
 
     cfg = _registration_cfg()
-    cfg.dataset.use_masks = use_masks
-    assert "use_masks" not in cfg.solver
+    cfg.solver.use_masks = use_masks
+    assert "use_masks" not in cfg.dataset
     if use_masks:
         sample["fixed_mask"] = torch.ones_like(fixed, dtype=torch.bool)
         sample["moving_mask"] = torch.ones_like(fixed, dtype=torch.bool)

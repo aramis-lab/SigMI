@@ -6,6 +6,9 @@ metadata:
   generate: true
 
 registration_integration:
+  hpo_objective:
+    metric: tre_mean_mm
+    direction: minimize
   use_masks: false
   synthesize_moving_image: true
   annotated_only: true

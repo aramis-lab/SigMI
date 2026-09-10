@@ -13,6 +13,9 @@ metadata:
   force_overwrite: false
 
 registration_integration:
+  hpo_objective:
+    metric: trusted_dice
+    direction: maximize
   use_masks: true
   synthesize_moving_image: false
   annotated_only: true
