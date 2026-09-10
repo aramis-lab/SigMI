@@ -1,0 +1,9 @@
+# source: RF33 arm 1 of the 100k-step SigMI receptive-field experiment.
+defaults:
+  - sigmi
+  - _self_
+
+checkpoint_dir: ${project_root}/.tmp/lumir_table1_checkpoints/rf33
+checkpoint_glob: last-*.ckpt
+snapshot_dir: ${project_root}/outputs_multirun/20260905_213134_rf_synthetic_bs32_100k/code_snapshot
+config_path: ${project_root}/outputs_multirun/20260905_213134_rf_synthetic_bs32_100k/1_20260905_213134_rf_synthetic_bs32_100k/.hydra/config.yaml

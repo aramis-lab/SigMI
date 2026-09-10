@@ -1,3 +1,6 @@
+import logging
+from pathlib import Path
+
 import torch
 import torch.nn.functional as F
 
@@ -12,6 +15,29 @@ from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.metrics.cost_volume import enumerate_cost_volume
 from eval.metrics.interface import EncodedMetric
 from eval.metrics.utils import minmax_normalize_values
+from utils.checkpoint import load_discriminator_from_snapshot
+
+
+logger = logging.getLogger(__name__)
+
+
+def _load_checkpoint(metric_cfg):
+    """load the frozen discriminator selected by this metric."""
+    checkpoint_root = Path(metric_cfg.checkpoint_dir)
+    checkpoint_paths = sorted(checkpoint_root.glob(metric_cfg.checkpoint_glob))
+    assert len(checkpoint_paths) == 1, (
+        f"checkpoint glob should result in one match; "
+        f"checkpoint_dir={checkpoint_root}, "
+        f"checkpoint_glob={metric_cfg.checkpoint_glob}, "
+        f"matches={checkpoint_paths}"
+    )
+    checkpoint_path = checkpoint_paths[0]
+    logger.info(f"Using SigMI checkpoint: {checkpoint_path}")
+    return load_discriminator_from_snapshot(
+        snapshot_path=Path(metric_cfg.snapshot_dir),
+        checkpoint_path=checkpoint_path,
+        config_path=Path(metric_cfg.config_path),
+    )
 
 
 def _valid_encoding_geometry(spatial_shape, receptive_field, stride):
@@ -46,7 +72,8 @@ class SigMIMetric(EncodedMetric):
     channel_mode = "all"
 
     def __init__(self, metric_cfg, model):
-        assert model is not None, "sigmi requires a checkpoint model"
+        if model is None:
+            model = _load_checkpoint(metric_cfg)
         assert int(metric_cfg.stride) >= 1, "sigmi stride must be positive"
         assert str(metric_cfg.cost_volume) in (
             "negative_pmi",

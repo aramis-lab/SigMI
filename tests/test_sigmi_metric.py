@@ -471,3 +471,41 @@ def test_direct_loss_reencodes_both_inputs_without_initialization():
         assert metric.fixed_cache == {}
     assert len(model.encoded_inputs) == 4
     torch.testing.assert_close(model.encoded_inputs[-2], fixed.detach())
+
+
+def test_sigmi_loads_checkpoint_from_metric_config(tmp_path, monkeypatch):
+    checkpoint = tmp_path / "last-100000.ckpt"
+    checkpoint.touch()
+    cfg = _sigmi_cfg(stride=4)
+    cfg.checkpoint_dir = str(tmp_path)
+    cfg.checkpoint_glob = "last-*.ckpt"
+    cfg.snapshot_dir = str(tmp_path / "snapshot")
+    cfg.config_path = str(tmp_path / "config.yaml")
+    model = DenseSiglipModel()
+    calls = []
+
+    def load_model(**kwargs):
+        calls.append(kwargs)
+        return model
+
+    monkeypatch.setattr("eval.metrics.sigmi.load_discriminator_from_snapshot", load_model)
+    metric = build_metric(cfg, model=None)
+    assert metric.model is model
+    assert not model.training
+    assert all(not parameter.requires_grad for parameter in model.parameters())
+    assert calls == [{
+        "snapshot_path": tmp_path / "snapshot",
+        "checkpoint_path": checkpoint,
+        "config_path": tmp_path / "config.yaml",
+    }]
+
+
+@pytest.mark.parametrize("matches", [0, 2])
+def test_sigmi_checkpoint_glob_requires_one_match(tmp_path, matches):
+    cfg = _sigmi_cfg()
+    cfg.checkpoint_dir = str(tmp_path)
+    cfg.checkpoint_glob = "last-*.ckpt"
+    for index in range(matches):
+        (tmp_path / f"last-{index}.ckpt").touch()
+    with pytest.raises(AssertionError, match="one match"):
+        build_metric(cfg, model=None)

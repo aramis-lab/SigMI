@@ -35,6 +35,9 @@ def config(name):
     # Small histograms keep the spatial cost-volume reference tests cheap.
     if name in ("mattes_mi", "nmi", "srwcr"):
         cfg.num_bins = 8
+    # Preserve these historical tests on their original histogram objective.
+    if name in ("mattes_mi", "nmi"):
+        cfg.local_cost.backend = "monai_globalrange"
     if name != "srwcr":
         cfg.local_cost.patch_size = 5
     return cfg

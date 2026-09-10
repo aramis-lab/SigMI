@@ -1,4 +1,9 @@
+# source: SigMI frozen discriminator; training evaluation may supply the live model.
 name: sigmi
 stride: 4
-cost_volume: negative_pmi # negative_pmi | negative_softmax_pmi
-inference_dtype: bfloat16 # float32 | bfloat16
+cost_volume: negative_pmi
+inference_dtype: bfloat16
+checkpoint_dir: ${eval.target.checkpoint_dir}
+checkpoint_glob: ${eval.target.checkpoint_glob}
+snapshot_dir: ${eval.target.snapshot_dir}
+config_path: ${eval.target.hydra_run_dir}/.hydra/config.yaml

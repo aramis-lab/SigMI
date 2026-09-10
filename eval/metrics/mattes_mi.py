@@ -3,6 +3,8 @@ import torch
 
 from eval.metrics.histogram_cost_volume import histogram_cost_volume, histogram_local_costs
 from eval.metrics.intensity import IntensityMetric
+from eval.metrics.cuda_histogram import cuda_histogram_cost_volume, cuda_histogram_local_costs
+from eval.metrics.local_histogram_reference import reference_cost_volume, reference_local_costs
 
 
 class MattesMIMetric(IntensityMetric):
@@ -14,6 +16,8 @@ class MattesMIMetric(IntensityMetric):
 
     def __init__(self, metric_cfg):
         super().__init__(metric_cfg)
+        self.histogram_backend = str(metric_cfg.local_cost.backend)
+        assert self.histogram_backend in ("cuda", "monai", "monai_globalrange")
         self.cost_patch_size = int(metric_cfg.local_cost.patch_size)
         self.bin_pair_batch_size = int(metric_cfg.local_cost.bin_pair_batch_size)
         assert self.cost_patch_size > 1 and self.cost_patch_size % 2 == 1
@@ -26,12 +30,22 @@ class MattesMIMetric(IntensityMetric):
         )
 
     def cost_volume(self, direction_index, fixed, moving, displacement_mesh, sampling_spacing):
-        return histogram_cost_volume(
+        function = {
+            "cuda": cuda_histogram_cost_volume,
+            "monai": reference_cost_volume,
+            "monai_globalrange": histogram_cost_volume,
+        }[self.histogram_backend]
+        return function(
             self, direction_index, fixed, moving, displacement_mesh, sampling_spacing,
         )
 
     def local_costs(self, direction_index, fixed, moving, displacement, sampling_spacing):
-        return histogram_local_costs(
+        function = {
+            "cuda": cuda_histogram_local_costs,
+            "monai": reference_local_costs,
+            "monai_globalrange": histogram_local_costs,
+        }[self.histogram_backend]
+        return function(
             self, direction_index, fixed, moving, displacement, sampling_spacing,
         )
 

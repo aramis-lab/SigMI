@@ -8,8 +8,8 @@ logger = logging.getLogger(__name__)
 
 
 def metric_uses_evaluation_model(metric_name):
-    """identify metrics backed by the targeted SigMI discriminator."""
-    return str(metric_name) in ("sigmi", "sigmi_structural_rep")
+    """identify metrics that still use the standalone evaluation target."""
+    return str(metric_name) == "sigmi_structural_rep"
 
 
 def load_evaluation_model(cfg, metric_name):

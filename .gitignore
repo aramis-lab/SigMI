@@ -16,6 +16,7 @@ dev.ipynb
 .wandb_data/
 .tmp/
 
+build/
 outputs/
 outputs_multirun*/
 ds/

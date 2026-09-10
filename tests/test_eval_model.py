@@ -19,8 +19,8 @@ class _Model:
         return self
 
 
-def test_only_sigmi_metric_names_use_the_external_evaluation_model():
-    assert eval_model.metric_uses_evaluation_model("sigmi") is True
+def test_only_structural_rep_uses_the_external_evaluation_model():
+    assert eval_model.metric_uses_evaluation_model("sigmi") is False
     assert eval_model.metric_uses_evaluation_model("sigmi_structural_rep") is True
     assert eval_model.metric_uses_evaluation_model("ssd") is False
     assert eval_model.metric_uses_evaluation_model("locor") is False

@@ -5,5 +5,7 @@ num_bins: 23
 smooth_nr: 1.0e-7
 smooth_dr: 1.0e-7
 local_cost:
+  # cuda/monai use independent local ranges; monai_globalrange reproduces old runs.
+  backend: cuda
   patch_size: 17
-  bin_pair_batch_size: 16
+  bin_pair_batch_size: 16 # monai_globalrange only

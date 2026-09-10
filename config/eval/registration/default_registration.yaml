@@ -1,6 +1,6 @@
 defaults:
   - /data@data: upenn-gbm
-  - /eval/metric@metric: ssd
+  - /eval/metric@metric: mindssc
   - solver: multires_svf
   - hpo: hebo
   - _self_
