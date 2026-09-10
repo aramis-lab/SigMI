@@ -1,0 +1,8 @@
+# source: honkamj/locor-experiments SRWCR baseline (c17e4f3fa4246313d97cdafb6663602abdc59dbd): 32 bins, stride 4, spatial width 4*stride and epsilon 1e-6; our execution-only bin chunk size 4.
+name: srwcr
+channel_mode: first
+num_bins: 32
+window_stride: 4
+local_cost:
+  bin_chunk_size: 4
+  epsilon: 1.0e-6

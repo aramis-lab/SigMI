@@ -1,0 +1,33 @@
+# source: Anatomix paper Table 10 and Appendix B.4, and released registration code; our setup disables MIND-SSC concatenation.
+name: anatomix
+checkpoint_path: ${project_root}/third_party/anatomix/model-weights/anatomix.pth
+
+feature_scale: 0.1
+loss_scale: 12.0
+local_cost:
+  kernel_size: 3
+  aggregation_passes: 2
+
+mind:
+  enabled: false
+  radius: 1
+  dilation: 2
+  mask:
+    erosion_kernel_size: 3
+    erosion_threshold: 0.9
+    downsample_factor: 2
+
+model:
+  num_downs: 4
+  channel_multiplier: 16
+  output_channels: 16
+  norm: batch
+  interpolation: nearest
+  pooling: Max
+
+sliding_window:
+  roi_size: [128, 128, 128]
+  batch_size: 2
+  overlap: 0.8
+  sigma_scale: 0.25
+  mode: gaussian

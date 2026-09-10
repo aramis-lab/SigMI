@@ -1,0 +1,8 @@
+# source: MONAI b-spline histogram defaults with Studholme entropy normalization; our entropy log floor 1e-7, cost-volume window size 17 and bin-pair batch size 16.
+name: nmi
+channel_mode: first
+num_bins: 23
+entropy_epsilon: 1.0e-7
+local_cost:
+  patch_size: 17
+  bin_pair_batch_size: 16

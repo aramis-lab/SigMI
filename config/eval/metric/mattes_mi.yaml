@@ -1,0 +1,9 @@
+# source: MONAI GlobalMutualInformationLoss defaults with the Mattes b-spline estimator; our cost-volume window size 17 and bin-pair batch size 16.
+name: mattes_mi
+channel_mode: first
+num_bins: 23
+smooth_nr: 1.0e-7
+smooth_dr: 1.0e-7
+local_cost:
+  patch_size: 17
+  bin_pair_batch_size: 16
