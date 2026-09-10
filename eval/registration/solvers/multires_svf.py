@@ -261,9 +261,6 @@ class MultiResSVFSolver(RegistrationSolver):
         bidirectional_for_symmetric_metrics = (
             self.registration_cfg.solver.bidirectional_for_symmetric_metrics
         )
-        debug_steps = {
-            int(v) for v in self.registration_cfg.visualization.step_indices
-        }
         (
             (deformation_to_moving, _),
             history,
@@ -274,7 +271,6 @@ class MultiResSVFSolver(RegistrationSolver):
             solver_cfg=solver_cfg,
             metric=metric,
             bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
-            debug_steps=debug_steps,
             devices=[device],
             sample_dir=sample_dir,
         )
@@ -308,7 +304,6 @@ def register_multires_svf(
     solver_cfg,
     metric: Metric,
     bidirectional_for_symmetric_metrics: bool,
-    debug_steps: set[int],
     devices: Sequence[torch_device] | None = None,
     sample_dir=None,
 ) -> tuple[
@@ -333,7 +328,6 @@ def register_multires_svf(
         bidirectional_for_symmetric_metrics=bidirectional_for_symmetric_metrics,
         device=devices[0],
         history=history,
-        debug_steps=debug_steps,
         debug_warped=debug_warped,
         sample_dir=sample_dir,
     )
@@ -349,7 +343,6 @@ def _register(
     bidirectional_for_symmetric_metrics: bool,
     device: torch_device,
     history: list[dict],
-    debug_steps: set[int],
     debug_warped: list[dict],
     sample_dir,
 ):
@@ -415,11 +408,19 @@ def _register(
             device=device,
             rank=rank,
             history=history,
-            debug_steps=debug_steps,
-            debug_warped=debug_warped,
             sample_dir=sample_dir,
             stage_name=stage_name,
         )
+
+        if sample_dir is not None and int(solver_cfg.initial.n_iterations) > 0:
+            _append_stage_snapshot(
+                debug_warped=debug_warped,
+                step=history[-1]["step"],
+                deformation=deformations[0],
+                fixed=fixed,
+                moving=moving,
+                device=device,
+            )
 
     for index, dense_stage_cfg in enumerate(solver_cfg.dense_stages):
         print(f"Starting dense stage {index + 1}{process_rank_postfix}")
@@ -434,11 +435,19 @@ def _register(
             device=device,
             rank=rank,
             history=history,
-            debug_steps=debug_steps,
-            debug_warped=debug_warped,
             stage_name=f"dense_{index + 1}",
             sample_dir=sample_dir,
         )
+
+        if sample_dir is not None and int(dense_stage_cfg.n_iterations) > 0:
+            _append_stage_snapshot(
+                debug_warped=debug_warped,
+                step=history[-1]["step"],
+                deformation=deformations[0],
+                fixed=fixed,
+                moving=moving,
+                device=device,
+            )
 
     output_deformations: list[GridComposableMapping] = []
     deformation_coordinate_system = fixed.coordinate_system.cast(device=device)
@@ -466,8 +475,6 @@ def _register_initial_transformation(
     device: torch_device,
     rank: int | None,
     history: list[dict],
-    debug_steps: set[int],
-    debug_warped: list[dict],
     sample_dir,
     stage_name: str,
 ) -> list[SymmetricDeformationModel]:
@@ -525,14 +532,6 @@ def _register_initial_transformation(
     )
     process_rank_postfix = "" if rank is None else f" (process {rank})"
     progress_bar = tqdm(range(int(stage_cfg.n_iterations)), position=rank)
-    debug_initial_deformation = next(
-        (
-            initial_deformation
-            for initial_deformation in initial_deformations
-            if not initial_deformation.inverse
-        ),
-        None,
-    )
     for stage_step in progress_bar:
         with sampling_cache():
             optimizer.zero_grad()
@@ -580,28 +579,6 @@ def _register_initial_transformation(
                     "loss": float(loss.detach().cpu()),
                 }
             )
-            debug_deformation = None
-            if history[-1]["step"] in debug_steps:
-                assert debug_initial_deformation is not None, (
-                    "MultiResSVF debug snapshots require the forward deformation"
-                )
-                debug_deformation = debug_initial_deformation.set_affine(
-                    affine_parameters=(
-                        affine_parameters.transformation_parameters.data
-                    ),
-                    affine_transformation_type=transformation_type,
-                    normalizing_affine=normalizing_affine,
-                    normalizing_affine_inverse=inverse_normalizing_affine,
-                )
-            _maybe_append_debug_warped(
-                debug_warped=debug_warped,
-                debug_steps=debug_steps,
-                step=history[-1]["step"],
-                deformation=debug_deformation,
-                fixed=fixed,
-                moving=moving,
-                device=device,
-            )
             progress_bar.set_description(f"Loss{process_rank_postfix}: {loss.item():.4e}")
     clear_sampling_cache()
     deformations = [
@@ -627,8 +604,6 @@ def _register_dense(
     device: torch_device,
     rank: int | None,
     history: list[dict],
-    debug_steps: set[int],
-    debug_warped: list[dict],
     stage_name: str,
     sample_dir,
 ) -> list[SymmetricDeformationModel]:
@@ -705,14 +680,6 @@ def _register_dense(
         str(solver_cfg.regularization.loss)
     ]
     n_scalings_and_squarings = int(solver_cfg.n_scalings_and_squarings)
-    debug_initial_deformation = next(
-        (
-            initial_deformation
-            for initial_deformation in initial_deformations
-            if not initial_deformation.inverse
-        ),
-        None,
-    )
     for stage_step in progress_bar:
         with sampling_cache():
             optimizer.zero_grad()
@@ -789,32 +756,6 @@ def _register_dense(
                     ),
                 }
             )
-            debug_deformation = None
-            if history[-1]["step"] in debug_steps:
-                assert debug_initial_deformation is not None, (
-                    "MultiResSVF debug snapshots require the forward deformation"
-                )
-                debug_update_svf = samplable_volume(
-                    spline_parameters.transformation_parameters.data,
-                    coordinate_system=spline_svf_coordinate_system,
-                    data_format=DataFormat.voxel_displacements(),
-                    sampler=CubicSplineSampler(mask_extrapolated_regions=False),
-                ).resample_to(
-                    deformation_sampling_coordinate_system,
-                )
-                debug_deformation = debug_initial_deformation.update(
-                    update_svf=debug_update_svf,
-                    n_scalings_and_squarings=n_scalings_and_squarings,
-                )
-            _maybe_append_debug_warped(
-                debug_warped=debug_warped,
-                debug_steps=debug_steps,
-                step=history[-1]["step"],
-                deformation=debug_deformation,
-                fixed=fixed,
-                moving=moving,
-                device=device,
-            )
             progress_bar.set_description(
                 f"Loss{process_rank_postfix}: {loss.item():.4e} "
                 f"(sim: {mean_similarity_loss.item():.4e}, "
@@ -839,17 +780,15 @@ def _register_dense(
     return deformations
 
 
-def _maybe_append_debug_warped(
+@torch.no_grad()
+def _append_stage_snapshot(
     debug_warped,
-    debug_steps,
     step,
     deformation,
     fixed,
     moving,
     device,
 ):
-    if step not in debug_steps:
-        return
     assert deformation is not None, (
         "MultiResSVF debug snapshot needs fixed-direction deformation model"
     )

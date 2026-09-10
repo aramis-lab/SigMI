@@ -194,7 +194,6 @@ extensive_validation:
     # Every selected case gets the same artifacts as standalone registration eval.
     visualization:
       max_samples: ${train.extensive_validation.registration.dataset.n_samples}
-      step_indices: ${train.extensive_validation.registration.solver.visualization_step_indices}
 
   controlled_deformation:
     enabled: false

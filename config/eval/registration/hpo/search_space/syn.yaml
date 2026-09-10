@@ -1,0 +1,23 @@
+# @package eval.registration.hpo
+
+study_name: syn
+
+search_space:
+  deformation_learning_rate:
+    path: eval.registration.solver.optimizer_lr
+    distribution: float
+    low: 1.0e-2
+    high: 1.0e1
+    log: true
+  smooth_grad_sigma:
+    path: eval.registration.solver.smooth_grad_sigma
+    distribution: float
+    low: 0.0
+    high: 5.0
+    log: false
+  smooth_warp_sigma:
+    path: eval.registration.solver.smooth_warp_sigma
+    distribution: float
+    low: 0.0
+    high: 2.5
+    log: false

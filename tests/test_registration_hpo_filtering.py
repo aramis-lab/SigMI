@@ -14,7 +14,7 @@ def _config(sampler, all_absent):
     return OmegaConf.create({
         "seed": 42,
         "eval": {"registration": {
-            "solver": {} if all_absent else {"weight": 1},
+            "solver": {} if all_absent else {"weight": "???"},
             "dataset": {"use_masks": False, "n_samples": None, "sample_ids": None},
             "visualization": {"max_samples": 5},
             "hpo": {
@@ -85,11 +85,15 @@ def test_supplied_null_false_and_zero_remain_searchable(value):
     assert applied.eval.registration.solver.weight == 2
 
 
-def test_missing_mandatory_value_fails_instead_of_being_silently_skipped():
+def test_missing_mandatory_value_is_searchable_and_requires_override():
     cfg = _config("grid", False)
     cfg.eval.registration.solver.weight = "???"
+    filtered = study_module._filter_search_space(cfg)
+    assert set(filtered.eval.registration.hpo.search_space) == {"weight"}
     with pytest.raises(MissingMandatoryValue):
-        study_module._filter_search_space(cfg)
+        _ = filtered.eval.registration.solver.weight
+    applied = study_module.apply_hpo_parameters(filtered, filtered.eval.registration.hpo, {"weight": 2})
+    assert applied.eval.registration.solver.weight == 2
 
 
 @pytest.mark.parametrize("dataset,expected", [

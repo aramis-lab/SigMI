@@ -336,7 +336,7 @@ def test_default_config_resolves_validation_sampling_and_schedule():
     assert registration_cfg.metric.stride == 1
     assert registration_cfg.solver.name == "multires_svf"
     assert registration_cfg.visualization.max_samples == 10
-    assert registration_cfg.visualization.step_indices == [79, 159, 239, 279, 319, 359]
+    assert "step_indices" not in registration_cfg.visualization
     controlled_cfg = extensive_cfg.controlled_deformation
     assert controlled_cfg.enabled is False
     assert controlled_cfg.data.name == "synthetic"

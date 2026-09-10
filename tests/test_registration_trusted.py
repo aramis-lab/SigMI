@@ -107,7 +107,6 @@ def config(output, solver="multires_svf"):
         cfg.eval.registration.solver.metric.name = "mean_squares"
         cfg.eval.registration.solver.metric.parameter = 1
         cfg.eval.registration.solver.metric.sampling_fraction = 1.0
-    cfg.eval.registration.visualization.step_indices = []
     return cfg.eval.registration
 
 

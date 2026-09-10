@@ -81,7 +81,11 @@ def _copy_config(cfg):
 
 
 def _has_config_path(cfg, path):
-    """check whether a target is supplied, including explicit null values."""
+    """check whether a target exists, including mandatory missing and null values."""
+    parent_path, _, key = path.rpartition(".")
+    parent = OmegaConf.select(cfg, parent_path) if parent_path else cfg
+    if parent is not None and OmegaConf.is_missing(parent, key):
+        return True
     absent = object()
     return OmegaConf.select(
         cfg, path, default=absent, throw_on_missing=True,

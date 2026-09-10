@@ -69,9 +69,11 @@ class MappingSyNLoss(nn.Module):
         self.history = []
         self.scale = 1
         self.stage_step = 0
-        self.step_callback = None
+        self.stage_callback = None
 
     def set_current_scale_and_iterations(self, scale, iterations):
+        if self.stage_callback is not None and self.stage_step > 0:
+            self.stage_callback(len(self.history))
         self.scale = scale
         self.stage_step = 0
 
@@ -101,8 +103,6 @@ class MappingSyNLoss(nn.Module):
         upstream_step(loss)
         for optimizer in self.metric_optimizers:
             optimizer.step()
-        if self.step_callback is not None:
-            self.step_callback(len(self.history))
 
 
 def _build_registration(fixed, moving, loss, cfg):
@@ -207,7 +207,6 @@ class FireANTsSyNSolver(RegistrationSolver):
 
     def register(self, metric, sample, sample_dir):
         cfg = self.registration_cfg.solver
-        _ = sample_dir
         assert self.device.type in ("cpu", "cuda")
         fixed_raw = registration_sample_mapping(sample, "fixed", self.device, bool(self.registration_cfg.dataset.use_masks))
         moving_raw = registration_sample_mapping(sample, "moving", self.device, bool(self.registration_cfg.dataset.use_masks))
@@ -226,24 +225,20 @@ class FireANTsSyNSolver(RegistrationSolver):
         )[:, :3]
         initial_grid = F.affine_grid(initial_affine, fixed_images.shape, align_corners=True)
         moving_values = sample["moving"].to(device=self.device, dtype=torch.float32)
-        initial_displacement, initial_warped = _evaluator_output(initial_grid, moving_values)
         with torch.no_grad():
             initial_loss = loss.score(
                 F.grid_sample(moving_images(), initial_grid, align_corners=True), fixed_images(),
             ).item()
-        debug_steps = set(self.registration_cfg.visualization.step_indices)
         debug = []
-        if 0 in debug_steps:
-            debug.append({"step": 0, "warped_moving": initial_warped, "displacement": initial_displacement})
 
-        def capture_step(step):
-            if step in debug_steps:
-                with torch.no_grad():
-                    snapshot_grid = _solution_grid(registration, cfg)
-                    displacement, warped = _evaluator_output(snapshot_grid, moving_values)
-                debug.append({"step": step, "warped_moving": warped, "displacement": displacement})
+        def capture_stage(step):
+            with torch.no_grad():
+                snapshot_grid = _solution_grid(registration, cfg)
+                displacement, warped = _evaluator_output(snapshot_grid, moving_values)
+            debug.append({"step": step, "warped_moving": warped, "displacement": displacement})
 
-        loss.step_callback = capture_step
+        if sample_dir is not None:
+            loss.stage_callback = capture_stage
         registration.optimize()
         with torch.no_grad():
             grid = _solution_grid(registration, cfg)
@@ -251,6 +246,8 @@ class FireANTsSyNSolver(RegistrationSolver):
             final_loss = loss.score(
                 F.grid_sample(moving_images(), grid, align_corners=True), fixed_images(),
             ).item()
+        if sample_dir is not None and loss.stage_step > 0:
+            debug.append({"step": len(loss.history), "warped_moving": warped, "displacement": displacement})
         history = [{"step": 0, "stage": "initial", "stage_step": 0, "loss": initial_loss}]
         history.extend(loss.history)
         history.append({"step": len(loss.history) + 1, "stage": "final", "stage_step": 0, "loss": final_loss})

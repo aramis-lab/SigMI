@@ -8,7 +8,6 @@ artifact_dir: registration_eval
 
 visualization:
   max_samples: 5
-  step_indices: ${eval.registration.solver.visualization_step_indices}
   slicer:
     enabled: true
     package_project: true

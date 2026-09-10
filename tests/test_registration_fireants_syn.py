@@ -28,7 +28,7 @@ def config(iterations=(2, 2)):
     cfg = OmegaConf.create({"eval": {"registration": {
         "dataset": {"use_masks": False},
         "solver": OmegaConf.load(ROOT / "config/eval/registration/solver/fireants_syn.yaml"),
-        "visualization": {"step_indices": [0, sum(iterations)]},
+        "visualization": {},
     }}})
     cfg.eval.registration.solver.scales = [2, 1] if len(iterations) == 2 else [1]
     cfg.eval.registration.solver.iterations = list(iterations)
@@ -115,7 +115,7 @@ def test_identity_and_affine_geometry(tmp_path):
     torch.testing.assert_close(result['warped_moving'], data['fixed'], atol=1e-4, rtol=0)
     assert len(result['history']) == 3
     assert len({entry['step'] for entry in result['history']}) == len(result['history'])
-    assert len(result['debug_warped']) == 2
+    assert [row['step'] for row in result['debug_warped']] == [1]
 
 
 def test_grid_conversion_axis_specific_translation():
@@ -220,15 +220,15 @@ def test_different_headers_shapes_and_initial_affine(tmp_path):
     torch.testing.assert_close(result['displacement'].double(), expected, atol=1e-5, rtol=1e-5)
 
 
-def test_translation_improves_loss_without_folding(tmp_path):
+@pytest.mark.parametrize("visualize", [False, True])
+def test_translation_improves_loss_without_folding(tmp_path, visualize):
     torch.set_num_threads(1)
     data = sample()
     cfg = config((12, 12))
-    cfg.visualization.step_indices = [0, 2, 24]
-    result = FireANTsSyNSolver(cfg, 'cpu').register(ssd(), data, tmp_path)
+    result = FireANTsSyNSolver(cfg, 'cpu').register(ssd(), data, tmp_path if visualize else None)
     initial, final = result['history'][0]['loss'], result['history'][-1]['loss']
     assert final < initial * .5
-    assert [row['step'] for row in result['debug_warped']] == [0, 2, 24]
+    assert [row['step'] for row in result['debug_warped']] == ([12, 24] if visualize else [])
     gradients = torch.stack(torch.gradient(result['displacement'], dim=(1, 2, 3)), dim=-1)
     jacobian = gradients.permute(1, 2, 3, 0, 4) + torch.eye(3)
     assert torch.linalg.det(jacobian).min() > 0
@@ -244,3 +244,18 @@ def test_hydra_factory(monkeypatch):
         ])
     OmegaConf.to_container(cfg.eval.registration.solver, resolve=True)
     assert isinstance(build_solver(cfg.eval.registration, 'cpu', None), FireANTsSyNSolver)
+
+
+def test_stage_snapshots_follow_early_stopping(tmp_path):
+    cfg = config((12, 12))
+    cfg.solver.tolerance = -1e6
+    cfg.solver.max_tolerance_iters = 2
+    data = sample()
+    plain = FireANTsSyNSolver(cfg, "cpu").register(ssd(), data, None)
+    visualized = FireANTsSyNSolver(cfg, "cpu").register(ssd(), data, tmp_path)
+    assert plain["debug_warped"] == []
+    assert [row["step"] for row in visualized["debug_warped"]] == [2, 4]
+    torch.testing.assert_close(visualized["displacement"], plain["displacement"])
+    torch.testing.assert_close(
+        visualized["debug_warped"][-1]["displacement"], visualized["displacement"],
+    )

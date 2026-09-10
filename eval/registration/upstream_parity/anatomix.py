@@ -91,7 +91,7 @@ def _registration_cfg(n_iterations):
                 "inverse_consistency_iterations": 15,
                 "dtype": "float32",
             },
-            "visualization": {"step_indices": []},
+            "visualization": {},
         }
     )
 

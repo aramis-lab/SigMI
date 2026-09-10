@@ -3,6 +3,7 @@ from pathlib import Path
 import ants
 import nibabel as nib
 import numpy as np
+import pytest
 from omegaconf import OmegaConf
 import torch
 
@@ -81,7 +82,7 @@ def _solver_cfg(metric_name="mean_squares", n_iterations=1):
                 "verbose": False,
                 "metric": metric,
             },
-            "visualization": {"step_indices": [0, n_iterations]},
+            "visualization": {},
         }
     )
 
@@ -225,7 +226,8 @@ def test_ants_lps_warp_converts_to_xyz_voxel_displacement(tmp_path):
     torch.testing.assert_close(displacement, expected, rtol=0.0, atol=1.0e-6)
 
 
-def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path):
+@pytest.mark.parametrize("visualize", [False, True])
+def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path, visualize):
     sample = _sample(tmp_path)
     solver = ANTsSyNSolver(
         registration_cfg=_solver_cfg(metric_name="mean_squares"),
@@ -235,7 +237,7 @@ def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path):
     solution = solver.register(
         metric=_IdentityFeatureMetric(),
         sample=sample,
-        sample_dir=None,
+        sample_dir=tmp_path if visualize else None,
     )
 
     assert tuple(solution["displacement"].shape) == (3, 24, 26, 28)
@@ -248,7 +250,7 @@ def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path):
         atol=1.0e-4,
     )
     assert [row["step"] for row in solution["history"]] == [0, 1]
-    assert [row["step"] for row in solution["debug_warped"]] == [0, 1]
+    assert [row["step"] for row in solution["debug_warped"]] == ([1] if visualize else [])
 
 
 def test_ants_benchmark_configs_define_matched_three_arm_protocol():

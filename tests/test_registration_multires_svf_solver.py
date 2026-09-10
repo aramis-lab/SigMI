@@ -75,7 +75,7 @@ def _registration_cfg():
                 },
                 "dense_stages": [],
             },
-            "visualization": {"step_indices": [0]},
+            "visualization": {},
         }
     )
 
@@ -204,7 +204,8 @@ class VisualizationRecordingSSDMetric(SSDMetric):
 
 
 @pytest.mark.parametrize("use_masks", [False, True])
-def test_multires_svf_solver_uses_the_mapping_metric_boundary(use_masks):
+@pytest.mark.parametrize("visualize", [False, True])
+def test_multires_svf_solver_uses_the_mapping_metric_boundary(use_masks, tmp_path, visualize):
     fixed = torch.rand(
         (1, 1, 8, 10, 12),
         generator=torch.Generator().manual_seed(21),
@@ -233,13 +234,16 @@ def test_multires_svf_solver_uses_the_mapping_metric_boundary(use_masks):
     ).register(
         metric=LocorMetric(_metric_cfg()),
         sample=sample,
-        sample_dir=None,
+        sample_dir=tmp_path if visualize else None,
     )
 
     assert solution["displacement"].shape == (3, 8, 10, 12)
     assert solution["warped_moving"].shape == fixed.shape
     assert torch.isfinite(solution["displacement"]).all()
     assert torch.isfinite(solution["warped_moving"]).all()
+    if not visualize:
+        assert solution["debug_warped"] == []
+        return
     assert solution["debug_warped"][0]["displacement"].shape == (3, 8, 10, 12)
     torch.testing.assert_close(
         solution["debug_warped"][0]["displacement"],
@@ -303,6 +307,10 @@ def test_multires_svf_runs_configured_transformation_and_regularization(
         sample_dir=tmp_path,
     )
 
+    assert [row["step"] for row in solution["debug_warped"]] == [0, 1]
+    torch.testing.assert_close(
+        solution["debug_warped"][-1]["displacement"], solution["displacement"],
+    )
     assert metric.visualization_dirs == [
         tmp_path / "metric_stages" / "initial",
         tmp_path / "metric_stages" / "dense_1",

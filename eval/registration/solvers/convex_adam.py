@@ -439,9 +439,6 @@ class ConvexAdamSolver(RegistrationSolver):
 
         history = []
         debug_warped = []
-        debug_steps = {
-            int(value) for value in self.registration_cfg.visualization.step_indices
-        }
         moving_output = (
             moving_mapping.modify_sampler(
                 LinearInterpolator(extrapolation_mode="zeros")
@@ -486,7 +483,7 @@ class ConvexAdamSolver(RegistrationSolver):
                 "loss": float(initial_loss),
             }
         )
-        if 0 in debug_steps:
+        if sample_dir is not None and int(solver_cfg.n_iterations) > 0:
             debug_warped.append(
                 {
                     "step": 0,
@@ -612,22 +609,6 @@ class ConvexAdamSolver(RegistrationSolver):
                     mode="trilinear",
                     align_corners=False,
                 )
-                if row["step"] in debug_steps:
-                    debug_warped.append(
-                        {
-                            "step": row["step"],
-                            "warped_moving": _crop_spatial(
-                                _warp_with_displacement(moving_output, displacement),
-                                padding,
-                            ).detach().cpu(),
-                            "displacement": _evaluator_displacement(
-                                displacement,
-                                padding,
-                                fixed_nifti_affine,
-                                moving_nifti_affine,
-                            ),
-                        }
-                    )
                 progress.set_postfix(loss=f"{row['loss']:.4f}")
 
         smoothing = int(solver_cfg.final_smoothing)
@@ -654,7 +635,7 @@ class ConvexAdamSolver(RegistrationSolver):
             padding,
         )
         displacement = _crop_spatial(displacement, padding)
-        if history[-1]["step"] in debug_steps:
+        if sample_dir is not None:
             debug_warped.append(
                 {
                     "step": history[-1]["step"],

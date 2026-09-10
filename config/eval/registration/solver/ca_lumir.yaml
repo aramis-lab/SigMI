@@ -1,0 +1,20 @@
+# source: LuMIR25 baseline (JHU-MedImage-Reg/LUMIR25_L2R25), using junyuchen245/MIR configs_ConvexAdam_MIND.py brain defaults and convex_adam_MIND.py; null lambda and learning rate must be tuned separately for each metric.
+name: convex_adam
+convex_stage_metric: null
+coupled_convex_variant: convex_adam
+lambda_weight: null
+grid_spacing: 2
+displacement_half_width: 2
+n_iterations: 80
+final_smoothing: 1
+final_smoothing_passes: 3
+adam_grid_spacing: 2
+adam_smoothing_kernel: 3
+adam_smoothing_passes: 3
+learning_rate: null
+adam_betas: [0.9, 0.999]
+adam_epsilon: 1.0e-8
+adam_weight_decay: 0.0
+inverse_consistency: true
+inverse_consistency_iterations: 15
+dtype: float16

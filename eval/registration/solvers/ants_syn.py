@@ -318,10 +318,6 @@ class ANTsSyNSolver(RegistrationSolver):
         with torch.no_grad():
             final_loss = metric.loss(fixed, final_warped_metric, cache_key=0)
 
-        initial_warped_output = _warp_values(
-            sample["moving"].float(),
-            initial_displacement,
-        ).cpu()
         final_step = sum(int(value) for value in solver_cfg.iterations)
         history = [
             {
@@ -337,19 +333,8 @@ class ANTsSyNSolver(RegistrationSolver):
                 "loss": float(final_loss.cpu()),
             },
         ]
-        debug_steps = {
-            int(value) for value in self.registration_cfg.visualization.step_indices
-        }
         debug_warped = []
-        if 0 in debug_steps:
-            debug_warped.append(
-                {
-                    "step": 0,
-                    "warped_moving": initial_warped_output,
-                    "displacement": initial_displacement,
-                }
-            )
-        if final_step in debug_steps:
+        if sample_dir is not None:
             debug_warped.append(
                 {
                     "step": final_step,

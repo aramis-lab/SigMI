@@ -264,7 +264,6 @@ def _run_modular(spatial_size, include_dense, seed, n_iterations):
         solver_cfg=_solver_cfg(include_dense, n_iterations),
         metric=LocorMetric(_metric_cfg()),
         bidirectional_for_symmetric_metrics=False,
-        debug_steps=set(),
         devices=[torch.device("cpu")],
     )
     modular_solver.Adam = original_solver_adam

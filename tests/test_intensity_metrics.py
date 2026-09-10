@@ -270,7 +270,6 @@ def test_short_solver_run_with_new_metric(name, solver_name):
         ])
     registration = cfg.eval.registration
     registration.metric = config(name)
-    registration.visualization.step_indices = []
     solver_cfg = registration.solver
     registration.dataset.use_masks = False
     if solver_name == "multires_svf":

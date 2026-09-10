@@ -48,14 +48,7 @@ def test_registration_eval_defaults_to_upenn():
     )
     assert cfg.eval.registration.evaluation.skip_missing_annotations is False
     assert cfg.eval.registration.solver.name == "multires_svf"
-    assert cfg.eval.registration.visualization.step_indices == [
-        79,
-        159,
-        239,
-        279,
-        319,
-        359,
-    ]
+    assert "step_indices" not in cfg.eval.registration.visualization
     assert (
         cfg.eval.registration.data.preprocessing.foreground_mask.apply_to_images
         is False
