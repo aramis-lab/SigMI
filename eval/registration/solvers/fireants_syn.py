@@ -25,7 +25,7 @@ from eval.registration.mapping_utils import (
 from eval.registration.solvers.interface import RegistrationSolver
 
 
-def _fireants_images(mapping, affine):
+def _fireants_images(mapping, affine, dtype=torch.float32):
     """cross the xyz/zyx boundary once, retaining physical image geometry."""
     values, mask = mapping_values_and_mask(mapping)
     shape = tuple(values.shape[2:])
@@ -37,13 +37,17 @@ def _fireants_images(mapping, affine):
     itk.SetOrigin(affine[:3, 3].tolist())
     image = Image(itk, device=values.device, dtype=values.dtype)
     image.array = torch.cat([values, mask.to(values)], dim=1).permute(0, 1, 4, 3, 2).contiguous()
+    image.array = image.array.to(dtype)
+    image.torch2phy = image.torch2phy.to(dtype)
+    image.phy2torch = image.phy2torch.to(dtype)
     image.channels = image.array.shape[1]
     return BatchedImages([image])
 
 
 def _midpoint_mapping(array, affine, full_shape, mask_threshold):
     """restore xyz values on the current align-corners midpoint grid."""
-    values = array.permute(0, 1, 4, 3, 2)
+    # Mapping geometry stays float32; gradients cast back to the solver dtype.
+    values = array.float().permute(0, 1, 4, 3, 2)
     current_shape = values.shape[2:]
     resize = torch.eye(4, dtype=affine.dtype)
     resize[:3, :3] = torch.diag(torch.tensor([
@@ -61,6 +65,7 @@ class MappingSyNLoss(nn.Module):
     def __init__(self, metric, fixed_affine, fixed_shape, solver_cfg):
         super().__init__()
         self.metric = metric
+        self.metric.memory_efficient_backward = True
         self.fixed_affine = fixed_affine
         self.fixed_shape = fixed_shape
         self.mask_threshold = float(solver_cfg.mask_threshold)
@@ -126,11 +131,11 @@ def _build_registration(fixed, moving, loss, cfg):
         smooth_grad_sigma=float(cfg.smooth_grad_sigma),
         smooth_warp_sigma=float(cfg.smooth_warp_sigma),
         tolerance=float(cfg.tolerance), max_tolerance_iters=int(cfg.max_tolerance_iters),
-        blur=bool(cfg.blur), reduction="mean", dtype=torch.float32,
+        blur=bool(cfg.blur), reduction="mean", dtype=getattr(torch, cfg.dtype),
         progress_bar=bool(cfg.progress_bar),
         warp_reg=instantiate(cfg.warp_reg),
         displacement_reg=instantiate(cfg.displacement_reg),
-        init_affine=torch.tensor(cfg.init_affine, device=fixed.device, dtype=torch.float32)[None],
+        init_affine=torch.tensor(cfg.init_affine, device=fixed.device, dtype=getattr(torch, cfg.dtype))[None],
     )
     registration.rev_warp.step = partial(loss.step_metric, registration.rev_warp.step)
     return registration
@@ -181,6 +186,8 @@ def _solution_grid(registration, cfg):
 
 def _evaluator_output(grid, moving_values):
     """convert a FireANTs sampling grid to xyz voxel offsets and warped values."""
+    # Report voxel offsets in float32 after the solver finishes.
+    grid = grid.float()
     moving_shape = moving_values.shape[2:]
     scale = grid.new_tensor([(size - 1) / 2 for size in moving_shape])
     moving_voxels = ((grid + 1) * scale).permute(0, 4, 3, 2, 1)
@@ -216,8 +223,8 @@ class FireANTsSyNSolver(RegistrationSolver):
         assert moving.coordinate_system.spatial_shape == moving_raw.coordinate_system.spatial_shape
         metric.initialize_pair(fixed, moving)
         metric.maybe_fit_for_fixed_deformation(fixed, moving)
-        fixed_images = _fireants_images(fixed, sample["fixed_nifti_affine"])
-        moving_images = _fireants_images(moving, sample["moving_nifti_affine"])
+        fixed_images = _fireants_images(fixed, sample["fixed_nifti_affine"], getattr(torch, cfg.dtype))
+        moving_images = _fireants_images(moving, sample["moving_nifti_affine"], getattr(torch, cfg.dtype))
         loss = MappingSyNLoss(metric, sample["fixed_nifti_affine"], sample["fixed"].shape[2:], cfg)
         registration = _build_registration(fixed_images, moving_images, loss, cfg)
         initial_affine = (

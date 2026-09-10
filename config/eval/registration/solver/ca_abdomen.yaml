@@ -1,0 +1,20 @@
+# source: neel-dey/anatomix released Abdomen ConvexAdam recipe (anatomix_registration_convexadam.ipynb and instance_optimization.py); standard non-accumulating convex update fixes the upstream accumulation bug; null lambda and learning rate must be tuned separately for each metric.
+name: convex_adam
+use_masks: ${..data.registration_integration.use_masks}
+convex_stage_metric: null
+lambda_weight: null
+grid_spacing: 2
+displacement_half_width: 1
+n_iterations: 80
+final_smoothing: 0
+final_smoothing_passes: 3
+adam_grid_spacing: 2
+adam_smoothing_kernel: 3
+adam_smoothing_passes: 3
+learning_rate: null
+adam_betas: [0.9, 0.999]
+adam_epsilon: 1.0e-8
+adam_weight_decay: 0.0
+inverse_consistency: true
+inverse_consistency_iterations: 15
+dtype: float16

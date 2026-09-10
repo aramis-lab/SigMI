@@ -120,7 +120,6 @@ def _solver_registration_cfg(n_iterations=2):
                 "use_masks": True,
                 "name": "convex_adam",
                 "convex_stage_metric": None,
-                "coupled_convex_variant": "convex_adam",
                 "lambda_weight": 1.25,
                 "grid_spacing": 2,
                 "displacement_half_width": 1,
@@ -1154,7 +1153,7 @@ def test_convex_adam_hpo_profiles_use_one_metric_for_both_stages(
 
     assert cfg.eval.registration.metric.name == metric_name
     assert cfg.eval.registration.solver.name == "convex_adam"
-    assert cfg.eval.registration.solver.coupled_convex_variant == "convex_adam"
+    assert "coupled_convex_variant" not in cfg.eval.registration.solver
     assert cfg.eval.registration.solver.convex_stage_metric is None
     assert cfg.eval.registration.hpo.study_name == f"convex_adam_{metric_name}"
     assert {

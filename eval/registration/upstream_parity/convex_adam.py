@@ -46,7 +46,6 @@ def _registration_cfg(n_iterations):
                 "use_masks": True,
                 "name": "convex_adam",
                 "convex_stage_metric": None,
-                "coupled_convex_variant": "convex_adam",
                 "lambda_weight": 1.25,
                 "grid_spacing": 2,
                 "displacement_half_width": 1,

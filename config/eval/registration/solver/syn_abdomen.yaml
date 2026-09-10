@@ -1,0 +1,54 @@
+# source: FireANTs 1.5.0; our forward scale/iteration schedule; rest module defaults; null forward LR and sigmas require tuning per metric.
+name: fireants_syn
+# float16 experiments also need forward/inverse Adam eps=1e-4.
+dtype: float32
+use_masks: ${..data.registration_integration.use_masks}
+mask_threshold: 0.999
+symmetrize_asymmetric_metrics: false
+scales: [4, 2, 1]
+iterations: [200, 200, 200]
+deformation_type: compositive
+optimizer: Adam
+optimizer_lr: null
+smooth_grad_sigma: null
+smooth_warp_sigma: null
+blur: true
+tolerance: 1.0e-06
+max_tolerance_iters: 10
+progress_bar: false
+warp_reg: null
+displacement_reg: null
+init_affine: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+optimizer_params:
+  beta1: 0.9
+  beta2: 0.99
+  weight_decay: 0.0
+  eps: 1.0e-08
+  scaledown: false
+  multiply_jacobian: false
+  freeform: false
+  offload: false
+  reset: false
+  reset_step: true
+use_fused_ops: false
+inverse:
+  scales: [8, 4, 2, 1]
+  iterations: [200, 200, 100, 50]
+  smooth_grad_sigma: 0.0
+  smooth_warp_sigma: 0.0
+  optimizer: Adam
+  optimizer_lr: 0.5
+  optimizer_params:
+    beta1: 0.9
+    beta2: 0.99
+    weight_decay: 0.0
+    eps: 1.0e-08
+    scaledown: false
+    multiply_jacobian: false
+    freeform: false
+    offload: false
+    reset: false
+    reset_step: true
+  tolerance: 1.0e-06
+  max_tolerance_iters: 10
+  blur: true

@@ -8,6 +8,8 @@ class Metric(ABC):
     is_symmetric: bool
     channel_mode: str
     preprocess_spatial_multiple: int = 1
+    # Optional memory policy; metrics without a specialized path ignore it.
+    memory_efficient_backward: bool = False
 
     @abstractmethod
     def preprocess(

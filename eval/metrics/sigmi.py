@@ -3,6 +3,7 @@ from pathlib import Path
 
 import torch
 import torch.nn.functional as F
+from torch.autograd.function import once_differentiable
 
 from eval.registration.mapping_utils import (
     mapping_from_values,
@@ -62,6 +63,50 @@ def _valid_encoding_geometry(spatial_shape, receptive_field, stride):
         for padding in axis
     )
     return torch_padding, tuple(output_shape), tuple(input_start)
+
+
+class _SequentialImageGradients(torch.autograd.Function):
+    """backpropagate the two encoder branches sequentially at unchanged inputs."""
+
+    @staticmethod
+    def forward(ctx, fixed_values, moving_values, fixed, moving, metric):
+        fixed_mask = mapping_values_and_mask(fixed)[1]
+        moving_mask = mapping_values_and_mask(moving)[1]
+        fixed_input = mapping_from_values(fixed_values.detach(), fixed, fixed_mask)
+        fixed_features = metric._encode_mapping(fixed_input, metric.stride)[0]
+        feature_values, feature_mask = mapping_values_and_mask(fixed_features)
+        with torch.enable_grad():
+            fixed_feature_leaf = feature_values.detach().requires_grad_()
+            fixed_features = mapping_from_values(
+                fixed_feature_leaf, fixed_features, feature_mask,
+            )
+            moving_leaf = moving_values.detach().requires_grad_()
+            moving_input = mapping_from_values(moving_leaf, moving, moving_mask)
+            moving_features = metric._encode_mapping(moving_input, metric.stride)[0]
+            loss = metric._feature_loss(fixed_features, moving_features)
+        ctx.metric = metric
+        ctx.save_for_backward(
+            moving_leaf, loss, fixed_values.detach(), fixed_feature_leaf, feature_mask,
+        )
+        return loss.detach()
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, gradient):
+        moving_leaf, loss, fixed_values, fixed_feature_leaf, feature_mask = ctx.saved_tensors
+        moving_gradient, feature_gradient = torch.autograd.grad(
+            loss, (moving_leaf, fixed_feature_leaf), grad_outputs=gradient,
+        )
+        # The moving encoder graph is released before constructing the fixed one.
+        # Keep this tensor-only: mapping samplers use main-thread-local state.
+        with torch.enable_grad():
+            fixed_leaf = fixed_values.detach().requires_grad_()
+            features = ctx.metric._encode_values(fixed_leaf, ctx.metric.stride)
+            features = features * feature_mask.to(features.dtype)
+            fixed_gradient = torch.autograd.grad(
+                features, fixed_leaf, grad_outputs=feature_gradient,
+            )[0]
+        return fixed_gradient, moving_gradient, None, None, None
 
 
 class SigMIMetric(EncodedMetric):
@@ -250,6 +295,13 @@ class SigMIMetric(EncodedMetric):
         visualization_dir=None,
     ):
         _ = visualization_dir
+        if self.memory_efficient_backward and cache_key is None and torch.is_grad_enabled():
+            fixed_values, _ = mapping_values_and_mask(fixed)
+            moving_values, _ = mapping_values_and_mask(warped_moving)
+            if fixed_values.requires_grad and moving_values.requires_grad:
+                return _SequentialImageGradients.apply(
+                    fixed_values, moving_values, fixed, warped_moving, self,
+                )
         if cache_key is None:
             fixed_features, _ = self._encode_mapping(fixed, stride=self.stride)
         else:
@@ -258,6 +310,10 @@ class SigMIMetric(EncodedMetric):
             warped_moving,
             stride=self.stride,
         )
+        return self._feature_loss(fixed_features, moving_features)
+
+    def _feature_loss(self, fixed_features, moving_features):
+        """compare feature mappings with the usual overlap and PMI normalization."""
         fixed_features, moving_features, valid_mask = (
             sample_image_pair_and_valid_mask(
                 fixed_features,

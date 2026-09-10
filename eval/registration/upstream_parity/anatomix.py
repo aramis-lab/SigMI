@@ -74,7 +74,6 @@ def _registration_cfg(n_iterations):
                 "use_masks": True,
                 "name": "convex_adam",
                 "convex_stage_metric": None,
-                "coupled_convex_variant": "anatomix",
                 "lambda_weight": 1.25,
                 "grid_spacing": 2,
                 "displacement_half_width": 1,
@@ -252,6 +251,49 @@ def _run_upstream(modules, checkpoint_path, fixed, moving, n_iterations):
     return _project_upstream_output(displacement), traces
 
 
+def _legacy_anatomix_coupled_convex(
+    ssd,
+    ssd_argmin,
+    displacement_mesh,
+    grid_spacing,
+    shape,
+):
+    """reproduce anatomix's cumulative coupled-convex update."""
+    sampled_shape = tuple(int(value) // grid_spacing for value in shape)
+    displacement = F.avg_pool3d(
+        displacement_mesh.view(3, -1)[:, ssd_argmin.reshape(-1)].reshape(
+            1,
+            3,
+            *sampled_shape,
+        ),
+        kernel_size=3,
+        padding=1,
+        stride=1,
+    )
+    coefficients = torch.tensor([0.003, 0.01, 0.03, 0.1, 0.3, 1.0])
+    for coefficient in coefficients:
+        coupled_argmin = torch.zeros_like(ssd_argmin)
+        with torch.no_grad():
+            for index in range(sampled_shape[0]):
+                coupled = ssd[:, index]
+                coupled += coefficient * (
+                    displacement_mesh
+                    - displacement[:, :, index].reshape(3, 1, -1)
+                ).square().sum(0).reshape(-1, sampled_shape[1], sampled_shape[2])
+                coupled_argmin[index] = coupled.argmin(0)
+        displacement = F.avg_pool3d(
+            displacement_mesh.view(3, -1)[:, coupled_argmin.reshape(-1)].reshape(
+                1,
+                3,
+                *sampled_shape,
+            ),
+            kernel_size=3,
+            padding=1,
+            stride=1,
+        )
+    return displacement
+
+
 def _run_modular(checkpoint_path, fixed, moving, n_iterations):
     traces = {
         "network": [],
@@ -265,7 +307,7 @@ def _run_modular(checkpoint_path, fixed, moving, n_iterations):
     original_sliding = modular_metric.sliding_window_inference
     original_mindssc = modular_metric.MINDSSC
     original_cost = modular_solver._cost_volume
-    original_coupled = modular_solver._anatomix_coupled_convex
+    original_coupled = modular_solver.coupled_convex
     original_inverse = modular_solver.inverse_consistency
     original_adam = torch.optim.Adam
 
@@ -287,7 +329,7 @@ def _run_modular(checkpoint_path, fixed, moving, n_iterations):
         return output
 
     def coupled_convex(*args, **kwargs):
-        output = original_coupled(*args, **kwargs)
+        output = _legacy_anatomix_coupled_convex(*args, **kwargs)
         traces["coupled"].append(output.detach().cpu().clone())
         return output
 
@@ -299,7 +341,7 @@ def _run_modular(checkpoint_path, fixed, moving, n_iterations):
     modular_metric.sliding_window_inference = sliding_window
     modular_metric.MINDSSC = mindssc
     modular_solver._cost_volume = cost_volume
-    modular_solver._anatomix_coupled_convex = coupled_convex
+    modular_solver.coupled_convex = coupled_convex
     modular_solver.inverse_consistency = inverse_consistency
     torch.optim.Adam = optimizer_recorder(original_adam, traces["optimizers"])
     metric = AnatomixMetric(_metric_cfg(checkpoint_path))
@@ -330,7 +372,7 @@ def _run_modular(checkpoint_path, fixed, moving, n_iterations):
 
     torch.optim.Adam = original_adam
     modular_solver._cost_volume = original_cost
-    modular_solver._anatomix_coupled_convex = original_coupled
+    modular_solver.coupled_convex = original_coupled
     modular_solver.inverse_consistency = original_inverse
     modular_metric.MINDSSC = original_mindssc
     modular_metric.sliding_window_inference = original_sliding

@@ -1,0 +1,12 @@
+# source: ReubenDo/ReMIND2Reg convexAdam/run_convexadam.py (f1974de9cb7fd9cb277d06aaa792dbff4b2d1e6b); Adam disabled, so its lambda and learning rate are omitted and skipped by HPO.
+name: convex_adam
+use_masks: ${..data.registration_integration.use_masks}
+convex_stage_metric: null
+grid_spacing: 6
+displacement_half_width: 6
+n_iterations: 0
+final_smoothing: 0
+adam_grid_spacing: 2
+inverse_consistency: true
+inverse_consistency_iterations: 5
+dtype: float16

@@ -168,11 +168,13 @@ the same original functions run on a Mac; both sides therefore execute CPU
 float32. It also stubs the unused `huggingface_hub` import and asserts that no Hub
 download occurs.
 
-The check records an important upstream distinction: Anatomix's ConvexAdam fork
-accumulates coupled-convex penalties into its SSD tensor in place, while original
-ConvexAdam does not. SigMI exposes these as `coupled_convex_variant: anatomix`
-and `coupled_convex_variant: convex_adam`. All experiment profiles use original
-ConvexAdam behavior; only this Anatomix reproduction check selects the former.
+Anatomix's original fork accumulates coupled-convex penalties into its SSD
+tensor in place. Production registration fixes this bug by using the standard
+non-accumulating ConvexAdam update for every dataset and metric. This historical
+parity check alone substitutes a private legacy implementation into the modular
+arm to reproduce the unmodified upstream release. Its solver parity result is
+therefore a legacy reproduction, not validation of the corrected production
+solver; the ConvexAdam check validates that solver.
 
 The checkpoint required by this check is:
 
