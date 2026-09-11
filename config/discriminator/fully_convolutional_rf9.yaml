@@ -1,0 +1,10 @@
+defaults:
+  - fully_convolutional
+  - _self_
+
+# 9^3 receptive field; each stage alternates (3, 1) and (1, 1) blocks.
+embedding_dim: 128
+blocks_per_stage: 2
+kernel_sizes: [3, 1]
+pointwise_second_block: true
+stage_channels: [16, 32, 64, 128]

@@ -906,7 +906,22 @@ class DiscriminatorTrainer(L.LightningModule):
     def configure_optimizers(self):
         optimizer = _build_optimizer(
             optimizer_cfg=self.cfg.train.optimizer,
-            parameters=self.discriminator.parameters(),
+            parameters=[
+                {
+                    "params": [
+                        parameter
+                        for name, parameter in self.discriminator.named_parameters()
+                        if name not in ("siglip_log_temp", "siglip_bias")
+                    ],
+                },
+                {
+                    "params": [
+                        self.discriminator.siglip_log_temp,
+                        self.discriminator.siglip_bias,
+                    ],
+                    "weight_decay": self.cfg.train.optimizer.head_weight_decay,
+                },
+            ],
         )
         lr_scheduler = _build_lr_scheduler(
             lr_scheduler_cfg=self.cfg.train.lr_scheduler,

@@ -1,6 +1,7 @@
 embedding_dim: 128
 blocks_per_stage: 2
 kernel_sizes: [3, 3]
+pointwise_second_block: false
 stage_channels:
   - ${oc.eval:"max(1, ${discriminator.embedding_dim} // 8)"}
   - ${oc.eval:"max(1, ${discriminator.embedding_dim} // 4)"}

@@ -247,6 +247,7 @@ def _get_model(cfg):
         embedding_dim=cfg.discriminator.embedding_dim,
         blocks_per_stage=cfg.discriminator.blocks_per_stage,
         kernel_sizes=cfg.discriminator.kernel_sizes,
+        pointwise_second_block=cfg.discriminator.pointwise_second_block,
         stage_channels=cfg.discriminator.stage_channels,
         n_negatives_per_positive=infer_negatives_per_positive(cfg),
         siglip_temp_init=cfg.discriminator.siglip_temp.init,

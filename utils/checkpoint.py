@@ -40,7 +40,7 @@ def load_discriminator_from_snapshot(snapshot_path, checkpoint_path, config_path
             # Archived snapshots before configurable architectures omit the architecture keys.
             **{
                 key: cfg.discriminator[key]
-                for key in ("blocks_per_stage", "stage_channels", "kernel_sizes")
+                for key in ("blocks_per_stage", "stage_channels", "kernel_sizes", "pointwise_second_block")
                 if key in cfg.discriminator
             },
         )

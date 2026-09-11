@@ -106,8 +106,8 @@ class SpacingAwareBatchSampler(Sampler):
     ):
         """plan variable source batches that always fill one microbatch.
 
-        spacing_schedule draws each planned batch spacing randomly ("random")
-        or cycles through the discrete spacings in order ("round_robin").
+        random scheduling draws a spacing per source pair; round_robin keeps
+        validation batches at one discrete spacing each.
         """
         self.variant_geometries = [
             list(geometries) for geometries in variant_geometries
@@ -277,7 +277,10 @@ class SpacingAwareBatchSampler(Sampler):
         position = 0
         batch_index = 0
         while position < len(order):
-            batch_spacing = self._next_batch_spacing(batch_index)
+            batch_spacing = (
+                self._next_batch_spacing(batch_index)
+                if self.spacing_schedule == "round_robin" else None
+            )
             batch_index += 1
             batch = []
             available_patches = 0
@@ -294,11 +297,12 @@ class SpacingAwareBatchSampler(Sampler):
                 position += 1
                 variant_index = self._variant_index(index)
                 geometry = self.variant_geometries[index][variant_index]
-                spacing = (
-                    original_spacing(geometry)
-                    if self.spacing_mode == "original"
-                    else batch_spacing
-                )
+                if self.spacing_mode == "original":
+                    spacing = original_spacing(geometry)
+                elif self.spacing_schedule == "round_robin":
+                    spacing = batch_spacing
+                else:
+                    spacing = self._sample_spacing()
                 batch.append(
                     SpacingBatchIndex(
                         index=index,

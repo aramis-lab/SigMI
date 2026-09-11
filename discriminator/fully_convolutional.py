@@ -57,7 +57,9 @@ class _ValidResNetBlock3D(nn.Module):
 
     def forward(self, volumes, output_stride=1):
         radius = self.crop_radius
-        residual = volumes[..., radius:-radius, radius:-radius, radius:-radius]
+        residual = volumes
+        if radius > 0:
+            residual = residual[..., radius:-radius, radius:-radius, radius:-radius]
         residual = residual[
             ...,
             ::output_stride,
@@ -94,6 +96,7 @@ class FullyConvolutional3DSigLIP(nn.Module):
         blocks_per_stage=2,
         stage_channels=None,
         kernel_sizes=(3, 3),
+        pointwise_second_block=False,
     ):
         super().__init__()
         assert embedding_dim >= 1, "embedding_dim must be positive"
@@ -103,6 +106,8 @@ class FullyConvolutional3DSigLIP(nn.Module):
         self.embedding_dim = embedding_dim
         assert isinstance(blocks_per_stage, int) and blocks_per_stage >= 1
         self.blocks_per_stage = blocks_per_stage
+        self.pointwise_second_block = pointwise_second_block
+        assert not pointwise_second_block or blocks_per_stage == 2
         self.kernel_sizes = tuple(kernel_sizes)
         assert len(self.kernel_sizes) == 2
         assert all(isinstance(k, int) and k >= 1 and k % 2 == 1 for k in self.kernel_sizes)
@@ -115,7 +120,7 @@ class FullyConvolutional3DSigLIP(nn.Module):
         assert all(isinstance(width, int) and width >= 1 for width in self.stage_channels)
         self.receptive_field = (
             1 + sum(k - 1 for k in self.kernel_sizes)
-            * len(self.stage_channels) * blocks_per_stage
+            * len(self.stage_channels) * (1 if pointwise_second_block else blocks_per_stage)
         )
 
         # Spatial normalization would make each embedding depend on voxels outside
@@ -127,7 +132,10 @@ class FullyConvolutional3DSigLIP(nn.Module):
                 nn.Sequential(
                     _ValidResNetBlock3D(in_channels, out_channels, self.kernel_sizes),
                     *[
-                        _ValidResNetBlock3D(out_channels, out_channels, self.kernel_sizes)
+                        _ValidResNetBlock3D(
+                            out_channels, out_channels,
+                            (1, 1) if pointwise_second_block else self.kernel_sizes,
+                        )
                         for _ in range(blocks_per_stage - 1)
                     ],
                 )
