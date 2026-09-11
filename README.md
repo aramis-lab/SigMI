@@ -97,6 +97,19 @@ For fold HPO, also set `eval.registration.dataset.split=val` and
 cap tuning at three pairs. Run final registration from the same fold JSON with
 `eval.registration.dataset.split=test`.
 
+Registration HPO handles the launchers' `SIGUSR1@90` timeout warning by calling
+`scontrol requeue`, like training (including individual Slurm array tasks).
+The restarted job reopens its SQLite study and retries the unfinished trial with
+the same parameters and trial number. Completed trials and complete evaluation
+results are reused; an interrupted evaluation restarts from its beginning.
+Keep one worker per study directory. Resume uses the same output directory and
+configuration, and HEBO rebuilds its observations from the persisted trials.
+HEBO proposal RNGs use `sampler.seed + trial.number`; each proposal and its Sobol
+cursor are stored together in SQLite before parameters are evaluated. Evaluation
+uses `search.seed`, and posterior selection uses `sampler.seed`. Thus restarting
+does not change the search sequence given identical evaluation scores. Studies
+created before this resume format must use a new output directory.
+
 Aggregate the completed fold registration multirun with:
 
 ```bash

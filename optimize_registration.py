@@ -7,6 +7,7 @@ from omegaconf import OmegaConf
 
 from eval.model import load_evaluation_model
 from eval.registration.hpo import run_registration_hpo
+from eval.registration.hpo.slurm import SlurmRequeue
 from utils.determinism import seed_everything
 from utils.runtime import log_traceback_and_finish_wandb
 
@@ -22,7 +23,7 @@ OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
     config_name="pipeline",
 )
 def main(cfg):
-    with log_traceback_and_finish_wandb(
+    with SlurmRequeue(), log_traceback_and_finish_wandb(
         logger=logger,
         error_message=f"registration HPO job failed | run_id={cfg.run.id}",
         finish_wandb=False,

@@ -1,5 +1,6 @@
 import collections
 from collections.abc import MutableMapping, Sequence
+import random
 from typing import Any
 
 import numpy as np
@@ -17,6 +18,7 @@ from optuna.study import Study
 from optuna.study._study_direction import StudyDirection
 from optuna.trial import FrozenTrial, TrialState
 import pandas as pd
+import torch
 from torch.quasirandom import SobolEngine
 
 
@@ -26,6 +28,13 @@ np.bool = bool
 np.float = float
 np.int = int
 np.object = object
+
+
+def seed_hpo_randomness(seed):
+    """seed stochastic proposals and posterior fits independently of evaluations."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
 
 
 class HEBOSampler(BaseSampler):
@@ -127,10 +136,14 @@ class HEBOSampler(BaseSampler):
         )
 
     def _observe_failed(self, study, trial):
-        completed_trials = study.get_trials(
-            deepcopy=False,
-            states=(TrialState.COMPLETE,),
-        )
+        completed_trials = [
+            completed
+            for completed in study.get_trials(
+                deepcopy=False,
+                states=(TrialState.COMPLETE,),
+            )
+            if completed.number < trial.number
+        ]
         if completed_trials:
             direction_sign = (
                 1.0 if study.direction == StudyDirection.MINIMIZE else -1.0
@@ -180,6 +193,20 @@ class HEBOSampler(BaseSampler):
     def sample_relative(self, study, trial, search_space):
         assert search_space == self.search_space
         self.synchronize(study)
+        if "hebo_suggestion" in trial.system_attrs:
+            return trial.system_attrs["hebo_suggestion"]["parameters"]
+        # proposal randomness must not depend on how much evaluation work ran
+        # in this process, or whether the previous evaluation was cached.
+        proposal_seed = (self.seed + trial.number) % (2**32)
+        seed_hpo_randomness(proposal_seed)
+        draws = [
+            previous.system_attrs["hebo_suggestion"]["sobol_draws"]
+            for previous in study.get_trials(deepcopy=False)
+            if "hebo_suggestion" in previous.system_attrs
+        ]
+        self._hebo.sobol.reset()
+        if draws:
+            self._hebo.sobol.fast_forward(max(draws))
         parameters = {}
         suggestion = self._hebo.suggest()
         for name, row in suggestion.items():
@@ -194,6 +221,13 @@ class HEBOSampler(BaseSampler):
             if isinstance(value, np.generic):
                 value = value.item()
             parameters[name] = value
+        # commit the whole proposal before Optuna stores individual parameters.
+        # this also makes interruption halfway through parameter sampling safe.
+        study._storage.set_trial_system_attr(
+            trial._trial_id,
+            "hebo_suggestion",
+            {"parameters": parameters, "sobol_draws": self._hebo.sobol.num_generated},
+        )
         return parameters
 
     def sample_independent(

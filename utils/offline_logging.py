@@ -7,14 +7,16 @@ import pandas as pd
 
 
 def write_json(path, data):
-    """write a local json artifact.
+    """atomically replace a local json artifact.
 
-    this keeps the small metadata files next to png/csv artifacts.
+    interrupted writes never expose a partial result to resume logic.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as f:
+    temporary_path = path.with_name(f"{path.name}.tmp")
+    with temporary_path.open("w") as f:
         json.dump(data, f, indent=2)
+    temporary_path.replace(path)
 
 
 def write_csv(path, rows, columns):

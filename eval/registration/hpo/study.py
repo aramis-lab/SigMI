@@ -19,7 +19,7 @@ from eval.registration.hpo.candidate_selection import (
     best_posterior_trial_numbers,
 )
 from eval.metrics.exceptions import EmptyMetricOverlapError
-from eval.registration.hpo.hebo_sampler import HEBOSampler
+from eval.registration.hpo.hebo_sampler import HEBOSampler, seed_hpo_randomness
 from eval.registration.hpo.convergence import write_convergence
 from utils.determinism import seed_everything
 from utils.offline_logging import write_json
@@ -440,6 +440,18 @@ def run_registration_hpo(cfg, model, output_dir):
         sampler=sampler,
         load_if_exists=True,
     )
+    # each study has one sequential worker. recover the same trial id, parameters,
+    # grid attributes and artifact directory after Slurm terminates that worker.
+    for trial in study.get_trials(deepcopy=False, states=(TrialState.RUNNING,)):
+        logger.info(f"Resuming interrupted registration HPO trial={trial.number}")
+        restored = study._storage.set_trial_state_values(trial._trial_id, TrialState.WAITING)
+        assert restored, f"could not restore interrupted HPO trial={trial.number}"
+    if hpo_cfg.sampler.name == "hebo":
+        assert all(
+            not trial.params or "hebo_suggestion" in trial.system_attrs
+            for trial in study.get_trials(deepcopy=False)
+        ), "this study predates reproducible HEBO resume; use a new output directory"
+        sampler.synchronize(study)
     completed_trials = _completed_trial_map(study)
     target_trials = int(hpo_cfg.search.n_trials)
     assert len(completed_trials) <= target_trials, (
@@ -478,6 +490,8 @@ def run_registration_hpo(cfg, model, output_dir):
         )
 
     write_convergence(study, output_dir, str(hpo_cfg.objective.metric))
+    # posterior fitting must also be independent of cached evaluation RNG use.
+    seed_hpo_randomness(int(hpo_cfg.sampler.seed))
     selected, candidates = _select_candidate(
         cfg=cfg,
         hpo_cfg=hpo_cfg,

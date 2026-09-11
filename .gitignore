@@ -5,6 +5,7 @@ job.sh
 shell.sh
 dev.ipynb
 *.txt
+table1_hpo_plan.csv
 
 .claude/
 .codex/
