@@ -3372,7 +3372,7 @@ def test_spacing_sampler_is_unsized_and_consumes_each_variable_length_plan(
     assert [len(list(loader)) for _ in expected_plan_lengths] == expected_plan_lengths
 
 
-def test_spacing_sampler_draws_one_uniform_isotropic_spacing_per_batch():
+def test_spacing_sampler_draws_one_uniform_isotropic_spacing_per_source_pair():
     sampler = SpacingAwareBatchSampler(
         variant_geometries=[
             [
@@ -3400,11 +3400,19 @@ def test_spacing_sampler_draws_one_uniform_isotropic_spacing_per_batch():
     sampled_spacings = []
 
     for batch in batches:
-        assert len({request.spacing for request in batch}) == 1
-        spacing = batch[0].spacing
-        assert spacing[0] == spacing[1] == spacing[2]
-        assert 0.75 <= spacing[0] <= 5.0
-        sampled_spacings.append(spacing)
+        assert len({request.spacing for request in batch}) == len(batch)
+        capacities = []
+        for request in batch:
+            spacing = request.spacing
+            assert spacing[0] == spacing[1] == spacing[2]
+            assert 0.75 <= spacing[0] <= 5.0
+            sampled_spacings.append(spacing)
+            capacities.append(patch_capacity(
+                sampler.variant_geometries[request.index][request.variant_index],
+                spacing, sampler.patch_size, sampler.patch_count,
+            ))
+        assert sum(capacities) >= sampler.target_patch_count
+        assert sum(capacities[:-1]) < sampler.target_patch_count
 
     assert len(set(sampled_spacings)) > 1
 
@@ -3485,10 +3493,10 @@ def _make_adaptive_batch_transform_loader(num_workers, persistent_workers):
             for _ in base
         ],
         variant_schedule="fixed",
-        spacing_mode="const",
+        spacing_mode="cont",
         const_spacing=[1.0, 1.0, 1.0],
         discrete_spacings=[[1.0, 1.0, 1.0]],
-        continuous_spacing_min=[1.0, 1.0, 1.0],
+        continuous_spacing_min=[0.75, 0.75, 0.75],
         continuous_spacing_max=[1.0, 1.0, 1.0],
         continuous_isotropic=True,
         continuous_distribution="uniform",
@@ -3541,6 +3549,7 @@ class TestBatchTransformDataLoader:
                 assert batch["c1"].shape == (4, 1, 8, 8, 8)
                 assert batch["c2"].shape == (4, 1, 8, 8, 8)
                 assert batch["id"].unique().numel() == 2
+                assert batch["spacing"].unique(dim=0).shape[0] == 2
                 assert torch.equal(
                     batch["source_volume_count"], torch.full((4,), 2)
                 )
@@ -3864,3 +3873,28 @@ def test_round_robin_sampler_requires_disc_mode_and_two_volumes():
             target_patch_count=16,
             spacing_schedule="round_robin",
         )
+
+
+def test_mixed_spacing_resampling_preserves_pairs_and_caps_patches():
+    image = make_metatensor((1, 48, 48, 48), rng=np.random.default_rng(0))
+    batch = [
+        {"c1": image.clone(), "c2": image.clone(), "id": index,
+         "requested_spacing": (spacing,) * 3}
+        for index, spacing in enumerate([1.0, 2.0])
+    ]
+    resample = RequestedSpacingB(
+        keys=["c1", "c2"], request_key="requested_spacing",
+        spacing_key="spacing", padding_mode="zeros",
+    )
+    batch = resample(batch)
+    assert batch[0]["c1"].shape != batch[1]["c1"].shape
+    patches = MicroBatchPatchesB(
+        patch_transform=RandomNonOverlappingPatchesB(
+            keys=["c1", "c2"], patch_size=[4, 4, 4], count=16,
+        ), target_micro_batch_size=32,
+    )(batch)
+    assert len(patches) == 32
+    assert [sum(patch["id"] == index for patch in patches) for index in range(2)] == [16, 16]
+    for patch in patches:
+        torch.testing.assert_close(patch["c1"], patch["c2"])
+        torch.testing.assert_close(patch["spacing"], torch.full((3,), float(patch["id"] + 1)))

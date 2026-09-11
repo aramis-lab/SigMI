@@ -717,7 +717,7 @@ class RequestedSpacingB(MapTransform, LazyTransform):
         allow_missing_keys: bool = False,
         lazy: bool = False,
     ):
-        """apply the common spacing attached to a sampler-planned batch."""
+        """apply each source pair's requested spacing to both aligned images."""
         MapTransform.__init__(self, keys, allow_missing_keys)
         LazyTransform.__init__(self, lazy=lazy)
         self.request_key = request_key
@@ -725,18 +725,14 @@ class RequestedSpacingB(MapTransform, LazyTransform):
         self.padding_mode = padding_mode
 
     def __call__(self, batch_list, lazy=None):
-        spacings = [tuple(sample.pop(self.request_key)) for sample in batch_list]
-        spacing = spacings[0]
-        assert all(value == spacing for value in spacings), (
-            "all samples in a planned source batch must share one spacing"
-        )
-        spacing_transform = Spacingd(
-            keys=self.keys,
-            pixdim=spacing,
-            mode=("trilinear",) * len(self.keys),
-            padding_mode=(self.padding_mode,) * len(self.keys),
-        )
         for index, sample in enumerate(batch_list):
+            spacing = tuple(sample.pop(self.request_key))
+            spacing_transform = Spacingd(
+                keys=self.keys,
+                pixdim=spacing,
+                mode=("trilinear",) * len(self.keys),
+                padding_mode=(self.padding_mode,) * len(self.keys),
+            )
             batch_list[index] = spacing_transform(
                 sample,
                 lazy=self.lazy if lazy is None else lazy,

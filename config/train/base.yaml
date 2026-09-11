@@ -7,7 +7,7 @@ defaults:
   - /train/data@datasets.synthetic_us.data_pipeline: synthetic_us
   - /data@extensive_validation.registration.data: synthetic
   - /eval/metric@extensive_validation.registration.metric: sigmi
-  - /eval/registration/solver@extensive_validation.registration.solver: multires_svf
+  - /eval/registration/solver@extensive_validation.registration.solver: svf_lumir
   - /eval/controlled_deformation@extensive_validation.controlled_deformation: default
   - override /data@extensive_validation.controlled_deformation.data: synthetic
   - _self_
@@ -49,6 +49,8 @@ trainer_kwargs:
 
 optimizer:
   type: adam
+  # keep the calibrated scalar head free of shrinkage toward t=1 and b=0
+  head_weight_decay: 0.0
   kwargs:
     lr: 1e-4
     weight_decay: 1e-5

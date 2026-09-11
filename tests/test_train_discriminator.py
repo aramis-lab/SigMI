@@ -1356,7 +1356,7 @@ def test_controlled_deformation_fraction_checkpoints_are_independent(tmp_path):
     } & disabled_monitors
 
 
-@pytest.mark.parametrize("receptive_field", [17, 33, 65])
+@pytest.mark.parametrize("receptive_field", [9, 17, 33, 65])
 def test_receptive_field_training_configs(receptive_field):
     OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
     config_dir = Path(__file__).resolve().parents[1] / "config"

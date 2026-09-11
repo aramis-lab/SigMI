@@ -201,7 +201,7 @@ class BatchTransformDataset(Dataset):
 
 class SpacingBatchTransformDataset(BatchTransformDataset):
     def __init__(self, *args, spacing_request_key, **kwargs):
-        """accept sampler requests carrying one batch-level target spacing."""
+        """accept sampler requests carrying one source-pair target spacing."""
         super().__init__(*args, **kwargs)
         self.spacing_request_key = spacing_request_key
 

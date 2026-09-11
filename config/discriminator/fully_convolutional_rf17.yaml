@@ -6,4 +6,4 @@ defaults:
 embedding_dim: 128
 blocks_per_stage: 2
 kernel_sizes: [3, 1]
-stage_channels: [24, 48, 95, 190]
+stage_channels: [16, 32, 64, 128]

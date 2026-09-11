@@ -7,6 +7,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from omegaconf import OmegaConf
 
+from utils.checkpoint import load_discriminator_from_snapshot
+
 from discriminator.fully_convolutional import (
     FullyConvolutional3DSigLIP,
     infer_negatives_per_positive,
@@ -383,7 +385,8 @@ def test_main_reports_equal_center_embeddings(capsys):
 @pytest.mark.parametrize(
     'kernels,receptive_field,widths,parameter_count',
     [
-        ([3, 1], 17, [24, 48, 95, 190], 2082603),
+        ([3, 1], 9, [16, 32, 64, 128], 383298),
+        ([3, 1], 17, [16, 32, 64, 128], 949058),
         ([3, 3], 33, [16, 32, 64, 128], 2080578),
         ([5, 5], 65, [7, 15, 30, 60], 2095672),
     ],
@@ -407,15 +410,15 @@ def test_receptive_field_variants(kernels, receptive_field, widths, parameter_co
         siglip_bias_learnable=True,
         blocks_per_stage=2,
         kernel_sizes=kernels,
+        pointwise_second_block=receptive_field == 9,
         stage_channels=widths,
     )
     assert sum(p.numel() for p in model.parameters()) == parameter_count
-    assert abs(parameter_count / 2080578 - 1) < 0.01
     assert model.receptive_field == receptive_field
     assert sum(len(stage) for stage in model.residual_stages) == 8
     assert all(
-        [block.conv1.kernel_size[0], block.conv2.kernel_size[0]] == kernels
-        for stage in model.residual_stages for block in stage
+        [block.conv1.kernel_size[0], block.conv2.kernel_size[0]] == ([1, 1] if receptive_field == 9 and index == 1 else kernels)
+        for stage in model.residual_stages for index, block in enumerate(stage)
     )
 
     # use narrow channels to check the same spatial graph cheaply on CPU.
@@ -428,6 +431,7 @@ def test_receptive_field_variants(kernels, receptive_field, widths, parameter_co
         siglip_bias_learnable=True,
         blocks_per_stage=2,
         kernel_sizes=kernels,
+        pointwise_second_block=receptive_field == 9,
         stage_channels=[1, 1, 1, 1],
     ).double().eval()
     _make_all_convolution_paths_positive(model)
@@ -442,3 +446,30 @@ def test_receptive_field_variants(kernels, receptive_field, widths, parameter_co
     support = torch.zeros_like(volume, dtype=torch.bool)
     support[..., 2:2 + receptive_field, 2:2 + receptive_field, 2:2 + receptive_field] = True
     assert torch.equal(volume.grad != 0, support)
+
+
+def test_rf9_snapshot_reload_preserves_architecture_and_scores(tmp_path):
+    cfg = OmegaConf.create({
+        "train": {"micro_batch_size": 32},
+        "discriminator": {
+            "embedding_dim": 8, "blocks_per_stage": 2,
+            "stage_channels": [1, 2, 4, 8], "kernel_sizes": [3, 1],
+            "pointwise_second_block": True,
+            "siglip_temp": {"init": 10.0, "learnable": True},
+            "siglip_bias": {"init": -math.log(31), "learnable": True},
+        },
+    })
+    model = FullyConvolutional3DSigLIP(
+        8, 31, 10.0, True, -math.log(31), True,
+        stage_channels=[1, 2, 4, 8], kernel_sizes=[3, 1], pointwise_second_block=True,
+    )
+    config_path = tmp_path / "config.yaml"
+    checkpoint_path = tmp_path / "last-1.ckpt"
+    OmegaConf.save(cfg, config_path)
+    torch.save({"state_dict": {f"discriminator.{key}": value for key, value in model.state_dict().items()}}, checkpoint_path)
+    restored = load_discriminator_from_snapshot(
+        Path(__file__).resolve().parents[1], checkpoint_path, config_path,
+    )
+    assert restored.receptive_field == 9
+    patch = torch.randn(2, 1, 9, 9, 9)
+    torch.testing.assert_close(restored.encode(patch), model.encode(patch), rtol=0, atol=0)

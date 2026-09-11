@@ -4,6 +4,8 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
+from discriminator.fully_convolutional import FullyConvolutional3DSigLIP
+
 from train.trainer import (
     DiscriminatorTrainer,
     _embedding_alignment_loss,
@@ -74,6 +76,7 @@ def _trainer_cfg():
                 "trainer_kwargs": {},
                 "optimizer": {
                     "type": "adam",
+                    "head_weight_decay": 0.0,
                     "kwargs": {
                         "lr": 1e-4,
                     },
@@ -799,3 +802,21 @@ def test_prediction_rebases_pmi_to_the_requested_test_prior():
 
     torch.testing.assert_close(balanced_logits, expected_pmi)
     torch.testing.assert_close(pred_p_paired, torch.sigmoid(expected_pmi))
+
+
+def test_optimizer_does_not_decay_calibration_head():
+    cfg = _trainer_cfg()
+    cfg.train.optimizer.kwargs.weight_decay = 1e-5
+    model = FullyConvolutional3DSigLIP(8, 31, 10.0, True, -3.43, True)
+    trainer = DiscriminatorTrainer(cfg=cfg, discriminator=model)
+    optimizer = trainer.configure_optimizers()
+    head_before = [model.siglip_log_temp.detach().clone(), model.siglip_bias.detach().clone()]
+    encoder_before = model.embedding_projection.weight.detach().clone()
+    for parameter in model.parameters():
+        parameter.grad = torch.zeros_like(parameter)
+    optimizer.step()
+    assert optimizer.param_groups[0]["weight_decay"] == 1e-5
+    assert optimizer.param_groups[1]["weight_decay"] == 0.0
+    assert torch.equal(model.siglip_log_temp, head_before[0])
+    assert torch.equal(model.siglip_bias, head_before[1])
+    assert not torch.equal(model.embedding_projection.weight, encoder_before)
