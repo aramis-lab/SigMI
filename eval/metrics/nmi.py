@@ -15,6 +15,7 @@ class NMIMetric(IntensityMetric):
 
     name = "nmi"
     is_symmetric = False
+    differentiable_in_fixed_image = False
     empty_cost = -1.0
 
     def __init__(self, metric_cfg):

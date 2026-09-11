@@ -69,7 +69,11 @@ class MappingSyNLoss(nn.Module):
         self.fixed_affine = fixed_affine
         self.fixed_shape = fixed_shape
         self.mask_threshold = float(solver_cfg.mask_threshold)
-        self.symmetrize = bool(solver_cfg.symmetrize_asymmetric_metrics) and not metric.is_symmetric
+        # Hard fixed-image histogram bins need the reverse objective for its warp.
+        self.symmetrize = (
+            not metric.differentiable_in_fixed_image
+            or (bool(solver_cfg.symmetrize_asymmetric_metrics) and not metric.is_symmetric)
+        )
         self.metric_optimizers = metric.optimizers()
         self.history = []
         self.scale = 1

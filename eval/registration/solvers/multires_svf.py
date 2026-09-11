@@ -7,6 +7,7 @@ from composable_mapping import (
     CubicSplineSampler,
     DataFormat,
     GridComposableMapping,
+    Identity,
     LimitDirection,
     LinearInterpolator,
     OriginalFOV,
@@ -388,10 +389,14 @@ def _register(
     deformations: list[SymmetricDeformationModel] = []
     full_deformation_fixed_grids: list[CoordinateSystem] = []
     if rank in (0, None):
-        deformations.append(SymmetricDeformationModel())
+        deformations.append(SymmetricDeformationModel(
+            affine=Identity(dtype=fixed.dtype, device=device),
+        ))
         full_deformation_fixed_grids.append(fixed.coordinate_system.cast(device=device))
     if rank in (1, None):
-        deformations.append(SymmetricDeformationModel(inverse=True))
+        deformations.append(SymmetricDeformationModel(
+            affine=Identity(dtype=moving.dtype, device=device), inverse=True,
+        ))
         full_deformation_fixed_grids.append(moving.coordinate_system.cast(device=device))
 
     if solver_cfg.initial.enabled:

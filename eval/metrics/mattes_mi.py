@@ -12,6 +12,7 @@ class MattesMIMetric(IntensityMetric):
 
     name = "mattes_mi"
     is_symmetric = False
+    differentiable_in_fixed_image = False
     empty_cost = 0.0
 
     def __init__(self, metric_cfg):

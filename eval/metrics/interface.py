@@ -10,6 +10,7 @@ class Metric(ABC):
     preprocess_spatial_multiple: int = 1
     # Optional memory policy; metrics without a specialized path ignore it.
     memory_efficient_backward: bool = False
+    differentiable_in_fixed_image: bool = True
 
     @abstractmethod
     def preprocess(
