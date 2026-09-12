@@ -12,7 +12,10 @@ from optuna.distributions import (
 from omegaconf import OmegaConf
 import pytest
 
-from eval.metrics.exceptions import EmptyMetricOverlapError
+from eval.metrics.exceptions import (
+    EmptyMetricOverlapError,
+    InvalidMetricSupportError,
+)
 from eval.registration.hpo import study as study_module
 from eval.registration.hpo.hebo_sampler import HEBOSampler
 from eval.registration.hpo.candidate_selection import (
@@ -561,6 +564,7 @@ def test_registration_hpo_coordinator_writes_resumable_selection_artifacts(
     "invalid_trial_error",
     [
         EmptyMetricOverlapError("no overlap"),
+        InvalidMetricSupportError("constant metric support"),
         ValueError("invalid transformed geometry"),
     ],
 )
@@ -569,11 +573,18 @@ def test_registration_hpo_continues_until_target_after_invalid_trial(
     monkeypatch,
     invalid_trial_error,
 ):
-    cfg = _compose_profile("lumir", "multires_svf", "locor")
+    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
+        cfg = compose(
+            config_name="pipeline",
+            overrides=[
+                "run.name=test",
+                "data@eval.registration.data=abdomen",
+                "eval/metric@eval.registration.metric=nmi",
+                "eval/registration/solver=svf_abdomen",
+                "eval/registration/hpo/search_space=svf",
+            ],
+        )
     cfg.eval.registration.hpo.search.n_trials = 2
-    cfg.eval.registration.hpo.selection.n_candidates = 1
-    cfg.eval.registration.hpo.selection.posterior_repeats = 1
-    cfg.eval.registration.hpo.selection.repeat_seeds = [11]
     optimize = optuna.study.Study.optimize
     gc_after_trial_values = []
 
@@ -592,19 +603,12 @@ def test_registration_hpo_continues_until_target_after_invalid_trial(
         if kwargs["output_dir"].name == "trial_0":
             raise invalid_trial_error
         return {
-            "lumir_public_dice_mean": sum(
+            str(cfg.eval.registration.hpo.objective.metric): sum(
                 float(value) for value in kwargs["parameters"].values()
             )
         }
 
     monkeypatch.setattr(study_module, "_run_or_load_evaluation", evaluate)
-    monkeypatch.setattr(
-        study_module,
-        "best_posterior_trial_numbers",
-        lambda study, sampler, n_candidates, repeats: [
-            study.best_trial.number
-        ],
-    )
 
     study_module.run_registration_hpo(
         cfg=cfg,
@@ -612,7 +616,7 @@ def test_registration_hpo_continues_until_target_after_invalid_trial(
         output_dir=tmp_path,
     )
     restored_study = optuna.load_study(
-        study_name="multires_svf_locor",
+        study_name=str(cfg.eval.registration.hpo.study_name),
         storage=f"sqlite:///{tmp_path / 'study.sqlite3'}",
     )
 

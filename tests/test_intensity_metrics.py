@@ -11,7 +11,10 @@ import torch
 import torch.nn.functional as F
 
 from eval.metrics import intensity
-from eval.metrics.exceptions import EmptyMetricOverlapError
+from eval.metrics.exceptions import (
+    EmptyMetricOverlapError,
+    InvalidMetricSupportError,
+)
 from eval.metrics.factory import build_metric
 from eval.metrics.srwcr_upstream.local_least_squares_error import local_least_squares_error
 from eval.metrics.upstream_parity import UPSTREAM_HASHES
@@ -135,6 +138,24 @@ def test_empty_overlap_raises(name):
     mask = torch.zeros_like(values, dtype=torch.bool)
     with pytest.raises(EmptyMetricOverlapError):
         metric.loss(mapping(values, mask), mapping(values))
+
+
+@pytest.mark.parametrize("name", ("mattes_mi", "nmi"))
+@pytest.mark.parametrize("constant_role", ("fixed", "moving"))
+def test_constant_histogram_support_raises_invalid_support(name, constant_role):
+    metric = build_metric(config(name), None)
+    generator = torch.Generator().manual_seed(92)
+    images = {
+        "fixed": torch.rand((1, 1, 6, 8, 10), generator=generator),
+        "moving": torch.rand((1, 1, 6, 8, 10), generator=generator),
+    }
+    images[constant_role] = torch.zeros_like(images[constant_role])
+
+    with pytest.raises(
+        InvalidMetricSupportError,
+        match=f"non-constant {constant_role} support",
+    ):
+        metric.loss(mapping(images["fixed"]), mapping(images["moving"]))
 
 
 @pytest.mark.parametrize("name", NAMES)

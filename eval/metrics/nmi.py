@@ -1,6 +1,7 @@
 from monai.losses import GlobalMutualInformationLoss
 import torch
 
+from eval.metrics.exceptions import InvalidMetricSupportError
 from eval.metrics.histogram_cost_volume import histogram_cost_volume, histogram_local_costs
 from eval.metrics.intensity import IntensityMetric
 from eval.metrics.cuda_histogram import cuda_histogram_cost_volume, cuda_histogram_local_costs
@@ -59,8 +60,14 @@ class NMIMetric(IntensityMetric):
         for channel in range(fixed.shape[1]):
             target = fixed[0, channel][valid][None]
             pred = moving[0, channel][valid][None]
-            assert target.amax() > target.amin(), "NMI needs non-constant fixed support"
-            assert pred.amax() > pred.amin(), "NMI needs non-constant moving support"
+            if not target.amax() > target.amin():
+                raise InvalidMetricSupportError(
+                    "NMI needs non-constant fixed support"
+                )
+            if not pred.amax() > pred.amin():
+                raise InvalidMetricSupportError(
+                    "NMI needs non-constant moving support"
+                )
             losses.append(self._pair_loss(pred, target))
         return torch.stack(losses).mean()
 
