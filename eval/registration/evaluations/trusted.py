@@ -56,7 +56,9 @@ def landmark_tre(metadata, grid_affine, displacement):
 def evaluate(sample, displacement):
     metadata = sample["metadata"]
     assert metadata["preprocessing_format"] == "trusted_voxel_v6"
-    np.testing.assert_allclose(sample["fixed_nifti_affine"], sample["moving_nifti_affine"])
+    fixed_affine = sample["fixed_nifti_affine"].detach().cpu().numpy()
+    moving_affine = sample["moving_nifti_affine"].detach().cpu().numpy()
+    assert np.allclose(fixed_affine, moving_affine), "TRUSTED images must share one grid"
     field = displacement.detach().cpu().numpy()
     fixed = _label_map_xyz(sample["fixed_label_map"]) > 0
     moving = _label_map_xyz(sample["moving_label_map"]) > 0
@@ -64,7 +66,7 @@ def evaluate(sample, displacement):
     warped = _warp_label_map(moving.astype(np.uint8), field) > 0
     initial = mask_metrics(fixed, moving, sample["spacing_xyz"])
     final = mask_metrics(fixed, warped, sample["spacing_xyz"])
-    affine = sample["fixed_nifti_affine"].cpu().numpy()
+    affine = fixed_affine
     initial["tre_mm"] = landmark_tre(metadata, affine, np.zeros_like(field))
     final["tre_mm"] = landmark_tre(metadata, affine, field)
     result = {
