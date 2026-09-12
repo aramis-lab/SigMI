@@ -4,11 +4,16 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from omegaconf import OmegaConf
 
 from eval.model import metric_uses_evaluation_model
-from eval.registration.evaluations import aggregate_registration_metrics
+from eval.registration.evaluations import (
+    aggregate_identity_metric,
+    aggregate_registration_metrics,
+    registration_curve_metric,
+)
 
 
 OUTPUTS_MULTIRUN_DIR = Path("outputs_multirun")
@@ -600,19 +605,26 @@ def _pooled_fold_summary(analyses):
         "num_unique_samples": len({str(row["sample_id"]) for row in rows}),
         "num_local_metric_samples": len(evaluated_rows),
         "num_skipped_local_metric_samples": len(rows) - len(evaluated_rows),
-        "registration_runtime_mean_seconds": float(pd.Series(runtimes).mean()),
-        "registration_runtime_median_seconds": float(
-            pd.Series(runtimes).median()
-        ),
+        "registration_runtime_mean_seconds": float(np.mean(runtimes)),
+        "registration_runtime_std_seconds": float(np.std(runtimes)),
+        "registration_runtime_median_seconds": float(np.median(runtimes)),
         "registration_runtime_total_seconds": float(sum(runtimes)),
     }
     if len(evaluated_rows) > 0:
+        evaluation_format = evaluation_formats.pop()
         summary.update(
             aggregate_registration_metrics(
-                evaluation_format=evaluation_formats.pop(),
+                evaluation_format=evaluation_format,
                 rows=evaluated_rows,
             )
         )
+        if f"identity_{registration_curve_metric(evaluation_format)}" in evaluated_rows[0]:
+            summary.update(
+                aggregate_identity_metric(
+                    evaluation_format=evaluation_format,
+                    rows=evaluated_rows,
+                )
+            )
     return summary
 
 
@@ -721,6 +733,7 @@ def _comparison_metric_columns(analyses):
     excluded = {
         "num_samples",
         "registration_runtime_mean_seconds",
+        "registration_runtime_std_seconds",
         "registration_runtime_median_seconds",
         "registration_runtime_total_seconds",
     }

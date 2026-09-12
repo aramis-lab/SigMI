@@ -1,3 +1,4 @@
+import csv
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 from eval.registration import evaluator
-from eval.registration.evaluations import landmark_tre
+from eval.registration.evaluations import aggregate_identity_metric, landmark_tre
 from eval.registration.evaluator import _aggregate_runtime
 
 
@@ -118,8 +119,22 @@ def test_registration_aggregate_includes_initial_and_improvement_tre():
     assert results["tre_mean_improvement_mm"] == 5.5
     assert results["tre_median_improvement_mm"] == 3.5
     assert results["registration_runtime_mean_seconds"] == 3.5
+    assert results["registration_runtime_std_seconds"] == 1.5
     assert results["registration_runtime_median_seconds"] == 3.5
     assert results["registration_runtime_total_seconds"] == 7.0
+
+
+def test_identity_metric_uses_population_std_for_lumir():
+    results = aggregate_identity_metric(
+        evaluation_format="lumir_learn2reg_2025",
+        rows=[
+            {"identity_lumir_public_dice": 0.6},
+            {"identity_lumir_public_dice": 0.8},
+        ],
+    )
+
+    assert results["identity_lumir_public_dice_mean"] == pytest.approx(0.7)
+    assert results["identity_lumir_public_dice_std"] == pytest.approx(0.1)
 
 
 def test_landmark_tre_evaluation_requires_landmarks():
@@ -198,7 +213,10 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     registration_cfg = SimpleNamespace(
         metric=SimpleNamespace(name="test_metric"),
         solver=SimpleNamespace(name="test_solver"),
-        visualization=SimpleNamespace(max_samples=1),
+        visualization=SimpleNamespace(
+            max_samples=1,
+            slicer=SimpleNamespace(enabled=False),
+        ),
         evaluation=SimpleNamespace(
             format="landmark_tre",
             skip_missing_annotations=True,
@@ -238,19 +256,22 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         lambda registration_cfg, device, model: _Solver(),
     )
     monkeypatch.setattr(evaluator, "perf_counter", lambda: next(times))
-    monkeypatch.setattr(
-        evaluator,
-        "evaluate_registration",
-        lambda evaluation_format, sample, displacement: {
+    evaluated_displacements = []
+
+    def evaluate_metric(evaluation_format, sample, displacement):
+        _ = evaluation_format, sample
+        evaluated_displacements.append(displacement.clone())
+        return {
             "initial_tre_mean_mm": 4.0,
             "initial_tre_median_mm": 3.0,
-            "tre_mean_mm": 2.0,
+            "tre_mean_mm": 4.0 if torch.count_nonzero(displacement) == 0 else 2.0,
             "tre_median_mm": 1.0,
             "tre_mean_improvement_mm": 2.0,
             "tre_median_improvement_mm": 2.0,
             "n_landmarks": 1,
-        },
-    )
+        }
+
+    monkeypatch.setattr(evaluator, "evaluate_registration", evaluate_metric)
 
     def save_marker(path, *args, **kwargs):
         if path.name == "loss_perf_curve.png":
@@ -295,11 +316,22 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         assert "mean_original_resolution_patch_count" not in metrics
     assert json.loads(
         (registration_dir / "metrics" / "sample_0.json").read_text()
+    )["identity_tre_mean_mm"] == 4.0
+    assert [int(torch.count_nonzero(field)) for field in evaluated_displacements] == [
+        24, 0, 24,
+    ]
+    assert json.loads(
+        (registration_dir / "metrics" / "sample_0.json").read_text()
     )["local_metrics_computed"] is True
     skipped_metrics = json.loads(
         (registration_dir / "metrics" / "sample_1.json").read_text()
     )
     assert skipped_metrics["local_metrics_computed"] is False
+    assert "identity_tre_mean_mm" not in skipped_metrics
+    with (registration_dir / "sample_metrics.csv").open(newline="") as f:
+        csv_rows = list(csv.DictReader(f))
+    assert csv_rows[0]["identity_tre_mean_mm"] == "4.0"
+    assert csv_rows[1]["identity_tre_mean_mm"] == ""
     assert skipped_metrics["missing_evaluation_annotations"] == [
         "reference_landmarks",
         "target_landmarks",
@@ -324,7 +356,10 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
     assert not (registration_dir / "visualizations" / "sample_1").exists()
     assert not (registration_dir / "samples").exists()
     assert results["registration_runtime_mean_seconds"] == 3.5
+    assert results["registration_runtime_std_seconds"] == 1.5
     assert results["registration_runtime_total_seconds"] == 7.0
+    assert results["identity_tre_mean_mm_mean"] == 4.0
+    assert results["identity_tre_mean_mm_std"] == 0.0
     assert "macro_mean_original_resolution_patch_count" not in results
     assert results["num_local_metric_samples"] == 1
     assert results["num_skipped_local_metric_samples"] == 1

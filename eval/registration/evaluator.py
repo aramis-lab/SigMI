@@ -1,12 +1,13 @@
 import logging
-from statistics import median
 from time import perf_counter
 
+import numpy as np
 import torch
 from tqdm import tqdm
 
 from eval.registration.datasets import RegistrationDataset
 from eval.registration.evaluations import (
+    aggregate_identity_metric,
     aggregate_registration_metrics,
     evaluate_registration,
     missing_registration_annotations,
@@ -75,8 +76,9 @@ def _aggregate_runtime(rows):
     registration_runtimes = [row["registration_runtime_seconds"] for row in rows]
     return {
         "num_samples": len(rows),
-        "registration_runtime_mean_seconds": sum(registration_runtimes) / len(rows),
-        "registration_runtime_median_seconds": median(registration_runtimes),
+        "registration_runtime_mean_seconds": float(np.mean(registration_runtimes)),
+        "registration_runtime_std_seconds": float(np.std(registration_runtimes)),
+        "registration_runtime_median_seconds": float(np.median(registration_runtimes)),
         "registration_runtime_total_seconds": sum(registration_runtimes),
     }
 
@@ -268,6 +270,14 @@ def _run_registration_eval(
                 displacement=solution["displacement"],
             )
         )
+        if row["local_metrics_computed"]:
+            curve_metric = registration_curve_metric(registration_cfg.evaluation.format)
+            identity_metrics = evaluate_registration(
+                evaluation_format=registration_cfg.evaluation.format,
+                sample=sample,
+                displacement=torch.zeros_like(solution["displacement"]),
+            )
+            row[f"identity_{curve_metric}"] = identity_metrics[curve_metric]
         rows.append(row)
         if local_dir is not None:
             write_json(local_dir / "metrics" / f"{sample_id}.json", row)
@@ -333,6 +343,12 @@ def _run_registration_eval(
     if len(evaluated_rows) > 0:
         results.update(
             aggregate_registration_metrics(
+                evaluation_format=registration_cfg.evaluation.format,
+                rows=evaluated_rows,
+            )
+        )
+        results.update(
+            aggregate_identity_metric(
                 evaluation_format=registration_cfg.evaluation.format,
                 rows=evaluated_rows,
             )

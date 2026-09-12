@@ -58,6 +58,21 @@ The common path is:
    state, and records history.
 7. The evaluator validates and evaluates the returned displacement.
 
+For each annotated case, the evaluator also runs the same dataset evaluation
+with a zero displacement field and saves its primary score as
+`identity_<metric>` in `metrics/<sample_id>.json` and `sample_metrics.csv`.
+`results.json` reports `identity_<metric>_mean` and
+`identity_<metric>_std` across annotated cases, using population standard
+deviation. This describes the alignment after dataset preparation, before any
+solver deformation. Dataset-specific `initial_*` values remain separate and
+retain their own evaluation definitions. Cases without local annotations have
+neither final nor identity quality scores.
+
+`registration_runtime_seconds` measures each `solver.register(...)` call,
+including device synchronization but excluding dataset loading and both quality
+evaluations. The per-case times are saved beside the metrics; `results.json`
+also reports their mean, population std, median, and total over all cases.
+
 ## Mapping contract
 
 All solver-to-metric image arguments are `GridComposableMapping` instances.

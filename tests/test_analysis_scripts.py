@@ -107,6 +107,7 @@ def test_areg_pools_category_aware_fold_sample_metrics():
                 "local_metrics_computed": [True, True],
                 "registration_runtime_seconds": [1.0, 3.0],
                 "learn2reg_abdomen_mrct_dice": [0.6, 0.8],
+                "identity_learn2reg_abdomen_mrct_dice": [0.4, 0.5],
                 "learn2reg_abdomen_mrct_initial_dice": [0.4, 0.5],
                 "learn2reg_abdomen_mrct_folds_percent": [0.0, 0.2],
             }
@@ -117,6 +118,7 @@ def test_areg_pools_category_aware_fold_sample_metrics():
                 "local_metrics_computed": [True, True],
                 "registration_runtime_seconds": [2.0, 4.0],
                 "learn2reg_abdomen_mrct_dice": [0.7, 0.9],
+                "identity_learn2reg_abdomen_mrct_dice": [0.5, 0.6],
                 "learn2reg_abdomen_mrct_initial_dice": [0.5, 0.6],
                 "learn2reg_abdomen_mrct_folds_percent": [0.1, 0.3],
             }
@@ -157,7 +159,12 @@ def test_areg_pools_category_aware_fold_sample_metrics():
         0.75
     )
     assert aggregate["registration_runtime_mean_seconds"] == 2.5
+    assert aggregate["registration_runtime_std_seconds"] == pytest.approx(1.11803398875)
     assert aggregate["registration_runtime_total_seconds"] == 10.0
+    assert aggregate["identity_learn2reg_abdomen_mrct_dice_mean"] == 0.5
+    assert aggregate["identity_learn2reg_abdomen_mrct_dice_std"] == pytest.approx(
+        0.07071067812
+    )
 
 
 def test_areg_normalizes_pre_data_refactor_registration_schema():

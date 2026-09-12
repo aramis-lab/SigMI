@@ -1,3 +1,5 @@
+import numpy as np
+
 from eval.registration.evaluations import (
     curious2018,
     landmark_tre,
@@ -64,6 +66,17 @@ def aggregate_registration_metrics(evaluation_format, rows):
     )
     _, aggregate, _, _ = _IMPLEMENTATIONS[evaluation_format]
     return aggregate(rows)
+
+
+def aggregate_identity_metric(evaluation_format, rows):
+    """summarize zero-field scores across the evaluated cases.
+    keep this separate from each dataset's native initial metrics."""
+    metric_name = f"identity_{registration_curve_metric(evaluation_format)}"
+    values = [row[metric_name] for row in rows]
+    return {
+        f"{metric_name}_mean": float(np.mean(values)),
+        f"{metric_name}_std": float(np.std(values)),
+    }
 
 
 def missing_registration_annotations(evaluation_format, sample):
