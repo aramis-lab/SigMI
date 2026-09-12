@@ -7,10 +7,10 @@ import pytest
 CONFIG_DIR = Path(__file__).parents[1] / "config"
 SOLVER_SPACE = {
     "adam_grid_spacing": ("int", 1, 2, False),
-    "lambda_weight": ("float", 1.0e-2, 2.0, True),
+    "lambda_weight": ("float", 1.0e-2, 1.0e2, True),
     "grid_spacing": ("int", 2, 6, False),
     "displacement_half_width": ("int", 1, 6, False),
-    "deformation_learning_rate": ("float", 1.0e-2, 1.0e1, True),
+    "deformation_learning_rate": ("float", 1.0e-2, 1.0e2, True),
 }
 PROFILE_CASES = (
     (
