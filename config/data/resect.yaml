@@ -16,7 +16,7 @@ metadata:
 
 registration_integration:
   hpo_objective:
-    metric: curious2018_tre_mean_mm_mean
+    metric: curious2018_tre_mean_mm
     direction: minimize
   use_masks: true
   synthesize_moving_image: false

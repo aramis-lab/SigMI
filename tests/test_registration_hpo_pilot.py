@@ -43,7 +43,7 @@ def test_best_observed_skips_all_candidate_evaluations_and_resumes(tmp_path, mon
 @pytest.mark.parametrize("dataset,metric,direction,masks", [
     ("lumir", "lumir_public_dice_mean", "maximize", False),
     ("abdomen", "learn2reg_abdomen_mrct_dice_mean", "maximize", False),
-    ("resect", "curious2018_tre_mean_mm_mean", "minimize", True),
+    ("resect", "curious2018_tre_mean_mm", "minimize", True),
     ("remind2reg-2025", "remind2reg_2025_tre_mean_mm_mean", "minimize", True),
     ("trusted", "trusted_dice", "maximize", True),
 ])
