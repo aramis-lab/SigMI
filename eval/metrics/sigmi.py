@@ -130,7 +130,10 @@ class SigMIMetric(EncodedMetric):
         assert str(metric_cfg.inference_dtype) in ("float32", "bfloat16"), (
             "sigmi inference_dtype must be float32 or bfloat16"
         )
-        self.model = model.eval()
+        # A late TRUSTED encoder convolution exceeds 2**31 elements. On H100,
+        # native NCDHW took ~28 s per RF17 encode versus ~0.13 s with this layout;
+        # see https://github.com/pytorch/pytorch/issues/155218.
+        self.model = model.eval().to(memory_format=torch.channels_last_3d)
         self.stride = int(metric_cfg.stride)
         self.memory_efficient_stride = int(metric_cfg.memory_efficient_stride)
         self.cost_volume_kind = str(metric_cfg.cost_volume)
@@ -192,6 +195,10 @@ class SigMIMetric(EncodedMetric):
         )
         if any(padding):
             volumes = F.pad(volumes, padding, value=0.0)
+        # A late TRUSTED encoder convolution exceeds 2**31 elements. On H100,
+        # native NCDHW took ~28 s per RF17 encode versus ~0.13 s with this layout;
+        # see https://github.com/pytorch/pytorch/issues/155218.
+        volumes = volumes.to(memory_format=torch.channels_last_3d)
         self.model.to(volumes.device)
         if self.inference_dtype == "bfloat16":
             with torch.autocast(

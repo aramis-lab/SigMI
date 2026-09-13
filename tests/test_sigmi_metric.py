@@ -110,6 +110,23 @@ def test_factory_builds_dense_sigmi_directly_from_the_checkpoint_model():
     assert metric.inference_dtype == "float32"
 
 
+def test_sigmi_encoder_uses_channels_last_3d_layout():
+    model = ConvolutionalSiglipModel()
+    model.encoder = nn.Sequential(model.encoder, nn.Conv3d(2, 2, kernel_size=3))
+    model.receptive_field = 3
+    metric = SigMIMetric(_sigmi_cfg(), model)
+
+    weight = model.encoder[1].weight
+    assert weight.is_contiguous(memory_format=torch.channels_last_3d)
+    assert not weight.is_contiguous()
+    output = metric.encode(torch.rand(1, 1, 7, 9, 11))
+
+    assert model.encoded_inputs[-1].is_contiguous(
+        memory_format=torch.channels_last_3d,
+    )
+    assert output.shape == (1, 2, 5, 7, 9)
+
+
 def test_memory_efficient_loss_uses_its_own_stride():
     torch.manual_seed(23)
     model = DenseSiglipModel(receptive_field=1)
