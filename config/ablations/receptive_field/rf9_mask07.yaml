@@ -1,0 +1,17 @@
+# @package _global_
+defaults:
+  - rf9
+  - _self_
+
+train:
+  datasets:
+    synthetic:
+      data_pipeline:
+        train_aug:
+          masking:
+            prob: 0.7
+    synthetic_us:
+      data_pipeline:
+        train_aug:
+          masking:
+            prob: 0.7

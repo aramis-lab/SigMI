@@ -1,8 +1,11 @@
 # source: SigMI frozen discriminator; training evaluation may supply the live model.
 name: sigmi
-stride: 4
+stride: 1
+memory_efficient_stride: 2
 cost_volume: negative_pmi
 inference_dtype: bfloat16
+
+# checkpoint
 checkpoint_dir: ${eval.target.checkpoint_dir}
 checkpoint_glob: ${eval.target.checkpoint_glob}
 snapshot_dir: ${eval.target.snapshot_dir}

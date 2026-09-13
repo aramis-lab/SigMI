@@ -1,0 +1,9 @@
+# source: pure-synthetic 100k-step receptive-field run, arm 3; final checkpoint.
+defaults:
+  - sigmi
+  - _self_
+
+checkpoint_dir: ${project_root}/outputs_multirun/20260912_005343_rf_pure_synthetic_a100dev/3_20260912_005343_rf_pure_synthetic_a100dev/checkpoints
+checkpoint_glob: last-100000.ckpt
+snapshot_dir: ${project_root}/outputs_multirun/20260912_005343_rf_pure_synthetic_a100dev/code_snapshot
+config_path: ${project_root}/outputs_multirun/20260912_005343_rf_pure_synthetic_a100dev/3_20260912_005343_rf_pure_synthetic_a100dev/.hydra/config.yaml

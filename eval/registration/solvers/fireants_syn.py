@@ -65,7 +65,7 @@ class MappingSyNLoss(nn.Module):
     def __init__(self, metric, fixed_affine, fixed_shape, solver_cfg):
         super().__init__()
         self.metric = metric
-        self.metric.memory_efficient_backward = True
+        self.metric.memory_efficient_backward = bool(solver_cfg.memory_efficient_backward)
         self.fixed_affine = fixed_affine
         self.fixed_shape = fixed_shape
         self.mask_threshold = float(solver_cfg.mask_threshold)

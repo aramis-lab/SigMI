@@ -1,0 +1,9 @@
+# source: not trained yet
+defaults:
+  - sigmi
+  - _self_
+
+checkpoint_dir: TODO
+checkpoint_glob: last-100000.ckpt
+snapshot_dir: TODO
+config_path: TODO

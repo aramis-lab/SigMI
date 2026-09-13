@@ -200,6 +200,11 @@ def test_controlled_deformation_hydra_defaults_are_native_and_lazy():
         "stride",
         "cost_volume",
         "inference_dtype",
+        "memory_efficient_stride",
+        "checkpoint_dir",
+        "checkpoint_glob",
+        "snapshot_dir",
+        "config_path",
     }
     assert controlled_cfg.deformations.translation.offsets_voxels == [
         0,

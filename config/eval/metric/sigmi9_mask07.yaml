@@ -1,0 +1,9 @@
+# source: pure-synthetic mixed-spacing RF9 run, masking p=0.7; expected 100k-step checkpoint.
+defaults:
+  - sigmi
+  - _self_
+
+checkpoint_dir: ${project_root}/outputs_multirun/20260913_143412_rf9_mask07_pure_synthetic_h100dev/0_20260913_143412_rf9_mask07_pure_synthetic_h100dev/checkpoints
+checkpoint_glob: last-100000.ckpt
+snapshot_dir: ${project_root}/outputs_multirun/20260913_143412_rf9_mask07_pure_synthetic_h100dev/code_snapshot
+config_path: ${project_root}/outputs_multirun/20260913_143412_rf9_mask07_pure_synthetic_h100dev/0_20260913_143412_rf9_mask07_pure_synthetic_h100dev/.hydra/config.yaml

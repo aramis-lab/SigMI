@@ -28,12 +28,22 @@ def test_standalone_and_training_validation_use_the_dense_sigmi_metric():
         "stride": 1,
         "cost_volume": "negative_pmi",
         "inference_dtype": "bfloat16",
+        "memory_efficient_stride": 2,
+        "checkpoint_dir": "${eval.target.checkpoint_dir}",
+        "checkpoint_glob": "${eval.target.checkpoint_glob}",
+        "snapshot_dir": "${eval.target.snapshot_dir}",
+        "config_path": "${eval.target.hydra_run_dir}/.hydra/config.yaml",
     }
     assert OmegaConf.to_container(training_registration_cfg.metric) == {
         "name": "sigmi",
         "stride": 1,
         "cost_volume": "negative_pmi",
         "inference_dtype": "bfloat16",
+        "memory_efficient_stride": 2,
+        "checkpoint_dir": "${eval.target.checkpoint_dir}",
+        "checkpoint_glob": "${eval.target.checkpoint_glob}",
+        "snapshot_dir": "${eval.target.snapshot_dir}",
+        "config_path": "${eval.target.hydra_run_dir}/.hydra/config.yaml",
     }
 
 

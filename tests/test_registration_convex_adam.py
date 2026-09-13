@@ -87,6 +87,7 @@ def _sigmi_cfg(stride=1):
             "stride": stride,
             "cost_volume": "negative_pmi",
             "inference_dtype": "float32",
+            "memory_efficient_stride": 2,
         }
     )
 

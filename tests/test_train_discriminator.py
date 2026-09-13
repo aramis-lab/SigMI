@@ -332,6 +332,11 @@ def test_default_config_resolves_validation_sampling_and_schedule():
         "stride",
         "cost_volume",
         "inference_dtype",
+        "memory_efficient_stride",
+        "checkpoint_dir",
+        "checkpoint_glob",
+        "snapshot_dir",
+        "config_path",
     }
     assert registration_cfg.metric.stride == 1
     assert registration_cfg.solver.name == "multires_svf"

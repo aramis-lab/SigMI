@@ -73,7 +73,7 @@ class _SequentialImageGradients(torch.autograd.Function):
         fixed_mask = mapping_values_and_mask(fixed)[1]
         moving_mask = mapping_values_and_mask(moving)[1]
         fixed_input = mapping_from_values(fixed_values.detach(), fixed, fixed_mask)
-        fixed_features = metric._encode_mapping(fixed_input, metric.stride)[0]
+        fixed_features = metric._encode_mapping(fixed_input, metric.memory_efficient_stride)[0]
         feature_values, feature_mask = mapping_values_and_mask(fixed_features)
         with torch.enable_grad():
             fixed_feature_leaf = feature_values.detach().requires_grad_()
@@ -82,7 +82,7 @@ class _SequentialImageGradients(torch.autograd.Function):
             )
             moving_leaf = moving_values.detach().requires_grad_()
             moving_input = mapping_from_values(moving_leaf, moving, moving_mask)
-            moving_features = metric._encode_mapping(moving_input, metric.stride)[0]
+            moving_features = metric._encode_mapping(moving_input, metric.memory_efficient_stride)[0]
             loss = metric._feature_loss(fixed_features, moving_features)
         ctx.metric = metric
         ctx.save_for_backward(
@@ -101,7 +101,7 @@ class _SequentialImageGradients(torch.autograd.Function):
         # Keep this tensor-only: mapping samplers use main-thread-local state.
         with torch.enable_grad():
             fixed_leaf = fixed_values.detach().requires_grad_()
-            features = ctx.metric._encode_values(fixed_leaf, ctx.metric.stride)
+            features = ctx.metric._encode_values(fixed_leaf, ctx.metric.memory_efficient_stride)
             features = features * feature_mask.to(features.dtype)
             fixed_gradient = torch.autograd.grad(
                 features, fixed_leaf, grad_outputs=feature_gradient,
@@ -120,6 +120,9 @@ class SigMIMetric(EncodedMetric):
         if model is None:
             model = _load_checkpoint(metric_cfg)
         assert int(metric_cfg.stride) >= 1, "sigmi stride must be positive"
+        assert int(metric_cfg.memory_efficient_stride) >= 1, (
+            "sigmi memory-efficient stride must be positive"
+        )
         assert str(metric_cfg.cost_volume) in (
             "negative_pmi",
             "negative_softmax_pmi",
@@ -129,6 +132,7 @@ class SigMIMetric(EncodedMetric):
         )
         self.model = model.eval()
         self.stride = int(metric_cfg.stride)
+        self.memory_efficient_stride = int(metric_cfg.memory_efficient_stride)
         self.cost_volume_kind = str(metric_cfg.cost_volume)
         self.inference_dtype = str(metric_cfg.inference_dtype)
         self.fixed_cache = {}

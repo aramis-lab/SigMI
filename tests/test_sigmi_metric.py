@@ -69,6 +69,7 @@ def _sigmi_cfg(
     stride=1,
     cost_volume="negative_pmi",
     inference_dtype="float32",
+    memory_efficient_stride=2,
 ):
     return OmegaConf.create(
         {
@@ -76,6 +77,7 @@ def _sigmi_cfg(
             "stride": stride,
             "cost_volume": cost_volume,
             "inference_dtype": inference_dtype,
+            "memory_efficient_stride": memory_efficient_stride,
         }
     )
 
@@ -106,6 +108,40 @@ def test_factory_builds_dense_sigmi_directly_from_the_checkpoint_model():
     assert metric.stride == 4
     assert metric.cost_volume_kind == "negative_pmi"
     assert metric.inference_dtype == "float32"
+
+
+def test_memory_efficient_loss_uses_its_own_stride():
+    torch.manual_seed(23)
+    model = DenseSiglipModel(receptive_field=1)
+    fixed = torch.rand(1, 1, 7, 9, 11)
+    moving = torch.rand_like(fixed)
+    mask = torch.ones_like(fixed, dtype=torch.bool)
+
+    def evaluate(stride, memory_efficient):
+        metric = SigMIMetric(_sigmi_cfg(
+            stride=stride, memory_efficient_stride=2,
+        ), model)
+        metric.memory_efficient_backward = memory_efficient
+        inputs = [fixed.clone().requires_grad_(), moving.clone().requires_grad_()]
+        start = len(model.encoded_strides)
+        loss = metric.loss(_mapping(inputs[0], mask), _mapping(inputs[1], mask))
+        gradients = torch.autograd.grad(loss, inputs)
+        return loss.detach(), gradients, model.encoded_strides[start:]
+
+    _, _, normal_strides = evaluate(stride=1, memory_efficient=False)
+    direct_loss, direct_gradients, direct_strides = evaluate(
+        stride=2, memory_efficient=False,
+    )
+    efficient_loss, efficient_gradients, efficient_strides = evaluate(
+        stride=1, memory_efficient=True,
+    )
+
+    assert normal_strides == [1, 1]
+    assert direct_strides == [2, 2]
+    assert efficient_strides == [2, 2, 2]
+    torch.testing.assert_close(efficient_loss, direct_loss, rtol=0, atol=0)
+    for efficient, direct in zip(efficient_gradients, direct_gradients):
+        torch.testing.assert_close(efficient, direct, rtol=0, atol=0)
 
 
 def test_factory_builds_sigmi_as_an_encoded_metric():

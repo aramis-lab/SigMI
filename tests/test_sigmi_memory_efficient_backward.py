@@ -50,6 +50,7 @@ def test_sequential_backward_preserves_both_image_gradients(
                 "stride": stride,
                 "cost_volume": "negative_pmi",
                 "inference_dtype": inference_dtype,
+                "memory_efficient_stride": stride,
             }),
             model,
         )
@@ -96,7 +97,8 @@ def test_memory_efficient_flag_is_noop_for_ssd():
         torch.testing.assert_close(direct, efficient, rtol=0, atol=0)
 
 
-def test_syn_wrapper_enables_memory_efficient_backward():
+@pytest.mark.parametrize("enabled", [False, True])
+def test_syn_wrapper_selects_memory_efficient_backward(enabled):
     metric = SSDMetric(OmegaConf.create({
         "channel_mode": "first",
         "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
@@ -109,7 +111,8 @@ def test_syn_wrapper_enables_memory_efficient_backward():
         OmegaConf.create({
             "mask_threshold": 0.999,
             "symmetrize_asymmetric_metrics": False,
+            "memory_efficient_backward": enabled,
         }),
     )
     assert wrapper.metric is metric
-    assert metric.memory_efficient_backward is True
+    assert metric.memory_efficient_backward is enabled
