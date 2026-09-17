@@ -1,16 +1,18 @@
-# source: neel-dey/anatomix released Abdomen ConvexAdam recipe (anatomix_registration_convexadam.ipynb and instance_optimization.py); standard non-accumulating convex update fixes the upstream accumulation bug; null lambda and learning rate must be tuned separately for each metric.
+# source: Siebert et al., "ConvexAdam: Self-Configuring Dual-Optimization-Based 3D Multitask Medical Image Registration" (IEEE TMI 2025), Table I AbdomenMRCT row; multimodallearning/convexAdam self_configuring/infer_convexadam.py.
+# feature policy: solver and metric settings are separate locally. This profile does not reproduce the paper's semantic nnU-Net features or override the selected metric; the MIND arm therefore inherits config/eval/metric/mindssc.yaml unchanged. The paper reports lambda=1.6 and learning_rate=1.0, but these two fields remain null here because the established local protocol selects both by HPO for each metric.
+# remaining code deviations: the paper uses Gaussian deformation smoothing with sigma=1.0, approximated here by two 3x3 average-pooling passes (effective sigma about 1.15); upstream floors pooling lattices by integer division, whereas the local wrapper pads symmetrically to a shared solver/metric lattice multiple; the wrapper also performs mapping-aware resampling, validity-mask handling, and NIfTI-affine displacement conversion.
 name: convex_adam
 use_masks: ${..data.registration_integration.use_masks}
 convex_stage_metric: null
 lambda_weight: null
-grid_spacing: 2
-displacement_half_width: 1
-n_iterations: 80
+grid_spacing: 5
+displacement_half_width: 6
+n_iterations: 60
 final_smoothing: 0
 final_smoothing_passes: 3
-adam_grid_spacing: 2
+adam_grid_spacing: 3
 adam_smoothing_kernel: 3
-adam_smoothing_passes: 3
+adam_smoothing_passes: 2
 learning_rate: null
 adam_betas: [0.9, 0.999]
 adam_epsilon: 1.0e-8
