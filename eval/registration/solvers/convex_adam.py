@@ -249,6 +249,238 @@ def _maybe_smooth_displacement(displacement, kernel_size, n_passes):
     return displacement
 
 
+def _least_trimmed_affine(
+    fixed_points,
+    moving_points,
+    n_iterations,
+    trim_fraction,
+):
+    """fit a robust fixed-to-moving affine transform in normalized space."""
+    assert fixed_points.ndim == 2 and fixed_points.shape[1] == 3
+    assert moving_points.shape == fixed_points.shape
+    assert len(fixed_points) >= 4
+    assert n_iterations > 0
+    assert 0 < trim_fraction <= 1
+    retained_count = max(4, int(len(fixed_points) * trim_fraction))
+    fixed_homogeneous = torch.cat(
+        (fixed_points, torch.ones_like(fixed_points[:, :1])),
+        dim=1,
+    ).float()
+    moving_points_float = moving_points.float()
+    retained = torch.arange(len(fixed_points), device=fixed_points.device)
+    solution = None
+    for _ in range(n_iterations):
+        solution = torch.linalg.lstsq(
+            fixed_homogeneous[retained],
+            moving_points_float[retained],
+        ).solution
+        residual = torch.linalg.vector_norm(
+            moving_points_float - fixed_homogeneous @ solution,
+            dim=1,
+        )
+        retained = torch.topk(
+            residual,
+            retained_count,
+            largest=False,
+        ).indices
+    assert solution is not None
+    return solution.t().to(fixed_points.dtype)
+
+
+def _find_rigid_3d(fixed_points, moving_points):
+    """copy the ReMIND2Reg baseline's fixed-to-moving rigid estimator."""
+    fixed_mean = fixed_points[:, :3].mean(0)
+    moving_mean = moving_points[:, :3].mean(0)
+    u, _, v = torch.svd(
+        torch.matmul(
+            (fixed_points[:, :3] - fixed_mean).t(),
+            moving_points[:, :3] - moving_mean,
+        )
+    )
+    reflection = torch.eye(v.shape[0], device=fixed_points.device)
+    reflection[-1, -1] = torch.det(torch.matmul(v, u.t()))
+    rotation = torch.matmul(torch.matmul(v, reflection), u.t())
+    translation = moving_mean - torch.matmul(rotation, fixed_mean)
+    transform = torch.eye(4, device=fixed_points.device)
+    transform[:3, :3] = rotation
+    transform[:3, 3] = translation
+    return transform
+
+
+def _least_trimmed_rigid(fixed_points, moving_points, n_iterations):
+    """copy ReMIND2Reg's iterative half-trimmed rigid field fit."""
+    assert fixed_points.ndim == 2 and fixed_points.shape[1] == 4
+    assert moving_points.shape == fixed_points.shape
+    assert n_iterations > 0
+    retained = torch.arange(fixed_points.shape[0], device=fixed_points.device)
+    for _ in range(n_iterations):
+        transform = _find_rigid_3d(
+            fixed_points[retained],
+            moving_points[retained],
+        ).t()
+        residual = torch.sqrt(
+            torch.sum(
+                torch.pow(moving_points - torch.mm(fixed_points, transform), 2),
+                1,
+            )
+        )
+        _, retained = torch.topk(
+            residual,
+            fixed_points.shape[0] // 2,
+            largest=False,
+        )
+    return transform.t()
+
+
+def _affine_displacement(sample, displacement, affine_cfg):
+    """fit the ReMIND2Reg baseline's robust field transform as affine."""
+    # Source copied from ReubenDo/ReMIND2Reg@f1974de, run_convexadam.py:
+    # https://github.com/ReubenDo/ReMIND2Reg/blob/f1974de9cb7fd9cb277d06aaa792dbff4b2d1e6b/convexAdam/run_convexadam.py
+    # The vendored byte-identical source is
+    # eval/registration/remind2reg_2025_upstream/run_convexadam.py. Only the
+    # fitted transform class changes from rigid to affine; non-ReMIND datasets
+    # without an explicit fixed mask use the baseline's fixed-image > 0 mask.
+    assert displacement.ndim == 4 and displacement.shape[0] == 3
+    spatial_shape = tuple(int(value) for value in displacement.shape[1:])
+    assert tuple(sample["fixed"].shape[2:]) == spatial_shape
+    fixed_mask = sample["fixed_mask"]
+    if fixed_mask is None:
+        fixed_mask = sample["fixed"] > 0
+    fixed_mask = fixed_mask.to(device=displacement.device)
+    assert fixed_mask.shape == (1, 1, *spatial_shape)
+    grid_spacing = int(affine_cfg.grid_spacing)
+    pooled_mask = F.avg_pool3d(
+        fixed_mask.float(),
+        grid_spacing,
+        stride=grid_spacing,
+    ) > float(affine_cfg.mask_threshold)
+    pooled_shape = tuple(int(value) for value in pooled_mask.shape[2:])
+    identity_matrix = torch.eye(
+        3,
+        4,
+        device=displacement.device,
+        dtype=displacement.dtype,
+    ).unsqueeze(0)
+    identity = F.affine_grid(
+        identity_matrix,
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    scale = displacement.new_tensor(
+        [(value - 1) / 2 for value in spatial_shape]
+    ).view(1, 1, 1, 1, 3)
+    normalized_displacement = (
+        displacement.unsqueeze(0).permute(0, 2, 3, 4, 1) / scale
+    ).flip(-1)
+    deformed = identity + normalized_displacement
+    sampled_grid = F.affine_grid(
+        identity_matrix,
+        (1, 1, *pooled_shape),
+        align_corners=False,
+    ).reshape(-1, 3)[pooled_mask.reshape(-1)]
+    assert len(sampled_grid) >= 4, (
+        "robust affine fit requires at least four valid sampled points"
+    )
+    fixed_points = F.grid_sample(
+        identity.permute(0, 4, 1, 2, 3),
+        sampled_grid.reshape(1, -1, 1, 1, 3),
+        align_corners=False,
+    ).reshape(3, -1).t()
+    moving_points = F.grid_sample(
+        deformed.permute(0, 4, 1, 2, 3),
+        sampled_grid.reshape(1, -1, 1, 1, 3),
+        align_corners=False,
+    ).reshape(3, -1).t()
+    affine = _least_trimmed_affine(
+        fixed_points=fixed_points,
+        moving_points=moving_points,
+        n_iterations=int(affine_cfg.n_iterations),
+        trim_fraction=float(affine_cfg.trim_fraction),
+    )
+    affine_grid = F.affine_grid(
+        affine.unsqueeze(0),
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    return (
+        (affine_grid - identity).flip(-1) * scale
+    ).permute(0, 4, 1, 2, 3)[0].contiguous()
+
+
+def _rigid_displacement(sample, displacement, rigid_cfg):
+    """run the original ReMIND2Reg robust rigid fit on the final field."""
+    # Source copied from ReubenDo/ReMIND2Reg@f1974de, run_convexadam.py:
+    # https://github.com/ReubenDo/ReMIND2Reg/blob/f1974de9cb7fd9cb277d06aaa792dbff4b2d1e6b/convexAdam/run_convexadam.py
+    # The estimator, 15-round half trimming, field sampling, fixed-mask
+    # threshold, and align_corners=False convention match the source method.
+    assert displacement.ndim == 4 and displacement.shape[0] == 3
+    spatial_shape = tuple(int(value) for value in displacement.shape[1:])
+    assert tuple(sample["fixed"].shape[2:]) == spatial_shape
+    fixed_mask = (sample["fixed"] > 0).to(device=displacement.device)
+    assert fixed_mask.shape == (1, 1, *spatial_shape)
+    grid_spacing = int(rigid_cfg.grid_spacing)
+    pooled_mask = F.avg_pool3d(
+        fixed_mask.float(),
+        grid_spacing,
+        stride=grid_spacing,
+    ) > float(rigid_cfg.mask_threshold)
+    pooled_shape = tuple(int(value) for value in pooled_mask.shape[2:])
+    identity_matrix = torch.eye(
+        3,
+        4,
+        device=displacement.device,
+        dtype=displacement.dtype,
+    ).unsqueeze(0)
+    identity = F.affine_grid(
+        identity_matrix,
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    scale = displacement.new_tensor(
+        [(value - 1) / 2 for value in spatial_shape]
+    ).view(1, 1, 1, 1, 3)
+    normalized_displacement = (
+        displacement.unsqueeze(0).permute(0, 2, 3, 4, 1) / scale
+    ).flip(-1)
+    deformed = identity + normalized_displacement
+    sampled_grid = F.affine_grid(
+        identity_matrix,
+        (1, 1, *pooled_shape),
+        align_corners=False,
+    ).reshape(-1, 3)[pooled_mask.reshape(-1)]
+    fixed_points = F.grid_sample(
+        identity.permute(0, 4, 1, 2, 3),
+        sampled_grid.reshape(1, -1, 1, 1, 3),
+        align_corners=False,
+    ).reshape(3, -1).t()
+    moving_points = F.grid_sample(
+        deformed.permute(0, 4, 1, 2, 3),
+        sampled_grid.reshape(1, -1, 1, 1, 3),
+        align_corners=False,
+    ).reshape(3, -1).t()
+    fixed_points = torch.cat(
+        (fixed_points, torch.ones_like(fixed_points[:, :1])),
+        dim=1,
+    )
+    moving_points = torch.cat(
+        (moving_points, torch.ones_like(moving_points[:, :1])),
+        dim=1,
+    )
+    rigid = _least_trimmed_rigid(
+        fixed_points=fixed_points,
+        moving_points=moving_points,
+        n_iterations=int(rigid_cfg.n_iterations),
+    )
+    rigid_grid = F.affine_grid(
+        rigid[:3].unsqueeze(0),
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    return (
+        (rigid_grid - identity).flip(-1) * scale
+    ).permute(0, 4, 1, 2, 3)[0].contiguous()
+
+
 def _diffusion_regularizer(displacement, weight):
     return float(weight) * (
         (displacement[0, :, 1:, :] - displacement[0, :, :-1, :]).square().mean()
@@ -276,6 +508,34 @@ def _warp_with_displacement(image, displacement):
     )
 
 
+def _warp_with_evaluator_displacement(image, displacement):
+    """warp an original-grid image with a fixed-to-moving voxel field."""
+    assert image.ndim == 5 and image.shape[:2] == (1, 1)
+    assert displacement.ndim == 4 and displacement.shape[0] == 3
+    fixed_shape = tuple(int(value) for value in displacement.shape[1:])
+    moving_shape = tuple(int(value) for value in image.shape[2:])
+    voxel_axes = [
+        torch.arange(size, device=displacement.device, dtype=displacement.dtype)
+        for size in fixed_shape
+    ]
+    fixed_voxels = torch.stack(
+        torch.meshgrid(*voxel_axes, indexing="ij"),
+        dim=-1,
+    )
+    moving_voxels = fixed_voxels + displacement.permute(1, 2, 3, 0)
+    half_fov = displacement.new_tensor(
+        [(value - 1) / 2 for value in moving_shape]
+    )
+    assert torch.all(half_fov > 0)
+    sampling_grid = (moving_voxels / half_fov - 1).flip(-1)
+    return F.grid_sample(
+        image.to(device=displacement.device, dtype=displacement.dtype),
+        sampling_grid.unsqueeze(0),
+        align_corners=True,
+        mode="bilinear",
+    )
+
+
 def _warp_mapping(image, displacement, use_mask):
     """warp one mapping's values and mask on its current tensor grid."""
     values, mask = mapping_values_and_mask(image)
@@ -297,6 +557,7 @@ class ConvexAdamSolver(RegistrationSolver):
         self.convex_stage_metric = convex_stage_metric
 
     def register(self, metric, sample, sample_dir):
+        output_sample = sample
         solver_cfg = self.registration_cfg.solver
         use_masks = bool(self.registration_cfg.solver.use_masks)
         fixed_nifti_affine = sample["fixed_nifti_affine"]
@@ -308,6 +569,16 @@ class ConvexAdamSolver(RegistrationSolver):
                 if self.convex_stage_metric is None
                 else int(self.convex_stage_metric.preprocess_spatial_multiple)
             ),
+        )
+        affine_fit_enabled = bool(solver_cfg.affine_fit.enabled)
+        rigid_fit_enabled = bool(solver_cfg.rigid_fit.enabled)
+        assert not (affine_fit_enabled and rigid_fit_enabled), (
+            "affine_fit and rigid_fit are mutually exclusive"
+        )
+        post_fit_stage = (
+            "affine_fit"
+            if affine_fit_enabled
+            else "rigid_fit" if rigid_fit_enabled else None
         )
         sample, padding = _pad_registration_sample(
             sample,
@@ -436,7 +707,9 @@ class ConvexAdamSolver(RegistrationSolver):
                 "loss": float(initial_loss),
             }
         )
-        if sample_dir is not None and int(solver_cfg.n_iterations) > 0:
+        if sample_dir is not None and (
+            int(solver_cfg.n_iterations) > 0 or post_fit_stage is not None
+        ):
             debug_warped.append(
                 {
                     "step": 0,
@@ -578,9 +851,14 @@ class ConvexAdamSolver(RegistrationSolver):
         history.append(
             {
                 "step": len(history),
-                "stage": "adam" if n_iterations > 0 else "convex",
-                "stage_step": n_iterations,
+                "stage": (
+                    post_fit_stage
+                    if post_fit_stage is not None
+                    else "adam" if n_iterations > 0 else "convex"
+                ),
+                "stage_step": 0 if post_fit_stage is not None else n_iterations,
                 "loss": float(final_loss.cpu()),
+                "loss_before_postprocess": post_fit_stage is not None,
             }
         )
         warped_output = _crop_spatial(
@@ -588,25 +866,37 @@ class ConvexAdamSolver(RegistrationSolver):
             padding,
         )
         displacement = _crop_spatial(displacement, padding)
-        if sample_dir is not None:
-            debug_warped.append(
-                {
-                    "step": history[-1]["step"],
-                    "warped_moving": warped_output.detach().cpu(),
-                    "displacement": _evaluator_displacement(
-                        displacement,
-                        ((0, 0), (0, 0), (0, 0)),
-                        fixed_nifti_affine,
-                        moving_nifti_affine,
-                    ),
-                }
-            )
         displacement_xyz = _evaluator_displacement(
             displacement,
             ((0, 0), (0, 0), (0, 0)),
             fixed_nifti_affine,
             moving_nifti_affine,
         )
+        if affine_fit_enabled:
+            displacement_xyz = _affine_displacement(
+                sample=output_sample,
+                displacement=displacement_xyz,
+                affine_cfg=solver_cfg.affine_fit,
+            )
+        elif rigid_fit_enabled:
+            displacement_xyz = _rigid_displacement(
+                sample=output_sample,
+                displacement=displacement_xyz,
+                rigid_cfg=solver_cfg.rigid_fit,
+            )
+        if post_fit_stage is not None:
+            warped_output = _warp_with_evaluator_displacement(
+                image=output_sample["moving"],
+                displacement=displacement_xyz,
+            )
+        if sample_dir is not None:
+            debug_warped.append(
+                {
+                    "step": history[-1]["step"],
+                    "warped_moving": warped_output.detach().cpu(),
+                    "displacement": displacement_xyz,
+                }
+            )
         return {
             "affine": sample["initial_affine"].clone(),
             "displacement": displacement_xyz,

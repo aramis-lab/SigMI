@@ -1,14 +1,26 @@
 # source: Siebert et al., "ConvexAdam: Self-Configuring Dual-Optimization-Based 3D Multitask Medical Image Registration" (IEEE TMI 2025), Table I CuRIOUS row; multimodallearning/convexAdam self_configuring/adam_run_paired_mind_shiftSpline.py and infer_convexadam.py.
-# remaining code deviations: the paper does not report displacement_half_width, so 6 is the local seeded-candidate choice; its fourth-order Kovesi shift-spline with sigma=2.2 is approximated by seven 3x3 average-pooling passes (effective sigma about 2.16); upstream floors pooling lattices by integer division, whereas the local wrapper pads to a shared multiple; final_smoothing=3 with one pass follows the reported iters_smooth=1, although the released inference loop appears to apply zero passes for that value.
+# active deviations: the paper does not report displacement_half_width, so 6 is the local seeded-candidate choice; upstream floors pooling lattices by integer division, whereas the local wrapper pads to a shared multiple. Adam refinement and final smoothing are disabled. The affine post-field fit is selected by the local matched sanity check because it retained the best TRUSTED Dice; the original rigid alternative reduced TRE slightly but lowered Dice.
+# post-output fit source: ReubenDo/ReMIND2Reg@f1974de9cb7fd9cb277d06aaa792dbff4b2d1e6b, convexAdam/run_convexadam.py. The copied 15-round half-trimmed field fit is generalized from the source rigid estimator to affine least squares
 name: convex_adam
 use_masks: ${..data.registration_integration.use_masks}
 convex_stage_metric: null
 lambda_weight: 1.0
 grid_spacing: 5
 displacement_half_width: 6
-n_iterations: 60
-final_smoothing: 3
+n_iterations: 0
+final_smoothing: 0
 final_smoothing_passes: 1
+affine_fit:
+  enabled: true
+  grid_spacing: 6
+  mask_threshold: 0.5
+  n_iterations: 15
+  trim_fraction: 0.5
+rigid_fit:
+  enabled: false
+  grid_spacing: 6
+  mask_threshold: 0.5
+  n_iterations: 15
 adam_grid_spacing: 3
 adam_smoothing_kernel: 3
 adam_smoothing_passes: 7

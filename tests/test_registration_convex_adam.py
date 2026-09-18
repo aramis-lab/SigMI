@@ -38,13 +38,17 @@ from eval.metrics.mindssc import MINDSSCMetric
 from eval.metrics.ssd import SSDMetric
 from eval.registration.solvers.convex_adam import (
     ConvexAdamSolver,
+    _affine_displacement,
     _cost_volume,
     _evaluator_displacement,
     _mask_convex_cost_volume,
     _pad_registration_sample,
     _upstream_displacement_candidates,
     _initial_displacement,
+    _least_trimmed_affine,
+    _least_trimmed_rigid,
     _padding_to_multiple,
+    _rigid_displacement,
 )
 import eval.registration.solvers.convex_adam as convex_adam_module
 
@@ -127,6 +131,19 @@ def _solver_registration_cfg(n_iterations=2):
                 "n_iterations": n_iterations,
                 "final_smoothing": 0,
                 "final_smoothing_passes": 3,
+                "affine_fit": {
+                    "enabled": False,
+                    "grid_spacing": 2,
+                    "mask_threshold": 0.5,
+                    "n_iterations": 15,
+                    "trim_fraction": 0.5,
+                },
+                "rigid_fit": {
+                    "enabled": False,
+                    "grid_spacing": 2,
+                    "mask_threshold": 0.5,
+                    "n_iterations": 15,
+                },
                 "adam_grid_spacing": 2,
                 "adam_smoothing_kernel": 3,
                 "adam_smoothing_passes": 3,
@@ -140,6 +157,172 @@ def _solver_registration_cfg(n_iterations=2):
             },
             "visualization": {},
         }
+    )
+
+
+def test_least_trimmed_affine_rejects_outliers():
+    generator = torch.Generator().manual_seed(91)
+    fixed_points = torch.rand((100, 3), generator=generator) * 2 - 1
+    expected_affine = torch.tensor(
+        [
+            [1.05, 0.08, -0.03, 0.12],
+            [-0.04, 0.93, 0.06, -0.07],
+            [0.02, -0.05, 1.08, 0.04],
+        ]
+    )
+    fixed_homogeneous = torch.cat(
+        (fixed_points, torch.ones((len(fixed_points), 1))),
+        dim=1,
+    )
+    moving_points = fixed_homogeneous @ expected_affine.t()
+    moving_points[:25] = torch.rand((25, 3), generator=generator) * 8 - 4
+
+    fitted_affine = _least_trimmed_affine(
+        fixed_points=fixed_points,
+        moving_points=moving_points,
+        n_iterations=15,
+        trim_fraction=0.5,
+    )
+
+    torch.testing.assert_close(fitted_affine, expected_affine, atol=1e-5, rtol=1e-5)
+
+
+def test_affine_displacement_copies_remind_post_field_fit_with_affine():
+    spatial_shape = (12, 12, 12)
+    identity_matrix = torch.eye(3, 4).unsqueeze(0)
+    expected_affine = torch.tensor(
+        [
+            [1.03, 0.04, -0.02, 0.08],
+            [-0.03, 0.96, 0.05, -0.06],
+            [0.01, -0.04, 1.02, 0.03],
+        ]
+    ).unsqueeze(0)
+    identity = F.affine_grid(
+        identity_matrix,
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    deformed = F.affine_grid(
+        expected_affine,
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    scale = torch.tensor(
+        [(value - 1) / 2 for value in spatial_shape]
+    ).view(1, 1, 1, 1, 3)
+    expected_displacement = (
+        (deformed - identity).flip(-1) * scale
+    ).permute(0, 4, 1, 2, 3)
+    displacement = expected_displacement[0]
+    affine_cfg = OmegaConf.create(
+        {
+            "grid_spacing": 2,
+            "mask_threshold": 0.5,
+            "n_iterations": 15,
+            "trim_fraction": 0.5,
+        }
+    )
+
+    fitted_displacement = _affine_displacement(
+        sample={
+            "fixed": torch.ones((1, 1, *spatial_shape)),
+            "fixed_mask": None,
+        },
+        displacement=displacement,
+        affine_cfg=affine_cfg,
+    )
+
+    torch.testing.assert_close(
+        fitted_displacement,
+        expected_displacement[0],
+        atol=1e-4,
+        rtol=1e-4,
+    )
+
+
+def test_least_trimmed_rigid_rejects_outliers():
+    generator = torch.Generator().manual_seed(93)
+    fixed_points = torch.rand((100, 3), generator=generator) * 2 - 1
+    angle = torch.tensor(0.2)
+    cosine = float(torch.cos(angle))
+    sine = float(torch.sin(angle))
+    expected_rigid = torch.tensor(
+        [
+            [cosine, -sine, 0.0, 0.12],
+            [sine, cosine, 0.0, -0.07],
+            [0.0, 0.0, 1.0, 0.04],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+    )
+    fixed_homogeneous = torch.cat(
+        (fixed_points, torch.ones((len(fixed_points), 1))),
+        dim=1,
+    )
+    moving_homogeneous = fixed_homogeneous @ expected_rigid.t()
+    moving_homogeneous[:25, :3] = (
+        torch.rand((25, 3), generator=generator) * 8 - 4
+    )
+
+    fitted_rigid = _least_trimmed_rigid(
+        fixed_points=fixed_homogeneous,
+        moving_points=moving_homogeneous,
+        n_iterations=15,
+    )
+
+    torch.testing.assert_close(fitted_rigid, expected_rigid, atol=1e-5, rtol=1e-5)
+
+
+def test_rigid_displacement_copies_original_remind_post_field_fit():
+    spatial_shape = (12, 12, 12)
+    identity_matrix = torch.eye(3, 4).unsqueeze(0)
+    angle = torch.tensor(0.15)
+    cosine = float(torch.cos(angle))
+    sine = float(torch.sin(angle))
+    expected_rigid = torch.tensor(
+        [
+            [cosine, -sine, 0.0, 0.08],
+            [sine, cosine, 0.0, -0.06],
+            [0.0, 0.0, 1.0, 0.03],
+        ]
+    ).unsqueeze(0)
+    identity = F.affine_grid(
+        identity_matrix,
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    deformed = F.affine_grid(
+        expected_rigid,
+        (1, 1, *spatial_shape),
+        align_corners=False,
+    )
+    scale = torch.tensor(
+        [(value - 1) / 2 for value in spatial_shape]
+    ).view(1, 1, 1, 1, 3)
+    displacement = (
+        (deformed - identity).flip(-1) * scale
+    ).permute(0, 4, 1, 2, 3)[0]
+    rigid_cfg = OmegaConf.create(
+        {
+            "grid_spacing": 2,
+            "mask_threshold": 0.5,
+            "n_iterations": 15,
+        }
+    )
+
+    fitted_displacement = _rigid_displacement(
+        sample={
+            "fixed": torch.ones((1, 1, *spatial_shape)),
+            "fixed_mask": None,
+        },
+        displacement=displacement,
+        rigid_cfg=rigid_cfg,
+    )
+
+    torch.testing.assert_close(
+        fitted_displacement,
+        displacement,
+        atol=1e-4,
+        rtol=1e-4,
     )
 
 
@@ -163,6 +346,73 @@ def test_convex_adam_dumps_coupled_convex_and_final_states(tmp_path, visualize):
     assert solution["history"][0]["stage"] == "convex"
     assert solution["history"][-1]["stage"] == "adam"
     assert solution["history"][-1]["stage_step"] == 1
+
+
+def test_convex_adam_runs_affine_fit_after_convex_without_adam(tmp_path):
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(92))
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    registration_cfg = _solver_registration_cfg(n_iterations=0)
+    registration_cfg.solver.affine_fit.enabled = True
+
+    solution = ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+    ).register(
+        metric=CountingMetric(),
+        sample=_sample(fixed, moving),
+        sample_dir=tmp_path,
+    )
+
+    assert [row["step"] for row in solution["debug_warped"]] == [0, 1]
+    assert solution["history"][0]["stage"] == "convex"
+    assert solution["history"][-1]["stage"] == "affine_fit"
+    assert solution["history"][-1]["stage_step"] == 0
+    assert torch.isfinite(solution["displacement"]).all()
+
+
+def test_convex_adam_runs_rigid_fit_after_convex_without_adam(tmp_path):
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(94))
+    moving = torch.roll(fixed, shifts=1, dims=4)
+    registration_cfg = _solver_registration_cfg(n_iterations=0)
+    registration_cfg.solver.rigid_fit.enabled = True
+
+    solution = ConvexAdamSolver(
+        registration_cfg=registration_cfg,
+        device="cpu",
+        convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+    ).register(
+        metric=CountingMetric(),
+        sample=_sample(fixed, moving),
+        sample_dir=tmp_path,
+    )
+
+    assert [row["step"] for row in solution["debug_warped"]] == [0, 1]
+    assert solution["history"][0]["stage"] == "convex"
+    assert solution["history"][-1]["stage"] == "rigid_fit"
+    assert solution["history"][-1]["stage_step"] == 0
+    assert torch.isfinite(solution["displacement"]).all()
+
+
+def test_convex_adam_rejects_simultaneous_affine_and_rigid_fit(tmp_path):
+    fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(95))
+    registration_cfg = _solver_registration_cfg(n_iterations=0)
+    registration_cfg.solver.affine_fit.enabled = True
+    registration_cfg.solver.rigid_fit.enabled = True
+
+    with pytest.raises(
+        AssertionError,
+        match="affine_fit and rigid_fit are mutually exclusive",
+    ):
+        ConvexAdamSolver(
+            registration_cfg=registration_cfg,
+            device="cpu",
+            convex_stage_metric=MINDSSCMetric(_mindssc_cfg()),
+        ).register(
+            metric=CountingMetric(),
+            sample=_sample(fixed, fixed),
+            sample_dir=tmp_path,
+        )
 
 
 def test_convex_adam_passes_solver_owned_stage_visualization_dirs(tmp_path):
