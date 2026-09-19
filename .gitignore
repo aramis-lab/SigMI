@@ -21,6 +21,7 @@ analysis/
 build/
 outputs/
 outputs_multirun*/
+archived_outputs_multirun*/
 ds/
 out/
 slurm_logs/

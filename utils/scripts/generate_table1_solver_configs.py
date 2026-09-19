@@ -73,7 +73,7 @@ def _identity(run_dir, signatures):
     return (dataset, family, metric), config
 
 
-def _common_config(config):
+def _common_config(config, base_solver):
     """remove only intended run and HPO-arm differences for equality checks."""
     common = copy.deepcopy(config)
     del common["run"]["name"]
@@ -82,8 +82,30 @@ def _common_config(config):
     del registration["metric"]
     if "memory_efficient_backward" in registration["solver"]:
         del registration["solver"]["memory_efficient_backward"]
+    if registration["solver"]["name"] == "convex_adam":
+        for setting in ("affine_fit", "rigid_fit"):
+            fit = base_solver[setting]
+            assert fit["enabled"] is False
+            if setting in registration["solver"]:
+                assert registration["solver"][setting] == fit
+                del registration["solver"][setting]
     del registration["hpo"]["study_name"]
     del registration["hpo"]["search_space"]
+    # These unused SigMI defaults changed between HPO batches; the selected
+    # registration metric above remains checked against its current preset.
+    unrelated_metrics = (
+        common["eval"]["cbr"]["metric"],
+        common["eval"]["controlled_deformation"]["metric"],
+        common["eval"]["km"]["metric"],
+        common["train"]["extensive_validation"]["controlled_deformation"]["metric"],
+        common["train"]["extensive_validation"]["registration"]["metric"],
+    )
+    for metric in unrelated_metrics:
+        assert metric["stride"] in (1, 4)
+        del metric["stride"]
+        if "memory_efficient_stride" in metric:
+            assert metric["memory_efficient_stride"] == 2
+            del metric["memory_efficient_stride"]
     return common
 
 
@@ -136,11 +158,36 @@ def _selected_run(run_dir, key, config, repo):
     base_path = repo / "config/eval/registration/solver" / f"{base_name}.yaml"
     base = yaml.safe_load(base_path.read_text())
     saved_solver = copy.deepcopy(config["eval"]["registration"]["solver"])
-    if family == "syn" and "memory_efficient_backward" not in saved_solver:
-        saved_solver["memory_efficient_backward"] = base["memory_efficient_backward"]
-    assert saved_solver == base, (
-        f"saved solver differs from current inherited base beyond the added "
-        f"memory_efficient_backward setting: {run_dir}: {base_path}"
+    inherited_solver = copy.deepcopy(base)
+    execution_overrides = {}
+    if family == "ca":
+        # Older HPOs predate these disabled global-fit blocks.
+        for setting in ("affine_fit", "rigid_fit"):
+            if setting not in saved_solver:
+                assert base[setting]["enabled"] is False
+                saved_solver[setting] = copy.deepcopy(base[setting])
+    if family == "syn":
+        setting = "memory_efficient_backward"
+        if setting not in saved_solver:
+            saved_solver[setting] = base[setting]
+        elif saved_solver[setting] != base[setting]:
+            value = saved_solver[setting]
+            assert isinstance(value, bool)
+            selector = f"eval.registration.solver.{setting}={value}"
+            start_overrides = yaml.safe_load(
+                (run_dir / ".hydra/overrides.yaml").read_text()
+            )
+            assert selector in start_overrides, (
+                f"saved solver difference lacks an explicit HPO start override: "
+                f"{run_dir}: {selector}"
+            )
+            path = f"{SOLVER_PREFIX}{setting}"
+            assert path not in expected_overrides
+            execution_overrides[path] = value
+            inherited_solver[setting] = value
+    assert saved_solver == inherited_solver, (
+        f"saved solver differs from current inherited base beyond explicit "
+        f"memory_efficient_backward: {run_dir}: {base_path}"
     )
     for path in expected_overrides:
         current = base
@@ -155,7 +202,8 @@ def _selected_run(run_dir, key, config, repo):
         "base_name": base_name,
         "base_solver": base,
         "metric_name": key[2],
-        "overrides": expected_overrides,
+        "overrides": execution_overrides | expected_overrides,
+        "execution_overrides": execution_overrides,
         "trial": winner["trial_number"],
         "objective": objective,
         "value": float(winner["mean_objective"]),
@@ -186,6 +234,10 @@ def _preset_text(record, repo):
         f"# source: {source}/registration_hpo/study_summary.json\n"
         f"# selected trial: {record['trial']}; "
         f"{record['objective']}: {record['value']}\n"
+    )
+    header += "".join(
+        f"# explicit HPO start override: {path}={value}\n"
+        for path, value in record["execution_overrides"].items()
     )
     return header + yaml.safe_dump(body, sort_keys=False)
 
@@ -317,14 +369,15 @@ def main():
     unfinished = {}
     common_by_family = {}
     search = repo / "outputs_multirun"
-    for config_path in sorted(search.glob("*table1*/*/.hydra/config.yaml")):
-        run_dir = config_path.parents[1]
-        selectors = yaml.safe_load((run_dir / ".hydra/overrides.yaml").read_text())
-        if not any(
-            value.startswith("eval/registration/hpo/search_space=")
-            for value in selectors
-        ):
+    for hydra_path in sorted(search.glob("*/*/.hydra/hydra.yaml")):
+        run_dir = hydra_path.parents[1]
+        hydra = yaml.safe_load(hydra_path.read_text())["hydra"]
+        if hydra["job"]["name"] != "optimize_registration":
             continue
+        selectors = hydra["overrides"]["task"]
+        assert selectors == yaml.safe_load(
+            (run_dir / ".hydra/overrides.yaml").read_text()
+        ), f"saved start command differs from overrides: {run_dir}"
         metric_selectors = [
             value.removeprefix("eval/metric@eval.registration.metric=")
             for value in selectors
@@ -334,9 +387,25 @@ def main():
         if metric_selectors[0] not in METRICS:
             print(f"IGNORED retired HPO metric {metric_selectors[0]}: {run_dir.relative_to(repo)}")
             continue
+        config = yaml.safe_load((run_dir / ".hydra/config.yaml").read_text())
+        registration = config["eval"]["registration"]
+        assert config["eval"]["split"] == "val"
+        assert registration["dataset"]["split"] == "val"
+        assert registration["hpo"]["search_space"]
+        artifact_dir = Path(registration["hpo"]["artifact_dir"])
+        if artifact_dir.is_absolute():
+            print(
+                f"IGNORED HPO resume referencing existing study {artifact_dir}: "
+                f"{run_dir.relative_to(repo)}"
+            )
+            continue
+        assert artifact_dir == Path("registration_hpo"), (
+            f"unexpected HPO artifact directory: {run_dir}: {artifact_dir}"
+        )
         assert any(
-            value.startswith("eval/registration/solver=") for value in selectors
-        ), f"incomplete HPO solver selector: {run_dir}"
+            value.startswith("eval/registration/hpo/search_space=")
+            for value in selectors
+        ), f"start command lacks HPO search-space selection: {run_dir}"
         key, config = _identity(run_dir, signatures)
         if key not in expected_keys:
             print(f"IGNORED {key}: outside the Table 1 HPO matrix: {run_dir.relative_to(repo)}")
@@ -364,7 +433,7 @@ def main():
             continue
         record = _selected_run(run_dir, key, config, repo)
         family_key = key[:2]
-        common = _common_config(config)
+        common = _common_config(config, record["base_solver"])
         if family_key in common_by_family:
             previous_run, previous_common = common_by_family[family_key]
             assert common == previous_common, (
@@ -380,6 +449,7 @@ def main():
         complete[key] = record
 
     created = 0
+    updated = 0
     missing = 0
     skipped = 0
     baseline_keys = set()
@@ -416,10 +486,25 @@ def main():
                 if args.write:
                     output_dir.mkdir(parents=True, exist_ok=True)
                     if output.exists():
-                        assert output.read_text() == text, (
-                            f"existing generated preset differs: {output}"
-                        )
-                        print(f"UNCHANGED {stem}")
+                        previous = output.read_text()
+                        if previous == text:
+                            print(f"UNCHANGED {stem}")
+                        else:
+                            assert previous.startswith(
+                                "# @package eval.registration\n"
+                                "# generated by utils/scripts/generate_table1_solver_configs.py\n"
+                            ), f"refusing to replace a non-generated preset: {output}"
+                            previous_body = yaml.safe_load(previous)
+                            current_body = yaml.safe_load(text)
+                            assert previous_body["defaults"] == current_body["defaults"], (
+                                f"existing preset selects a different metric or solver: {output}"
+                            )
+                            assert set(previous_body) == set(current_body), (
+                                f"existing preset has unexpected fields: {output}"
+                            )
+                            output.write_text(text)
+                            print(f"UPDATED {stem}")
+                            updated += 1
                     else:
                         output.write_text(text)
                         print(f"CREATED {stem}")
@@ -448,7 +533,8 @@ def main():
             old_output_dir.rmdir()
     print(
         f"TOTAL complete={len(complete)} missing={missing} "
-        f"no_hpo_baselines={skipped} created={created} dry_run={not args.write}"
+        f"no_hpo_baselines={skipped} created={created} updated={updated} "
+        f"dry_run={not args.write}"
     )
 
 

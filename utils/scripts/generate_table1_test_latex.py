@@ -286,12 +286,16 @@ def _table(completed, baseline):
     winners = {}
     for dataset in DATASETS:
         for family in FAMILIES:
-            if not all((dataset, family, metric) in completed for metric in METRICS):
+            available = [
+                metric for metric in METRICS
+                if (dataset, family, metric) in completed
+            ]
+            if not available:
                 continue
             for measure in SCORES[dataset]:
                 rank = max if measure == "dice" else min
                 winners[(dataset, family, measure)] = rank(
-                    METRICS,
+                    available,
                     key=lambda metric: completed[(dataset, family, metric)]["scores"][measure][0],
                 )
 
