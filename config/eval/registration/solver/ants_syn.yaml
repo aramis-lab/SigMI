@@ -1,0 +1,19 @@
+# standalone ANTs SyN; requires eval.registration.metric=null.
+name: ants_syn
+use_masks: true
+gradient_step: 0.15
+# SyN Gaussian field-smoothing variances in voxel space (not image-pyramid sigmas).
+update_field_variance: 3.0
+total_field_variance: 0.0
+iterations: [200, 200, 100]
+shrink_factors: [3, 2, 1]
+smoothing_sigmas: [3, 2, 0]
+smoothing_units: vox
+interpolation: Linear
+verbose: false
+metric:
+  name: mi
+  weight: 1.0
+  parameter: 48
+  sampling_strategy: Random
+  sampling_fraction: 0.666

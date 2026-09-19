@@ -8,7 +8,6 @@ from omegaconf import OmegaConf
 import torch
 
 from data.registration_transforms import identity_affine
-from eval.registration.mapping_utils import sample_image_pair_and_valid_mask
 import eval.registration.solvers.ants_syn as ants_syn_module
 from eval.registration.solvers.ants_syn import (
     ANTsSyNSolver,
@@ -17,47 +16,6 @@ from eval.registration.solvers.ants_syn import (
     _run_ants_registration,
     _warp_values,
 )
-
-
-class _IdentityFeatureMetric:
-    name = "identity_features"
-    channel_mode = "all"
-    preprocess_spatial_multiple = 1
-
-    def preprocess(
-        self,
-        image,
-        role,
-        mapping_filter,
-        output_coordinate_system=None,
-    ):
-        _ = role
-        assert output_coordinate_system is None
-        return mapping_filter(image)
-
-    def initialize_pair(self, fixed, moving):
-        _ = fixed, moving
-
-    def maybe_fit_for_fixed_deformation(self, fixed, moving):
-        _ = fixed, moving
-
-    def initialize_fixed_cache(self, fixed, cache_key=0):
-        _ = fixed, cache_key
-
-    def loss(self, fixed, warped_moving, cache_key=0, visualization_dir=None):
-        _ = cache_key, visualization_dir
-        fixed_values, moving_values, valid_mask = (
-            sample_image_pair_and_valid_mask(
-                fixed,
-                warped_moving,
-                self.channel_mode,
-            )
-        )
-        square_error = (fixed_values - moving_values).square() * valid_mask
-        return square_error.sum() / valid_mask.expand_as(square_error).sum()
-
-    def optimizers(self):
-        return []
 
 
 def _solver_cfg(metric_name="mean_squares", n_iterations=1):
@@ -71,10 +29,13 @@ def _solver_cfg(metric_name="mean_squares", n_iterations=1):
     return OmegaConf.create(
         {
             "dataset": {},
+            "metric": None,
             "solver": {
                 "use_masks": True,
                 "name": "ants_syn",
                 "gradient_step": 0.15,
+                "update_field_variance": 3.0,
+                "total_field_variance": 0.0,
                 "iterations": [n_iterations],
                 "shrink_factors": [1],
                 "smoothing_sigmas": [0],
@@ -127,11 +88,16 @@ def test_ants_mask_is_a_binary_mask_image():
     )
 
 
-def test_ants_syn_builds_literal_anatomix_paper_arguments(monkeypatch, tmp_path):
+@pytest.mark.parametrize("update_variance,total_variance", [(3.0, 0.0), (1.5, 0.75)])
+def test_ants_syn_builds_literal_anatomix_paper_arguments(
+    monkeypatch, tmp_path, update_variance, total_variance,
+):
     fixed = ants.from_numpy(np.ones((8, 9, 10), dtype=np.float32))
     moving = ants.from_numpy(np.ones((8, 9, 10), dtype=np.float32))
     mask = ants.from_numpy(np.ones((8, 9, 10), dtype=np.float32))
     cfg = OmegaConf.load("config/eval/registration/solver/ants_syn.yaml")
+    cfg.update_field_variance = update_variance
+    cfg.total_field_variance = total_variance
     captured = {}
 
     def _registration(args):
@@ -154,7 +120,7 @@ def test_ants_syn_builds_literal_anatomix_paper_arguments(monkeypatch, tmp_path)
     )
 
     args = captured["args"]
-    assert args[args.index("--transform") + 1] == "SyN[0.15]"
+    assert args[args.index("--transform") + 1] == f"SyN[0.15,{update_variance},{total_variance}]"
     assert args[args.index("--convergence") + 1] == "200x200x100"
     assert args[args.index("--shrink-factors") + 1] == "3x2x1"
     assert args[args.index("--smoothing-sigmas") + 1] == "3x2x0vox"
@@ -228,7 +194,7 @@ def test_ants_lps_warp_converts_to_xyz_voxel_displacement(tmp_path):
 
 
 @pytest.mark.parametrize("visualize", [False, True])
-def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path, visualize):
+def test_standalone_ants_syn_runs_through_compiled_python_binding(tmp_path, visualize):
     sample = _sample(tmp_path)
     solver = ANTsSyNSolver(
         registration_cfg=_solver_cfg(metric_name="mean_squares"),
@@ -236,7 +202,7 @@ def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path, visuali
     )
 
     solution = solver.register(
-        metric=_IdentityFeatureMetric(),
+        metric=None,
         sample=sample,
         sample_dir=tmp_path if visualize else None,
     )
@@ -252,25 +218,3 @@ def test_modular_ants_syn_runs_through_compiled_python_binding(tmp_path, visuali
     )
     assert [row["step"] for row in solution["history"]] == [0, 1]
     assert [row["step"] for row in solution["debug_warped"]] == ([1] if visualize else [])
-
-
-def test_ants_benchmark_configs_define_matched_three_arm_protocol():
-    solver_cfg = OmegaConf.load("config/eval/registration/solver/ants_syn.yaml")
-    anatomix_cfg = OmegaConf.load("config/eval/metric/anatomix.yaml")
-    anatomix_arm = OmegaConf.load(
-        "config/ablations/registration_benchmark/ants_anatomix.yaml"
-    )
-
-    assert solver_cfg.metric.name == "mi"
-    assert solver_cfg.iterations == [200, 200, 100]
-    assert solver_cfg.shrink_factors == [3, 2, 1]
-    assert solver_cfg.smoothing_sigmas == [3, 2, 0]
-    assert anatomix_cfg.name == "anatomix"
-    assert anatomix_cfg.feature_scale == 0.1
-    assert anatomix_cfg.mind.enabled
-    assert anatomix_arm.eval.registration.metric.feature_scale == 1.0
-    assert not anatomix_arm.eval.registration.metric.mind.enabled
-    for arm in ("ants_mi", "ants_anatomix", "ants_sigmi"):
-        assert Path(
-            f"config/ablations/registration_benchmark/{arm}.yaml"
-        ).is_file()

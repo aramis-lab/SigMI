@@ -8,7 +8,6 @@ import torch
 from data.registration_transforms import identity_affine
 from eval.metrics.exceptions import EmptyMetricOverlapError
 from eval.registration.mapping_utils import registration_sample_mapping
-from eval.metrics.locor import LocorMetric
 from eval.metrics.ssd import SSDMetric
 from eval.registration.solvers.factory import build_solver
 from eval.registration.solvers.multires_svf import (
@@ -19,34 +18,6 @@ from eval.registration.solvers.multires_svf import (
 
 
 CONFIG_DIR = Path(__file__).parents[1] / "config"
-
-
-def _metric_cfg():
-    return OmegaConf.create(
-        {
-            "name": "locor",
-            "channel_mode": "all",
-            "feature_extractor": {
-                "n_features": 2,
-                "n_hidden_features": [2],
-                "learning_rate": 0.01,
-            },
-            "local_least_squares": {
-                "window_std": 0.8,
-                "window_stride": 3,
-                "window_truncate": 3.0,
-                "matrix_solve_epsilon": 1.0e-4,
-                "logarithm_epsilon": 1.0e-4,
-            },
-            "static_feature_extractor_fit": {
-                "enabled": True,
-                "n_iterations": 1,
-                "learning_rate": 0.01,
-                "downsample_factor": 2,
-                "window_stride": 3,
-            },
-        }
-    )
 
 
 def _registration_cfg():
@@ -99,75 +70,6 @@ def test_factory_builds_multires_svf_solver():
     )
 
     assert isinstance(solver, MultiResSVFSolver)
-
-
-def test_remind2reg_multires_svf_and_locor_profiles_match_configurable_settings():
-    with initialize_config_dir(version_base="1.3", config_dir=str(CONFIG_DIR)):
-        cfg = compose(
-            config_name="pipeline",
-            overrides=[
-                "run.name=test",
-                "eval/registration/solver=remind2reg_multires_svf",
-                "data@eval.registration.data=remind2reg-2025",
-                "eval/metric@eval.registration.metric=remind2reg_locor",
-            ],
-        )
-
-    solver_cfg = cfg.eval.registration.solver
-    assert solver_cfg.name == "multires_svf"
-    assert cfg.eval.registration.solver.use_masks is True
-    assert solver_cfg.initial.transformation_type == "rigid"
-    assert solver_cfg.initial.n_iterations == 500
-    assert solver_cfg.initial.transformation_learning_rate == 0.005
-    assert solver_cfg.initial.image_sampling_spacing_multiplier == 2.0
-    assert solver_cfg.base_dense_learning_rate == 0.005
-    assert solver_cfg.regularization_base_weight == 100.0
-    assert solver_cfg.regularization.loss == "diffusion"
-    assert (
-        solver_cfg.regularization.scale_weight_by_image_sampling_spacing_squared
-        is False
-    )
-    assert [stage.n_iterations for stage in solver_cfg.dense_stages] == [200, 200]
-    assert [
-        stage.regularization_weight_multiplier
-        for stage in solver_cfg.dense_stages
-    ] == [1.0, 0.5]
-    assert [
-        stage.deformation_learning_rate_multiplier
-        for stage in solver_cfg.dense_stages
-    ] == [1.0, 1.0]
-    assert [
-        stage.spline_grid_spacing_multiplier for stage in solver_cfg.dense_stages
-    ] == [4.0, 4.0]
-    assert [
-        stage.deformation_sampling_spacing_multiplier
-        for stage in solver_cfg.dense_stages
-    ] == [2.0, 2.0]
-    assert [
-        stage.image_sampling_spacing_multiplier for stage in solver_cfg.dense_stages
-    ] == [2.0, 1.0]
-    assert [stage.sampling_coordinates_padding for stage in solver_cfg.dense_stages] == [
-        10,
-        10,
-    ]
-    assert [
-        _regularization_weight(
-            solver_cfg=solver_cfg,
-            stage_cfg=stage,
-            fixed_spacing=torch.full((3,), 0.5),
-        )
-        for stage in solver_cfg.dense_stages
-    ] == [100.0, 50.0]
-
-    metric_cfg = cfg.eval.registration.metric
-    assert metric_cfg.name == "locor"
-    assert metric_cfg.channel_mode == "all"
-    assert metric_cfg.feature_extractor.n_features == 5
-    assert metric_cfg.feature_extractor.n_hidden_features == [32, 32]
-    assert metric_cfg.feature_extractor.learning_rate == 0.01
-    assert metric_cfg.local_least_squares.window_std == 1.4
-    assert metric_cfg.local_least_squares.window_stride == 3
-    assert metric_cfg.static_feature_extractor_fit.enabled is False
 
 
 def test_empty_stage_masks_raise_project_specific_overlap_error():
@@ -233,7 +135,7 @@ def test_multires_svf_solver_uses_the_mapping_metric_boundary(use_masks, tmp_pat
         registration_cfg=cfg,
         device="cpu",
     ).register(
-        metric=LocorMetric(_metric_cfg()),
+        metric=SSDMetric(_ssd_cfg()),
         sample=sample,
         sample_dir=tmp_path if visualize else None,
     )

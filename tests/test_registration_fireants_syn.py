@@ -147,7 +147,7 @@ class TinyEncoder(torch.nn.Module):
         return logits * self.scale
 
 
-@pytest.mark.parametrize('name', ['ssd', 'local_ncc', 'mattes_mi', 'nmi', 'srwcr', 'mindssc', 'locor', 'sigmi', 'sigmi_structural_rep', 'anatomix'])
+@pytest.mark.parametrize('name', ['ssd', 'local_ncc', 'mattes_mi', 'nmi', 'srwcr', 'mindssc', 'sigmi', 'sigmi_structural_rep', 'anatomix'])
 def test_all_metrics_update_both_midpoint_fields(name, tmp_path):
     torch.set_num_threads(1)
     torch.manual_seed(7)
@@ -156,10 +156,6 @@ def test_all_metrics_update_both_midpoint_fields(name, tmp_path):
     metric_cfg = OmegaConf.load(ROOT / f'config/eval/metric/{name}.yaml')
     if name in ('srwcr', 'mattes_mi', 'nmi'):
         metric_cfg.num_bins = 8
-    if name == 'locor':
-        metric_cfg.feature_extractor.n_features = 2
-        metric_cfg.feature_extractor.n_hidden_features = [2]
-        metric_cfg.static_feature_extractor_fit.n_iterations = 1
     if name in ('sigmi', 'sigmi_structural_rep'):
         metric_cfg.inference_dtype = 'float32'
     if name == 'anatomix':

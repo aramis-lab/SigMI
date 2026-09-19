@@ -6,15 +6,6 @@ from ants.internal import get_lib_fn, get_pointer_string, process_arguments
 import torch
 import torch.nn.functional as F
 
-from data.registration_transforms import (
-    compose_voxel_displacement_with_header_affines,
-)
-from eval.registration.mapping_utils import (
-    identity_mapping_filter,
-    mapping_from_values,
-    mapping_values_and_mask,
-    registration_sample_mapping,
-)
 from eval.registration.solvers.interface import RegistrationSolver
 
 
@@ -91,7 +82,11 @@ def _run_ants_registration(
         "--output",
         f"[{output_prefix},{warped_path}]",
         "--transform",
-        f"SyN[{float(solver_cfg.gradient_step)}]",
+        (
+            f"SyN[{float(solver_cfg.gradient_step)},"
+            f"{float(solver_cfg.update_field_variance)},"
+            f"{float(solver_cfg.total_field_variance)}]"
+        ),
     ]
     for metric_arg in metric_args:
         args.extend(["--metric", metric_arg])
@@ -183,70 +178,25 @@ def _warp_values(values, displacement):
     )
 
 
-def _warped_metric_mapping(fixed, moving, displacement, use_masks):
-    """warp metric values and validity into the fixed mapping geometry."""
-    fixed_values, fixed_mask = mapping_values_and_mask(fixed)
-    moving_values, moving_mask = mapping_values_and_mask(moving)
-    warped_values = _warp_values(moving_values, displacement)
-    warped_mask = (
-        _warp_values(moving_mask.float(), displacement) > 0.999
-        if use_masks
-        else torch.ones_like(fixed_mask)
-    )
-    assert tuple(warped_values.shape[2:]) == tuple(fixed_values.shape[2:])
-    return mapping_from_values(
-        warped_values,
-        fixed,
-        fixed_mask & warped_mask,
-    )
-
-
 class ANTsSyNSolver(RegistrationSolver):
     """reproduce anatomix paper's deformable-only ANTs SyN protocol."""
 
     name = "ants_syn"
+    standalone = True
 
     def __init__(self, registration_cfg, device):
+        assert registration_cfg.metric is None, "standalone ANTs requires metric=null"
         self.registration_cfg = registration_cfg
         self.device = torch.device(device)
 
     def register(self, metric, sample, sample_dir):
-        _ = sample_dir
+        assert metric is None, "standalone ANTs does not accept an external metric"
         solver_cfg = self.registration_cfg.solver
         assert bool(self.registration_cfg.solver.use_masks)
         assert sample["fixed_mask"] is not None
         assert sample["moving_mask"] is not None
         assert len(solver_cfg.iterations) == len(solver_cfg.shrink_factors)
         assert len(solver_cfg.iterations) == len(solver_cfg.smoothing_sigmas)
-        assert len(metric.optimizers()) == 0, "ANTs SyN requires a frozen metric"
-
-        fixed_mapping = registration_sample_mapping(
-            sample=sample,
-            role="fixed",
-            device=self.device,
-            use_masks=True,
-        )
-        moving_mapping = registration_sample_mapping(
-            sample=sample,
-            role="moving",
-            device=self.device,
-            use_masks=True,
-        )
-        fixed = metric.preprocess(
-            fixed_mapping,
-            role="fixed",
-            mapping_filter=identity_mapping_filter,
-        )
-        moving = metric.preprocess(
-            moving_mapping,
-            role="moving",
-            mapping_filter=identity_mapping_filter,
-        )
-        fixed_values, _ = mapping_values_and_mask(fixed)
-        moving_values, _ = mapping_values_and_mask(moving)
-        assert fixed_values.shape == moving_values.shape
-        assert tuple(fixed_values.shape[2:]) == tuple(sample["fixed"].shape[2:])
-
         fixed_reference = ants.image_read(str(sample["fixed_path"]))
         moving_reference = ants.image_read(str(sample["moving_path"]))
         fixed_mask = _ants_mask(fixed_reference, sample["fixed_mask"])
@@ -255,28 +205,8 @@ class ANTsSyNSolver(RegistrationSolver):
             fixed_images = [fixed_reference]
             moving_images = [moving_reference]
         else:
-            fixed_images = _ants_channels(fixed_reference, fixed_values)
-            moving_images = _ants_channels(moving_reference, moving_values)
-
-        initial_displacement = compose_voxel_displacement_with_header_affines(
-            torch.zeros(
-                (3, *sample["fixed"].shape[2:]),
-                dtype=torch.float32,
-            ),
-            sample["fixed_nifti_affine"],
-            sample["moving_nifti_affine"],
-        ).contiguous().cpu().float()
-        metric.initialize_pair(fixed=fixed, moving=moving)
-        metric.maybe_fit_for_fixed_deformation(fixed=fixed, moving=moving)
-        metric.initialize_fixed_cache(fixed)
-        initial_warped_metric = _warped_metric_mapping(
-            fixed=fixed,
-            moving=moving,
-            displacement=initial_displacement.to(self.device),
-            use_masks=True,
-        )
-        with torch.no_grad():
-            initial_loss = metric.loss(fixed, initial_warped_metric, cache_key=0)
+            fixed_images = _ants_channels(fixed_reference, sample["fixed"])
+            moving_images = _ants_channels(moving_reference, sample["moving"])
 
         with TemporaryDirectory(prefix="sigmi-ants-syn-") as temp_dir:
             temp_dir = Path(temp_dir)
@@ -308,29 +238,19 @@ class ANTsSyNSolver(RegistrationSolver):
                 warped_output.numpy()
             )[None, None].float()
 
-        final_warped_metric = _warped_metric_mapping(
-            fixed=fixed,
-            moving=moving,
-            displacement=final_displacement.to(self.device),
-            use_masks=True,
-        )
-        metric.initialize_fixed_cache(fixed)
-        with torch.no_grad():
-            final_loss = metric.loss(fixed, final_warped_metric, cache_key=0)
-
         final_step = sum(int(value) for value in solver_cfg.iterations)
         history = [
             {
                 "step": 0,
                 "stage": "initial",
                 "stage_step": 0,
-                "loss": float(initial_loss.cpu()),
+                "loss": None,
             },
             {
                 "step": final_step,
                 "stage": "syn",
                 "stage_step": final_step,
-                "loss": float(final_loss.cpu()),
+                "loss": None,
             },
         ]
         debug_warped = []

@@ -15,7 +15,7 @@ from eval.registration.evaluations import (
 )
 from eval.registration.exports import export_registration_solution
 from eval.metrics.factory import build_metric
-from eval.registration.solvers.factory import build_solver
+from eval.registration.solvers.factory import build_solver, validate_solver_metric
 from eval.registration.slicer_export import export_slicer_project
 from eval.registration.visualization import (
     save_loss_curve,
@@ -196,13 +196,18 @@ def _run_registration_eval(
     model,
     output_dir,
 ):
+    validate_solver_metric(registration_cfg)
     dataset = RegistrationDataset(
         data_cfg=data_cfg,
         selection_cfg=registration_cfg.dataset,
         seed=seed,
     )
     model_state = _maybe_prepare_registration_model(model)
-    metric = build_metric(registration_cfg.metric, model=model)
+    metric = (
+        None if registration_cfg.metric is None
+        else build_metric(registration_cfg.metric, model=model)
+    )
+    metric_name = None if metric is None else metric.name
     solver = build_solver(
         registration_cfg=registration_cfg,
         device=device,
@@ -222,7 +227,7 @@ def _run_registration_eval(
             local_dir / "visualizations" / sample_id if visualize_sample else None
         )
         logger.info(
-            f"Registering sample={sample['sample_id']} metric={metric.name} solver={solver.name}"
+            f"Registering sample={sample['sample_id']} metric={metric_name} solver={solver.name}"
         )
         _maybe_synchronize_registration_device(device)
         registration_start = perf_counter()
@@ -249,8 +254,8 @@ def _run_registration_eval(
         logger.info(
             f"Registration loss sample={sample['sample_id']} "
             f"progress={sample_index + 1}/{len(dataset)} "
-            f"metric={metric.name} solver={solver.name} "
-            f"unregistered={history[0]['loss']:.6f} final={history[-1]['loss']:.6f} "
+            f"metric={metric_name} solver={solver.name} "
+            f"unregistered={history[0]['loss']} final={history[-1]['loss']} "
             f"runtime_seconds={registration_runtime_seconds:.3f}"
         )
         row = {
@@ -258,7 +263,7 @@ def _run_registration_eval(
             "orig_id": sample["orig_id"],
             "category": sample["category"],
             "transform_type": sample["transform_type"],
-            "metric": metric.name,
+            "metric": metric_name,
             "solver": solver.name,
             "registration_runtime_seconds": registration_runtime_seconds,
             "final_loss": solution["history"][-1]["loss"],
@@ -305,7 +310,7 @@ def _run_registration_eval(
                 visualization_dir=visualization_dir,
                 registration_cfg=registration_cfg,
                 sample=sample,
-                metric_name=metric.name,
+                metric_name=metric_name,
                 solver_name=solver.name,
                 history=history,
                 debug_warped=debug_warped,

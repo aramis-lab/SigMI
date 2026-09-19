@@ -443,10 +443,6 @@ def evaluate_controlled_deformations(
     """score reusable positive-pair deformation curves and write local artifacts."""
     model_training = None if model is None else model.training
     metric = build_metric(controlled_cfg.metric, model=model)
-    assert metric.name != "locor", (
-        "LoCoR learns its metric inside a registration solve and cannot score "
-        "standalone patch pairs; select ssd or sigmi"
-    )
     evaluators = _enabled_evaluators(controlled_cfg)
     device = torch.device(device)
     point_rows = []

@@ -32,6 +32,7 @@ tmp_figures/
 tmp/
 registration_synthetic_old/
 third_party/
+network_weights/
 tools/
 
 # ============== gitignore.io python template

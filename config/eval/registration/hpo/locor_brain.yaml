@@ -1,0 +1,16 @@
+# source: LoCoR paper section 5.1 and locor-experiments LocorApplication.
+# Reduced budget: 50 search evaluations + 3 candidates x 3 validation repeats.
+defaults:
+  - hebo
+  - override search_space: locor
+  - _self_
+
+study_name: locor_brain
+search:
+  n_trials: 50
+selection:
+  method: posterior_repeats
+  n_candidates: 3
+  # GP refits for ranking existing trials; these do not run registration.
+  posterior_repeats: 50
+  repeat_seeds: [1001, 1002, 1003]

@@ -1,0 +1,42 @@
+# @package eval.registration.hpo
+# source: https://github.com/honkamj/locor-experiments/blob/c17e4f3fa4246313d97cdafb6663602abdc59dbd/src/application/method.py
+# LocorApplication: shared search space, including the IXI brain experiment.
+# Retain the default solver structure; dense rates scale by [4, 4, 2, 2, 1].
+study_name: locor
+search_space:
+  regularization_weight:
+    path: eval.registration.solver.regularization_base_weight
+    distribution: float
+    low: 1.0e-1
+    high: 1.0e4
+    log: true
+  affine_learning_rate:
+    path: eval.registration.solver.initial.transformation_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+  base_dense_learning_rate:
+    path: eval.registration.solver.base_dense_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+  feature_learning_rate:
+    path: eval.registration.solver.feature_learning_rate
+    distribution: float
+    low: 1.0e-3
+    high: 1.0e-1
+    log: true
+  sliding_window_std:
+    path: eval.registration.solver.image_parameters.similarity_sliding_window_std
+    distribution: float
+    low: 0.35
+    high: 4.0
+    log: false
+  n_features:
+    path: eval.registration.solver.n_features
+    distribution: int
+    low: 1
+    high: 5
+    log: false

@@ -1,4 +1,3 @@
-import json
 from functools import partial
 from inspect import isabstract
 
@@ -23,13 +22,8 @@ from eval.registration.mapping_utils import (
     smooth_mapping,
     tensor_to_mapping,
 )
-from eval.metrics.locor import LocorMetric
 from eval.metrics.mindssc import MINDSSCMetric
 from eval.metrics.ssd import SSDMetric
-from eval.registration.locor_upstream.registration import (
-    _normalize,
-    _smoothed_mapping,
-)
 from eval.registration.solvers.multires_svf import (
     _active_direction_items,
 )
@@ -41,34 +35,6 @@ def _ssd_cfg(channel_mode="first"):
             "name": "ssd",
             "channel_mode": channel_mode,
             "local_cost": {"kernel_size": 3, "aggregation_passes": 2},
-        }
-    )
-
-
-def _locor_cfg():
-    return OmegaConf.create(
-        {
-            "name": "locor",
-            "channel_mode": "all",
-            "feature_extractor": {
-                "n_features": 2,
-                "n_hidden_features": [2],
-                "learning_rate": 0.01,
-            },
-            "local_least_squares": {
-                "window_std": 0.8,
-                "window_stride": 2,
-                "window_truncate": 3.0,
-                "matrix_solve_epsilon": 1.0e-4,
-                "logarithm_epsilon": 1.0e-4,
-            },
-            "static_feature_extractor_fit": {
-                "enabled": True,
-                "n_iterations": 1,
-                "learning_rate": 0.01,
-                "downsample_factor": 2,
-                "window_stride": 2,
-            },
         }
     )
 
@@ -299,74 +265,6 @@ def test_ssd_preprocess_uses_solver_identity_filter_on_requested_grid():
     torch.testing.assert_close(actual_values, expected_values)
 
 
-def test_multires_svf_solver_filter_preprocessing_matches_upstream():
-    values = torch.rand(
-        (1, 1, 10, 10, 10),
-        generator=torch.Generator().manual_seed(25),
-    )
-    mask = torch.zeros_like(values, dtype=torch.bool)
-    mask[:, :, 1:-1, 1:-1, 1:-1] = True
-    mapping = _mapping(values, mask)
-    metric = LocorMetric(_locor_cfg())
-    sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    smoothing_truncate = 4.0
-    normalized = _normalize(mapping)
-    actual = metric.preprocess(
-        mapping,
-        role="fixed",
-        mapping_filter=partial(
-            smooth_mapping,
-            sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=smoothing_truncate,
-        ),
-        output_coordinate_system=inner_grid_coordinate_system(mapping),
-    )
-    expected = _smoothed_mapping(
-        normalized,
-        sampling_spacing=sampling_spacing,
-        truncate_at_n_stds=smoothing_truncate,
-    )
-    assert normalized.sample().generate_values().shape[1] == 1
-    assert actual.sample().generate_values().shape[1] == 2
-    torch.testing.assert_close(
-        actual.sample().generate_values(),
-        expected.sample().generate_values(),
-    )
-
-
-def test_locor_visualization_dumps_window_count(tmp_path):
-    values = torch.rand(
-        (1, 1, 10, 10, 10),
-        generator=torch.Generator().manual_seed(45),
-    )
-    mapping = _mapping(values)
-    metric = LocorMetric(_locor_cfg())
-    sampling_spacing = torch.tensor([2.0, 2.0, 2.0])
-    prepared = metric.preprocess(
-        mapping,
-        role="fixed",
-        mapping_filter=partial(
-            smooth_mapping,
-            sampling_spacing=sampling_spacing,
-            truncate_at_n_stds=4.0,
-        ),
-        output_coordinate_system=inner_grid_coordinate_system(mapping),
-    )
-    metric.initialize_pair(prepared, prepared)
-    visualization_dir = tmp_path / "locor_stage"
-    visualization_dir.mkdir()
-
-    loss = metric.loss(
-        fixed=prepared,
-        warped_moving=prepared,
-        visualization_dir=visualization_dir,
-    )
-
-    diagnostics = json.loads((visualization_dir / "sampling.json").read_text())
-    assert torch.isfinite(loss)
-    assert diagnostics["window_count"] > 0
-
-
 def test_mindssc_applies_solver_filter_before_extracting_features():
     values = torch.rand(
         (1, 1, 10, 10, 10),
@@ -415,7 +313,6 @@ def test_mindssc_applies_solver_filter_before_extracting_features():
 
 def test_registration_metric_symmetry_contract():
     assert SSDMetric.is_symmetric
-    assert not LocorMetric.is_symmetric
     assert isabstract(Metric)
 
 

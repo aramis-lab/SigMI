@@ -13,7 +13,7 @@ writes a machine-readable JSON report under `results/`.
 
 | Component | Repository | Commit used by SigMI | Status |
 | --- | --- | --- | --- |
-| LoCoR | [`honkamj/locor`](https://github.com/honkamj/locor) | `d1b67058ba5e54d09283bb31b9d12d058881188f` | checked here |
+| LoCoR | [`honkamj/locor`](https://github.com/honkamj/locor) | `d1b67058ba5e54d09283bb31b9d12d058881188f` | source snapshot only; modular metric removed |
 | ConvexAdam | [`multimodallearning/convexAdam`](https://github.com/multimodallearning/convexAdam) | `b229e52e44b114e2040a503334c92269750c16b2` | checked here |
 | Anatomix | [`neel-dey/anatomix`](https://github.com/neel-dey/anatomix) | `a29b8a8e17b8667554014cf6003520587ef4af6f` | checked here |
 
@@ -79,41 +79,6 @@ pixi run python -m eval.registration.upstream_parity.source_snapshots
 
 This separates two claims cleanly: copied numerical primitives are unchanged,
 and the modular orchestration around those primitives is behaviorally equal.
-
-### LoCoR metric and MultiResSVF solver
-
-```bash
-pixi run python -m eval.registration.upstream_parity.locor
-```
-
-The program constructs a deterministic asymmetric pair of smooth 3D blobs in
-memory and runs two cases:
-
-1. `affine`: feature learning and the full affine transformation model for two
-   iterations on a `10 x 10 x 10` pair.
-2. `affine_dense`: the same affine stage followed by one cubic-spline SVF stage,
-   with scaling-and-squaring and bending-energy regularization, on a
-   `16 x 16 x 16` pair.
-
-For every affine and dense iteration it compares all trainable transformation
-and feature-extractor parameters, both Adam moment tensors, and Adam step
-counters. It then compares the final forward and inverse voxel-deformation
-fields. Equality of the moment state is useful evidence that the two pipelines
-saw the same gradients at every optimization step, rather than merely converging
-to similar final fields.
-
-The small local-regression window is chosen so upstream and modular sampling
-lattices have the same finite field of view without a dataset-specific crop. It
-still exercises LoCoR normalization, smoothed intensity and derivative channels,
-learned local basis functions, Gaussian local least squares, bidirectional
-optimization, affine composition, and dense regularization.
-
-Run either arm independently with:
-
-```bash
-pixi run python -m eval.registration.upstream_parity.locor --case affine
-pixi run python -m eval.registration.upstream_parity.locor --case affine_dense
-```
 
 ### ConvexAdam with MIND-SSC
 
@@ -193,7 +158,6 @@ Successful runs print a compact pass summary and create detailed JSON reports:
 
 ```text
 eval/registration/upstream_parity/results/convex_adam.json
-eval/registration/upstream_parity/results/locor.json
 eval/registration/upstream_parity/results/anatomix.json
 ```
 

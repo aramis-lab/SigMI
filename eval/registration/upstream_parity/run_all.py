@@ -45,13 +45,6 @@ def main():
         [
             sys.executable,
             "-m",
-            "eval.registration.upstream_parity.locor",
-            "--upstream-root",
-            str(args.locor_root),
-        ],
-        [
-            sys.executable,
-            "-m",
             "eval.registration.upstream_parity.anatomix",
             "--upstream-root",
             str(args.anatomix_root),

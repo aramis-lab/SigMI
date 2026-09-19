@@ -8,6 +8,7 @@ from omegaconf import OmegaConf
 from eval.model import load_evaluation_model
 from eval.registration.hpo import run_registration_hpo
 from eval.registration.hpo.slurm import SlurmRequeue
+from eval.registration.solvers.factory import validate_solver_metric
 from utils.determinism import seed_everything
 from utils.runtime import log_traceback_and_finish_wandb
 
@@ -31,9 +32,13 @@ def main(cfg):
         seed_everything(cfg)
         output_dir = Path(HydraConfig.get().runtime.output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
+        validate_solver_metric(cfg.eval.registration)
         model = load_evaluation_model(
             cfg,
-            metric_name=cfg.eval.registration.metric.name,
+            metric_name=(
+                None if cfg.eval.registration.metric is None
+                else cfg.eval.registration.metric.name
+            ),
         )
         run_registration_hpo(
             cfg=cfg,

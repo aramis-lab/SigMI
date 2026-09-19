@@ -1,0 +1,24 @@
+# source: uncbiag/uniGradICON src/unigradicon/__init__.py
+# revision: 3e83a9268b09308660c4857c7956f895c1b4b7c3; ICON registration 1.1.8.
+name: multigradicon
+use_masks: ${..data.registration_integration.use_masks}
+checkpoint_path: ${project_root}/network_weights/multigradicon1.0/Step_2_final.trch
+# Pretrained architecture and inference resolution; changing these changes the method.
+input_shape: [1, 1, 175, 175, 175]
+include_last_step: true
+inverse_consistency_weight: 1.5
+# Upstream supports ct (HU clipping) and mri (99th-percentile clipping).
+# Set both explicitly for each dataset; MRI/US use is not an upstream US protocol.
+fixed_modality: mri
+moving_modality: mri
+# null disables instance optimization; 50 matches the upstream CLI default.
+io_iterations: 50
+io_learning_rate: 0.00002
+similarity:
+  name: lncc # lncc | lncc2 | mind
+  sigma: 5
+  radius: 2
+  dilation: 2
+# false: mask intensities after preprocessing; true: mask the optimization loss.
+loss_function_masking: false
+intensity_conservation_loss: false # CT/CT only

@@ -33,7 +33,6 @@ from eval.registration.mapping_utils import (
     sample_image_pair_and_valid_mask,
     tensor_to_mapping,
 )
-from eval.metrics.locor import LocorMetric
 from eval.metrics.mindssc import MINDSSCMetric
 from eval.metrics.ssd import SSDMetric
 from eval.registration.solvers.convex_adam import (
@@ -654,34 +653,6 @@ class PaddedMeanEnergyEmbeddingModel(torch.nn.Module):
         return torch.cat([images, 1.0 - images], dim=1)
 
 
-def _locor_cfg(static_iterations=1):
-    return OmegaConf.create(
-        {
-            "name": "locor",
-            "channel_mode": "all",
-            "feature_extractor": {
-                "n_features": 2,
-                "n_hidden_features": [2],
-                "learning_rate": 0.01,
-            },
-            "local_least_squares": {
-                "window_std": 0.8,
-                "window_stride": 2,
-                "window_truncate": 3.0,
-                "matrix_solve_epsilon": 1.0e-4,
-                "logarithm_epsilon": 1.0e-4,
-            },
-            "static_feature_extractor_fit": {
-                "enabled": True,
-                "n_iterations": static_iterations,
-                "learning_rate": 0.01,
-                "downsample_factor": 2,
-                "window_stride": 2,
-            },
-        }
-    )
-
-
 def _cross_solver_metrics():
     common = {
         "channel_mode": "first",
@@ -696,7 +667,6 @@ def _cross_solver_metrics():
                 }
             )
         ),
-        "locor": LocorMetric(_locor_cfg()),
         "sigmi": SigMIMetric(_sigmi_cfg(), MeanEnergyEmbeddingModel()),
         "sigmi_structural_rep": SigMIStructuralRepMetric(
             _sigmi_structural_rep_cfg(),
@@ -873,7 +843,7 @@ def test_convex_adam_pads_arbitrary_shapes_and_crops_all_outputs():
 
 @pytest.mark.parametrize(
     "metric_name",
-    ["ssd", "locor", "sigmi", "sigmi_structural_rep"],
+    ["ssd", "sigmi", "sigmi_structural_rep"],
 )
 def test_convex_adam_runs_spatial_metrics(metric_name):
     fixed = torch.rand((1, 1, 8, 8, 8), generator=torch.Generator().manual_seed(8))
@@ -892,66 +862,6 @@ def test_convex_adam_runs_spatial_metrics(metric_name):
     assert solution["history"][0]["stage"] == "convex"
     assert solution["history"][-1]["stage"] == "adam"
     assert torch.isfinite(solution["displacement"]).all()
-
-
-def test_locor_static_fit_then_reinitializes_for_joint_optimization():
-    fixed_raw = torch.rand(
-        (1, 1, 8, 8, 8),
-        generator=torch.Generator().manual_seed(18),
-    )
-    moving_raw = torch.roll(fixed_raw, shifts=1, dims=4)
-    metric = LocorMetric(_locor_cfg(static_iterations=2))
-    fixed = _preprocess(metric, fixed_raw, role="fixed")
-    moving = _preprocess(metric, moving_raw, role="moving")
-
-    metric.initialize_pair(fixed, moving)
-    metric.maybe_fit_for_fixed_deformation(fixed, moving)
-    statically_fitted = [
-        parameter.detach().clone()
-        for extractor in metric.feature_extractors
-        for parameter in extractor.parameters()
-    ]
-    cost = _cost_volume(
-        metric=metric,
-        direction_index=0,
-        fixed=fixed,
-        moving=moving,
-        displacement_mesh=_upstream_displacement_candidates(
-            1,
-            mapping_values(fixed).device,
-            mapping_values(fixed).dtype,
-        ),
-        sampling_spacing=2,
-    )
-
-    metric.initialize_pair(fixed, moving)
-    reinitialized = [
-        parameter.detach().clone()
-        for extractor in metric.feature_extractors
-        for parameter in extractor.parameters()
-    ]
-    optimizers = metric.optimizers()
-    for optimizer in optimizers:
-        optimizer.zero_grad()
-    loss = metric.loss(fixed, moving)
-    loss.backward()
-    for optimizer in optimizers:
-        optimizer.step()
-    jointly_updated = [
-        parameter.detach().clone()
-        for extractor in metric.feature_extractors
-        for parameter in extractor.parameters()
-    ]
-
-    assert cost.shape == (27, 4, 4, 4)
-    assert any(
-        not torch.equal(before, after)
-        for before, after in zip(statically_fitted, reinitialized)
-    )
-    assert any(
-        not torch.equal(before, after)
-        for before, after in zip(reinitialized, jointly_updated)
-    )
 
 
 def test_convex_stage_uses_attached_mapping_mask():
@@ -1016,7 +926,6 @@ def test_convex_adam_mindssc_override_composes_default_metric_settings():
 @pytest.mark.parametrize(
     "metric_name",
     [
-        "locor",
         "sigmi",
         "sigmi_structural_rep",
         "mindssc",

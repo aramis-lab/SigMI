@@ -1,0 +1,7 @@
+defaults:
+  - default_registration
+  - override /eval/metric@metric: null
+  - override /eval/registration/solver@solver: locor
+  - _self_
+
+metric: null

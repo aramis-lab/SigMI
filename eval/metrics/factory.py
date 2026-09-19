@@ -3,7 +3,6 @@ from eval.metrics.sigmi import SigMIMetric
 from eval.metrics.sigmi_structural_rep import SigMIStructuralRepMetric
 from eval.metrics.interface import EncodedMetric
 from eval.metrics.local_ncc import LocalNCCMetric
-from eval.metrics.locor import LocorMetric
 from eval.metrics.mattes_mi import MattesMIMetric
 from eval.metrics.mindssc import MINDSSCMetric
 from eval.metrics.nmi import NMIMetric
@@ -27,8 +26,6 @@ def build_metric(metric_cfg, model):
         return SigMIMetric(metric_cfg=metric_cfg, model=model)
     if metric_name == "sigmi_structural_rep":
         return SigMIStructuralRepMetric(metric_cfg=metric_cfg, model=model)
-    if metric_name == "locor":
-        return LocorMetric(metric_cfg=metric_cfg)
     if metric_name == "mindssc":
         return MINDSSCMetric(metric_cfg=metric_cfg)
     if metric_name == "anatomix":

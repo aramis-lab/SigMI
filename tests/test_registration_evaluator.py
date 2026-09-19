@@ -203,7 +203,7 @@ class _Solver:
                     "step": 0,
                     "stage": "test_stage",
                     "stage_step": 0,
-                    "loss": 1.0,
+                    "loss": None if metric is None else 1.0,
                 }
             ],
             "debug_warped": [
@@ -216,13 +216,15 @@ class _Solver:
         }
 
 
+@pytest.mark.parametrize("standalone", [False, True])
 def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
+    standalone,
     tmp_path,
     monkeypatch,
 ):
     registration_cfg = SimpleNamespace(
-        metric=SimpleNamespace(name="test_metric"),
-        solver=SimpleNamespace(name="test_solver"),
+        metric=None if standalone else SimpleNamespace(name="test_metric"),
+        solver=SimpleNamespace(name="ants_syn" if standalone else "multires_svf"),
         visualization=SimpleNamespace(
             max_samples=1,
             slicer=SimpleNamespace(enabled=False),
@@ -259,7 +261,11 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
             selection_cfg,
         ),
     )
-    monkeypatch.setattr(evaluator, "build_metric", lambda metric_cfg, model: metric)
+    def build_test_metric(metric_cfg, model):
+        assert not standalone, "standalone evaluation must not construct a metric"
+        return metric
+
+    monkeypatch.setattr(evaluator, "build_metric", build_test_metric)
     monkeypatch.setattr(
         evaluator,
         "build_solver",
@@ -323,6 +329,8 @@ def test_registration_eval_writes_metrics_and_runtime_for_every_sample(
         with metrics_path.open() as f:
             metrics = json.load(f)
         assert metrics["registration_runtime_seconds"] == runtime
+        assert metrics["metric"] == (None if standalone else "test_metric")
+        assert metrics["final_loss"] == (None if standalone else 1.0)
         assert "mean_original_resolution_patch_count" not in metrics
     assert json.loads(
         (registration_dir / "metrics" / "sample_0.json").read_text()
