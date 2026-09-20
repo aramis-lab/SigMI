@@ -1,4 +1,4 @@
-"""generate standalone test presets from completed LoCoR and ANTs HPOs.
+"""generate standalone test presets from completed LoCoR, ANTs and SynthMorph HPOs.
 
 pass explicit Hydra job directories; incomplete studies are reported and skipped.
 """
@@ -35,7 +35,7 @@ def generate(repo, run_dir, write):
     reg = cfg.eval.registration
     method = str(reg.solver.name)
     dataset = str(reg.data.name)
-    assert method in ("locor", "ants_syn"), method
+    assert method in ("locor", "ants_syn", "synthmorph"), method
     assert reg.metric is None
     assert reg.dataset.split == "val"
     assert reg.hpo.selection.method == "posterior_repeats"

@@ -14,7 +14,7 @@ from omegaconf import OmegaConf
 DATASETS = ("lumir", "abdomen", "resect", "trusted")
 FAMILIES = ("svf", "ca", "syn")
 BASE_METRICS = ("local_ncc", "mattes_mi", "nmi", "srwcr", "mindssc", "anatomix")
-SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07", "sigmi33_mask07")
+SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07")
 METRICS = BASE_METRICS + SIGMI_METRICS
 FAMILY_NAMES = {"svf": "MultiresSVF", "ca": "ConvexAdam", "syn": "FireANTs SyN"}
 SOLVER_NAMES = {"svf": "multires_svf", "ca": "convex_adam", "syn": "fireants_syn"}
@@ -30,7 +30,6 @@ METRIC_LABELS = {
     "anatomix": "Anatomix",
     "sigmi9_mask07": r"SigMI RF9 ($p=0.7$)",
     "sigmi17_mask07": r"SigMI RF17 ($p=0.7$)",
-    "sigmi33_mask07": r"SigMI RF33 ($p=0.7$)",
 }
 ANNOTATION_FIELDS = {
     "lumir": ("fixed_label_map_relfile", "moving_label_map_relfile"),

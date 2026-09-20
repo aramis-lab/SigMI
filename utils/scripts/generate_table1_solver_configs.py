@@ -378,6 +378,19 @@ def main():
         assert selectors == yaml.safe_load(
             (run_dir / ".hydra/overrides.yaml").read_text()
         ), f"saved start command differs from overrides: {run_dir}"
+        solver_selectors = [
+            value for value in selectors
+            if value.startswith("eval/registration/solver=")
+        ]
+        if not solver_selectors:
+            print(
+                f"IGNORED unrelated registration HPO without a Table 1 solver "
+                f"selector: {run_dir.relative_to(repo)}"
+            )
+            continue
+        assert len(solver_selectors) == 1, (
+            f"ambiguous HPO solver selector: {run_dir}"
+        )
         metric_selectors = [
             value.removeprefix("eval/metric@eval.registration.metric=")
             for value in selectors
