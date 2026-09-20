@@ -29,7 +29,11 @@ def test_synthmorph_config_and_metric_contract():
     with initialize_config_dir(version_base='1.3', config_dir=str(Path('config').resolve())):
         cfg = compose(config_name='pipeline', overrides=['eval/registration=synthmorph', 'data@eval.registration.data=lumir'])
     validate_solver_metric(cfg.eval.registration)
-    assert cfg.eval.registration.solver.regularization == 0.5
+    assert cfg.eval.registration.solver.regularization is None
+    space = cfg.eval.registration.hpo.search_space
+    assert list(space) == ['regularization']
+    assert space.regularization.path == 'eval.registration.solver.regularization'
+    assert 0 < space.regularization.low < space.regularization.high < 1
     assert cfg.eval.registration.solver.model == 'deform'
     cfg.eval.registration.metric = {'name': 'local_ncc'}
     with pytest.raises(AssertionError, match='metric=null'):

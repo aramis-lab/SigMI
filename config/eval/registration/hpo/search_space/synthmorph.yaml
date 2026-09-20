@@ -1,0 +1,12 @@
+# @package eval.registration.hpo
+# SynthMorph accepts regularization in (0, 1); larger values give smoother warps.
+# https://github.com/freesurfer/freesurfer/blob/dev/mri_synthmorph/mri_synthmorph
+# Our search uses [0.01, 0.99] to exclude the unsupported endpoints.
+study_name: synthmorph
+search_space:
+  regularization:
+    path: eval.registration.solver.regularization
+    distribution: float
+    low: 0.01
+    high: 0.99
+    log: false

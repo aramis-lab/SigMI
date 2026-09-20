@@ -2,6 +2,7 @@ defaults:
   - default_registration
   - override /eval/metric@metric: null
   - override /eval/registration/solver@solver: synthmorph
+  - override /eval/registration/hpo@hpo: synthmorph
   - _self_
 
 metric: null

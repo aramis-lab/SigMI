@@ -1,0 +1,7 @@
+# Inherit the standard HEBO budget and best-observed validation selection.
+defaults:
+  - hebo
+  - override search_space: synthmorph
+  - _self_
+
+study_name: synthmorph

@@ -2,11 +2,11 @@
 # https://hub.docker.com/r/freesurfer/synthmorph
 # OCI digest: sha256:4438987d847dcefd22bf274af4aa4db3f19bab22dc8641c928362cf229de6ff0
 # Deformable-only for prealigned LuMIR. Preserve native image headers.
-# Fixed released baseline parameters; no IO or external similarity metric.
+# Tune regularization; keep the remaining released defaults. No IO or external metric.
 name: synthmorph
 use_masks: ${..data.registration_integration.use_masks}
 model: deform
-regularization: 0.5
+regularization: null # merge the HPO result before evaluation; upstream default is 0.5
 integration_steps: 7
 extent: 256
 threads: 8
