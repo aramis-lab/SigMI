@@ -19,6 +19,7 @@ similarity:
   sigma: 5
   radius: 2
   dilation: 2
-# false: mask intensities after preprocessing; true: mask the optimization loss.
+# false: mask intensities after preprocessing; true: normalize IO losses over
+# target support intersected with warped source support, preserving input intensities.
 loss_function_masking: false
 intensity_conservation_loss: false # CT/CT only

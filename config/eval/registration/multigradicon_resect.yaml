@@ -1,0 +1,5 @@
+defaults:
+  - multigradicon
+  - override /data@data: resect
+  - override /eval/registration/solver@solver: multigradicon_resect
+  - _self_

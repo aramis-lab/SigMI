@@ -1,0 +1,11 @@
+# RESECT completeness baseline: retain the pretrained architecture and LuMIR IO settings.
+# Use overlap-normalized bidirectional IO with the dataset's ultrasound ROI.
+# Warp the US mask into MRI space for the reverse term; preserve both input images.
+# The 'mri' mode selects percentile normalization for US too; upstream has no US mode.
+defaults:
+  - multigradicon
+  - _self_
+
+fixed_modality: mri
+moving_modality: mri
+loss_function_masking: true

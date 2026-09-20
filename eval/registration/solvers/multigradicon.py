@@ -13,6 +13,7 @@ import torch
 
 from data.registration_transforms import compose_voxel_displacement_with_header_affines
 from eval.registration.multigradicon_upstream import make_network, preprocess
+from eval.registration.multigradicon_masking import enable_overlap_masking
 from eval.registration.solvers.interface import RegistrationSolver
 
 
@@ -82,6 +83,8 @@ class MultiGradICONSolver(RegistrationSolver):
             use_label=False,
             apply_intensity_conservation_loss=cfg.intensity_conservation_loss,
         )
+        if cfg.loss_function_masking:
+            enable_overlap_masking(self.network)
         self.network.regis_net.load_state_dict(
             torch.load(checkpoint, map_location="cpu", weights_only=True), strict=True,
         )
