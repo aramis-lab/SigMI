@@ -23,7 +23,7 @@ Each data config owns its registration mask policy through
 `registration_integration.use_masks`. The registration config interpolates it
 into `eval.registration.dataset.use_masks`, which all solvers read. This controls
 whether supplied masks participate in optimization; evaluation label maps remain
-separate. ANTs SyN still requires masks for its existing masked protocol.
+separate. ANTs SyN passes masks when enabled and runs without them otherwise.
 
 HPO filters the composed search space before constructing its sampler. A target
 path absent from the run configuration is warned about and excluded from trials,
@@ -163,7 +163,7 @@ the deformation-smoothing settings act on transformation parameters or fields.
 the compiled `antsRegistration` entrypoint through ANTsPy without a subprocess.
 The baseline arm applies one Mattes mutual-information metric to the raw input
 volumes. Feature arms apply one MeanSquares metric per prepared feature channel.
-All arms share the paper's deformable-only SyN transform, masks, iterations,
+All arms share the paper's deformable-only SyN transform, iterations,
 pyramid, and interpolation settings. The returned LPS physical warp is converted
 to the evaluator's XYZ moving-voxel displacement convention. The modular
 metric's own loss is diagnostic and is evaluated only for the initial and final

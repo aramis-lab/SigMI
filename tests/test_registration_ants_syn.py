@@ -201,10 +201,16 @@ def test_ants_lps_warp_converts_to_xyz_voxel_displacement(tmp_path):
 
 
 @pytest.mark.parametrize("visualize", [False, True])
-def test_standalone_ants_syn_runs_through_compiled_python_binding(tmp_path, visualize):
+@pytest.mark.parametrize("use_masks", [False, True])
+def test_standalone_ants_syn_runs_through_compiled_python_binding(tmp_path, visualize, use_masks):
     sample = _sample(tmp_path)
+    cfg = _solver_cfg(metric_name="mean_squares")
+    cfg.solver.use_masks = use_masks
+    if not use_masks:
+        sample["fixed_mask"] = None
+        sample["moving_mask"] = None
     solver = ANTsSyNSolver(
-        registration_cfg=_solver_cfg(metric_name="mean_squares"),
+        registration_cfg=cfg,
         device="cpu",
     )
 

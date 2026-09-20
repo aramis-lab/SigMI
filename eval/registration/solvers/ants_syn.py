@@ -107,13 +107,13 @@ def _run_ants_registration(
             ),
             "--interpolation",
             str(solver_cfg.interpolation),
-            "--masks",
-            (
-                f"[{get_pointer_string(fixed_mask)},"
-                f"{get_pointer_string(moving_mask)}]"
-            ),
         ]
     )
+    if solver_cfg.use_masks:
+        args.extend([
+            "--masks",
+            f"[{get_pointer_string(fixed_mask)},{get_pointer_string(moving_mask)}]",
+        ])
     exit_code = get_lib_fn("antsRegistration")(process_arguments(args))
     assert exit_code == 0, f"ANTs registration failed with exit code {exit_code}"
 
@@ -194,15 +194,21 @@ class ANTsSyNSolver(RegistrationSolver):
     def register(self, metric, sample, sample_dir):
         assert metric is None, "standalone ANTs does not accept an external metric"
         solver_cfg = self.registration_cfg.solver
-        assert bool(self.registration_cfg.solver.use_masks)
-        assert sample["fixed_mask"] is not None
-        assert sample["moving_mask"] is not None
+        if solver_cfg.use_masks:
+            assert sample["fixed_mask"] is not None
+            assert sample["moving_mask"] is not None
         assert len(solver_cfg.iterations) == len(solver_cfg.shrink_factors)
         assert len(solver_cfg.iterations) == len(solver_cfg.smoothing_sigmas)
         fixed_reference = ants.image_read(str(sample["fixed_path"]))
         moving_reference = ants.image_read(str(sample["moving_path"]))
-        fixed_mask = _ants_mask(fixed_reference, sample["fixed_mask"])
-        moving_mask = _ants_mask(moving_reference, sample["moving_mask"])
+        fixed_mask = (
+            _ants_mask(fixed_reference, sample["fixed_mask"])
+            if solver_cfg.use_masks else None
+        )
+        moving_mask = (
+            _ants_mask(moving_reference, sample["moving_mask"])
+            if solver_cfg.use_masks else None
+        )
         if str(solver_cfg.metric.name) == "mi":
             fixed_images = [fixed_reference]
             moving_images = [moving_reference]
