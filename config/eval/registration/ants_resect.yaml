@@ -1,0 +1,6 @@
+defaults:
+  - ants_syn
+  - override /data@data: resect
+  - override /eval/registration/solver@solver: ants_resect
+  - override /eval/registration/hpo@hpo: ants_resect
+  - _self_

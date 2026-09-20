@@ -1,0 +1,12 @@
+# Our RESECT adaptation: FireANTs table-1 scales and equal per-stage iteration budgets.
+# ANTs image smoothing is [1, 0] vox; reuse the LuMIR ANTs search bounds (n=20..80).
+# This is not a published RESECT ANTs recipe. Searched parameters remain null.
+defaults:
+  - ants_syn
+  - _self_
+
+iterations:
+  - ${eval.registration.solver.last_stage_iterations}
+  - ${eval.registration.solver.last_stage_iterations}
+shrink_factors: [2, 1]
+smoothing_sigmas: [1, 0]

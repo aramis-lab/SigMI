@@ -1,0 +1,7 @@
+# Reuse the LuMIR ANTs search space and 50 + 3x3 selection budget.
+# Dataset configuration supplies the RESECT validation TRE objective.
+defaults:
+  - ants_syn
+  - _self_
+
+study_name: ants_resect
