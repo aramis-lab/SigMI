@@ -1,0 +1,16 @@
+# source: LoCoR paper section 5.1 and locor-experiments ANTsApplication.
+# Reduced budget: 50 search evaluations + 3 candidates x 3 validation repeats.
+defaults:
+  - hebo
+  - override search_space: ants_syn
+  - _self_
+
+study_name: ants_syn
+search:
+  n_trials: 50
+selection:
+  method: posterior_repeats
+  n_candidates: 3
+  # GP refits for ranking existing trials; these do not run registration.
+  posterior_repeats: 50
+  repeat_seeds: [1001, 1002, 1003]

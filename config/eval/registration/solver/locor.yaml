@@ -1,11 +1,12 @@
+# Searched parameters stay null until HPO values are applied.
 # source: honkamj/locor src/locor/default_config.py and config_parameters.py
 # revision: d1b67058ba5e54d09283bb31b9d12d058881188f; standalone upstream defaults.
 name: locor
 use_masks: ${..data.registration_integration.use_masks}
-feature_learning_rate: 0.01
-base_dense_learning_rate: 0.04
-n_features: 5
-regularization_base_weight: 400.0
+feature_learning_rate: null
+base_dense_learning_rate: null
+n_features: null
+regularization_base_weight: null
 n_scalings_and_squarings: 6
 
 feature_extraction_parameters_reference:
@@ -20,7 +21,7 @@ feature_extraction_parameters_moving:
 # window std is in sampled-image voxels and becomes physical spacing in the adapter.
 image_parameters:
   similarity_sliding_window_stride: [3, 3, 3]
-  similarity_sliding_window_std: 0.8
+  similarity_sliding_window_std: null
   matrix_solve_epsilon: 0.0001
   similarity_logarithm_epsilon: 0.0001
   truncate_sliding_window_at_n_stds: 3.0
@@ -30,7 +31,7 @@ initial:
   enabled: true
   n_iterations: 80
   feature_learning_rate: ${eval.registration.solver.feature_learning_rate}
-  transformation_learning_rate: 0.005
+  transformation_learning_rate: null
   transformation_type:
     translation: true
     rotation: true

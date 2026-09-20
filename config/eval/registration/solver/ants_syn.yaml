@@ -1,19 +1,27 @@
-# standalone ANTs SyN; requires eval.registration.metric=null.
+# Searched parameters stay null until HPO values are applied.
+# source: locor-experiments/src/method/ants.py at
+# c17e4f3fa4246313d97cdafb6663602abdc59dbd; SyN only for prealigned LuMIR.
 name: ants_syn
-use_masks: true
-gradient_step: 0.15
-# SyN Gaussian field-smoothing variances in voxel space (not image-pyramid sigmas).
-update_field_variance: 3.0
-total_field_variance: 0.0
-iterations: [200, 200, 100]
-shrink_factors: [3, 2, 1]
-smoothing_sigmas: [3, 2, 0]
+
+use_masks: ${..data.registration_integration.use_masks}
+gradient_step: null
+windowing_quantile: null
+update_field_variance: null
+total_field_variance: null
+last_stage_iterations: null
+iterations:
+  - ${oc.eval:5 * ${eval.registration.solver.last_stage_iterations}}
+  - ${oc.eval:"round(3.5 * ${eval.registration.solver.last_stage_iterations})"}
+  - ${oc.eval:"round(2.5 * ${eval.registration.solver.last_stage_iterations})"}
+  - ${eval.registration.solver.last_stage_iterations}
+shrink_factors: [8, 4, 2, 1]
+smoothing_sigmas: [3, 2, 1, 0]
 smoothing_units: vox
 interpolation: Linear
 verbose: false
 metric:
   name: mi
   weight: 1.0
-  parameter: 48
-  sampling_strategy: Random
-  sampling_fraction: 0.666
+  parameter: 32
+  sampling_strategy: None
+  sampling_fraction: 1.0

@@ -1,0 +1,35 @@
+# @package eval.registration.hpo
+# source: https://github.com/honkamj/locor-experiments/blob/c17e4f3fa4246313d97cdafb6663602abdc59dbd/src/application/method.py
+# ANTsApplication, omitting rigid/affine parameters for prealigned LuMIR.
+study_name: ants_syn
+search_space:
+  syn_stepsize:
+    path: eval.registration.solver.gradient_step
+    distribution: float
+    low: 0.1
+    high: 2.0
+    log: false
+  windowing_quantile:
+    path: eval.registration.solver.windowing_quantile
+    distribution: float
+    low: 0.0
+    high: 0.05
+    log: false
+  update_field_variance:
+    path: eval.registration.solver.update_field_variance
+    distribution: float
+    low: 0.5
+    high: 8.0
+    log: false
+  total_field_variance:
+    path: eval.registration.solver.total_field_variance
+    distribution: float
+    low: 0.0
+    high: 2.0
+    log: false
+  syn_max_n_last_stage_iterations:
+    path: eval.registration.solver.last_stage_iterations
+    distribution: int
+    low: 20
+    high: 80
+    log: false

@@ -24,6 +24,13 @@ def _config():
         return compose(config_name="pipeline", overrides=[
             "run.name=locor_test", "eval/registration=locor",
             "eval.registration.solver.use_masks=true",
+            # Explicit upstream defaults for parity tests; production requires HPO values.
+            "eval.registration.solver.feature_learning_rate=0.01",
+            "eval.registration.solver.base_dense_learning_rate=0.04",
+            "eval.registration.solver.n_features=5",
+            "eval.registration.solver.regularization_base_weight=400.0",
+            "eval.registration.solver.initial.transformation_learning_rate=0.005",
+            "eval.registration.solver.image_parameters.similarity_sliding_window_std=0.8",
         ]).eval.registration
 
 

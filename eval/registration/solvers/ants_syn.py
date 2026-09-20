@@ -81,6 +81,8 @@ def _run_ants_registration(
         "1",
         "--output",
         f"[{output_prefix},{warped_path}]",
+        "--winsorize-image-intensities",
+        f"[{float(solver_cfg.windowing_quantile)},{1.0 - float(solver_cfg.windowing_quantile)}]",
         "--transform",
         (
             f"SyN[{float(solver_cfg.gradient_step)},"

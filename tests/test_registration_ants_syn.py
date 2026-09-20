@@ -34,6 +34,7 @@ def _solver_cfg(metric_name="mean_squares", n_iterations=1):
                 "use_masks": True,
                 "name": "ants_syn",
                 "gradient_step": 0.15,
+                "windowing_quantile": 0.005,
                 "update_field_variance": 3.0,
                 "total_field_variance": 0.0,
                 "iterations": [n_iterations],
@@ -95,7 +96,13 @@ def test_ants_syn_builds_literal_anatomix_paper_arguments(
     fixed = ants.from_numpy(np.ones((8, 9, 10), dtype=np.float32))
     moving = ants.from_numpy(np.ones((8, 9, 10), dtype=np.float32))
     mask = ants.from_numpy(np.ones((8, 9, 10), dtype=np.float32))
-    cfg = OmegaConf.load("config/eval/registration/solver/ants_syn.yaml")
+    cfg = _solver_cfg(metric_name="mi").solver
+    cfg.iterations = [200, 200, 100]
+    cfg.shrink_factors = [3, 2, 1]
+    cfg.smoothing_sigmas = [3, 2, 0]
+    cfg.metric.parameter = 48
+    cfg.metric.sampling_strategy = "Random"
+    cfg.metric.sampling_fraction = 0.666
     cfg.update_field_variance = update_variance
     cfg.total_field_variance = total_variance
     captured = {}
