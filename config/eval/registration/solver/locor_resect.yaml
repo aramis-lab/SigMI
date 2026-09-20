@@ -1,0 +1,98 @@
+# source: honkamj/locor_remind2reg25, config_final.py (ReMIND2Reg 2025).
+# Submission stage/feature settings; dataset masks follow the table-1 RESECT protocol.
+# Searched values remain null. Submission: weight=100, initial/dense LR=0.005,
+# feature LR=0.01, window std=1.4, n_features=5; diffusion stage weights [w, w/2].
+name: locor_remind2reg
+use_masks: ${..data.registration_integration.use_masks}
+feature_learning_rate: null
+base_dense_learning_rate: null
+n_features: null
+regularization_base_weight: null
+n_scalings_and_squarings: 6
+feature_extraction_parameters_reference: null
+feature_extraction_parameters_moving:
+  n_features: ${eval.registration.solver.n_features}
+  n_hidden_features: [32, 32]
+  use_derivative_magnitude: true
+  n_groups: 1
+image_parameters:
+  similarity_sliding_window_stride: [3, 3, 3]
+  similarity_sliding_window_std: null
+  matrix_solve_epsilon: 0.0001
+  similarity_logarithm_epsilon: 0.0001
+  truncate_sliding_window_at_n_stds: 3.0
+  truncate_image_smoothing_at_n_stds: 4.0
+initial:
+  enabled: true
+  n_iterations: 500
+  feature_learning_rate: ${eval.registration.solver.feature_learning_rate}
+  transformation_learning_rate: null
+  transformation_type:
+    translation: true
+    rotation: true
+    scale: false
+    shear: false
+  reference_image_parameters:
+    image_sampling_spacing_multiplier: 2.0
+    sampling_coordinates_padding: null
+    similarity_sliding_window_stride: ${eval.registration.solver.image_parameters.similarity_sliding_window_stride}
+    similarity_sliding_window_std: ${eval.registration.solver.image_parameters.similarity_sliding_window_std}
+    matrix_solve_epsilon: ${eval.registration.solver.image_parameters.matrix_solve_epsilon}
+    similarity_logarithm_epsilon: ${eval.registration.solver.image_parameters.similarity_logarithm_epsilon}
+    truncate_sliding_window_at_n_stds: ${eval.registration.solver.image_parameters.truncate_sliding_window_at_n_stds}
+    truncate_image_smoothing_at_n_stds: ${eval.registration.solver.image_parameters.truncate_image_smoothing_at_n_stds}
+  moving_image_parameters: null
+dense_stages:
+  - n_iterations: 200
+    feature_learning_rate: ${eval.registration.solver.feature_learning_rate}
+    deformation_learning_rate: ${eval.registration.solver.base_dense_learning_rate}
+    spline_grid_spacing_multiplier: 4.0
+    deformation_sampling_spacing_multiplier: 2.0
+    n_scalings_and_squarings: ${eval.registration.solver.n_scalings_and_squarings}
+    reference_image_parameters:
+      image_sampling_spacing_multiplier: 2.0
+      sampling_coordinates_padding: 10
+      similarity_sliding_window_stride: ${eval.registration.solver.image_parameters.similarity_sliding_window_stride}
+      similarity_sliding_window_std: ${eval.registration.solver.image_parameters.similarity_sliding_window_std}
+      matrix_solve_epsilon: ${eval.registration.solver.image_parameters.matrix_solve_epsilon}
+      similarity_logarithm_epsilon: ${eval.registration.solver.image_parameters.similarity_logarithm_epsilon}
+      truncate_sliding_window_at_n_stds: ${eval.registration.solver.image_parameters.truncate_sliding_window_at_n_stds}
+      truncate_image_smoothing_at_n_stds: ${eval.registration.solver.image_parameters.truncate_image_smoothing_at_n_stds}
+    moving_image_parameters: null
+    reference_regularization_parameters:
+      weight: ${eval.registration.solver.regularization_base_weight}
+      loss: diffusion
+      scale_weight_by_image_sampling_spacing_squared: false
+    moving_regularization_parameters: null
+  - n_iterations: 200
+    feature_learning_rate: ${eval.registration.solver.feature_learning_rate}
+    deformation_learning_rate: ${eval.registration.solver.base_dense_learning_rate}
+    spline_grid_spacing_multiplier: 4.0
+    deformation_sampling_spacing_multiplier: 2.0
+    n_scalings_and_squarings: ${eval.registration.solver.n_scalings_and_squarings}
+    reference_image_parameters:
+      image_sampling_spacing_multiplier: 1.0
+      sampling_coordinates_padding: 10
+      similarity_sliding_window_stride: ${eval.registration.solver.image_parameters.similarity_sliding_window_stride}
+      similarity_sliding_window_std: ${eval.registration.solver.image_parameters.similarity_sliding_window_std}
+      matrix_solve_epsilon: ${eval.registration.solver.image_parameters.matrix_solve_epsilon}
+      similarity_logarithm_epsilon: ${eval.registration.solver.image_parameters.similarity_logarithm_epsilon}
+      truncate_sliding_window_at_n_stds: ${eval.registration.solver.image_parameters.truncate_sliding_window_at_n_stds}
+      truncate_image_smoothing_at_n_stds: ${eval.registration.solver.image_parameters.truncate_image_smoothing_at_n_stds}
+    moving_image_parameters: null
+    reference_regularization_parameters:
+      weight: ${oc.eval:0.5 * ${eval.registration.solver.regularization_base_weight}}
+      loss: diffusion
+      scale_weight_by_image_sampling_spacing_squared: false
+    moving_regularization_parameters: null
+min_max_normalize: true
+reference_preprocessing_parameters:
+  - augment_with_derivative_magnitude: false
+    channels_as_batch_dimensions: false
+  - augment_with_derivative_magnitude: false
+    channels_as_batch_dimensions: false
+moving_preprocessing_parameters:
+  - augment_with_derivative_magnitude: false
+    channels_as_batch_dimensions: false
+  - augment_with_derivative_magnitude: false
+    channels_as_batch_dimensions: false

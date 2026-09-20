@@ -1,11 +1,17 @@
 from dataclasses import fields, is_dataclass
 from importlib import import_module
+from importlib.util import module_from_spec, spec_from_file_location
+import ast
+import sys
 from pathlib import Path
 
 from composable_mapping import LinearInterpolator
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 import pytest
+import optuna
+
+from eval.registration.hpo import study as study_module
 import torch
 
 from eval.registration.mapping_utils import registration_sample_mapping, moving_voxel_displacement
@@ -83,8 +89,8 @@ def _assert_parameters_equal(actual, expected):
     elif type(expected).__name__ == "AffineTransformationTypeDefinition":
         for name in ("translation", "rotation", "scale", "shear"):
             assert getattr(actual, name) == getattr(expected, name)
-    elif type(expected).__name__ == "BendingEnergy":
-        assert type(actual).__name__ == "BendingEnergy"
+    elif type(expected).__name__ in ("BendingEnergy", "Diffusion"):
+        assert type(actual).__name__ == type(expected).__name__
     else:
         assert actual == expected
 
@@ -281,3 +287,133 @@ def test_lumir_hpo_parameters_reach_both_sides_and_all_stages():
         assert stage.reference_regularization_parameters.weight == 100
         assert stage.reference_image_parameters.similarity_sliding_window_std == 1.3
         assert stage.moving_image_parameters.similarity_sliding_window_std == 1.3
+
+
+SUBMISSION = ROOT / "third_party/locor_remind2reg_submission_code"
+# Explicit published settings for parity tests only; HPO uses normal HEBO proposals.
+SUBMISSION_PARAMETERS = dict(
+    regularization_weight=100.0, affine_learning_rate=0.005,
+    base_dense_learning_rate=0.005, feature_learning_rate=0.01,
+    sliding_window_std=1.4, n_features=5,
+)
+
+
+def _resect_config():
+    with initialize_config_dir(version_base="1.3", config_dir=str(ROOT / "config")):
+        cfg = compose(config_name="pipeline", overrides=["eval/registration=locor_resect"])
+    return cfg
+
+
+@pytest.fixture
+def submission(monkeypatch):
+    if not SUBMISSION.is_dir():
+        pytest.skip("submission parity requires optional extracted third_party code")
+    # Load the extracted fork under its own name, avoiding the default locor fixture.
+    spec = spec_from_file_location("submission_locor", SUBMISSION / "locor/__init__.py",
+                                  submodule_search_locations=[str(SUBMISSION / "locor")])
+    package = module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "submission_locor", package)
+    spec.loader.exec_module(package)
+    registration = import_module("submission_locor.registration")
+    parameters = import_module("submission_locor.config_parameters")
+    affine = import_module("submission_locor.affine_transformation")
+    monkeypatch.setitem(sys.modules, "locor.config_parameters", parameters)
+    monkeypatch.setitem(sys.modules, "locor.affine_transformation", affine)
+    monkeypatch.syspath_prepend(str(SUBMISSION))
+    spec = spec_from_file_location("submission_config", SUBMISSION / "config_final.py")
+    defaults = module_from_spec(spec)
+    spec.loader.exec_module(defaults)
+    return registration, defaults
+
+
+def test_submission_definitions_are_unchanged_and_not_duplicated(submission):
+    base = ROOT / "eval/registration/locor_upstream"
+    for module in ("registration", "config_parameters", "feature_extractor"):
+        source_text = (SUBMISSION / f"locor/{module}.py").read_text()
+        actual_text = (base / f"remind2reg/{module}.py").read_text()
+        originals = {n.name: n for n in ast.parse(source_text).body
+                     if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        parent = {n.name: ast.dump(n) for n in ast.parse((base / f"{module}.py").read_text()).body
+                  if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        actual = {n.name: n for n in ast.parse(actual_text).body
+                  if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+        for name, node in originals.items():
+            if parent.get(name) == ast.dump(node):
+                assert name not in actual
+            else:
+                assert ast.get_source_segment(actual_text, actual[name]) == ast.get_source_segment(source_text, node)
+    assert (base / "remind2reg/diffusion.py").read_text().split("\n", 1)[1] == (SUBMISSION / "diffusion.py").read_text()
+
+
+def test_resect_hpo_and_submission_parameter_parity(submission):
+    _, defaults = submission
+    cfg = _resect_config()
+    hpo = cfg.eval.registration.hpo
+    assert cfg.eval.registration.data.name == "resect"
+    assert cfg.eval.registration.solver.use_masks
+    assert type(build_solver(cfg.eval.registration, "cpu", None)) is LoCoRSolver
+    assert cfg.eval.registration.metric is None
+    assert hpo.objective.direction == "minimize"
+    assert hpo.objective.metric == "curious2018_tre_mean_mm"
+    assert hpo.search.n_trials == 50
+    assert hpo.selection.n_candidates == 3
+    assert len(hpo.selection.repeat_seeds) == 3
+    for parameter in hpo.search_space.values():
+        assert OmegaConf.select(cfg, parameter.path) is None
+    cfg = apply_hpo_parameters(cfg, hpo, SUBMISSION_PARAMETERS)
+    reference, moving = _mappings(_sample())
+    actual = build_locor_parameters(cfg.eval.registration.solver, reference, moving)
+    expected = defaults.build_config(defaults.ConfigBuildingArguments(reference, moving))
+    _assert_parameters_equal(actual, expected)
+
+
+def test_resect_matches_submission_with_rigid_and_both_diffusion_stages(submission):
+    registration, defaults = submission
+    torch.set_num_threads(1)
+    cfg = _resect_config()
+    cfg = apply_hpo_parameters(cfg, cfg.eval.registration.hpo,
+                               SUBMISSION_PARAMETERS)
+    reg = cfg.eval.registration
+    sample = _sample()
+    sample["moving_mask"] = None  # RESECT table-1 ROI belongs to fixed ultrasound only.
+    reference, moving = _mappings(sample)
+    expected = defaults.build_config(defaults.ConfigBuildingArguments(reference, moving))
+    reg.solver.initial.n_iterations = 2
+    expected.affine_stage_parameters.n_iterations = 2
+    for stage, original in zip(reg.solver.dense_stages, expected.dense_stage_parameters):
+        stage.n_iterations = 2
+        original.n_iterations = 2
+    _assert_parameters_equal(build_locor_parameters(reg.solver, reference, moving), expected)
+    torch.manual_seed(91)
+    deformation, _ = registration.register(reference, moving, expected, devices=[torch.device("cpu")])
+    deformation = deformation.resample_to(reference.coordinate_system)
+    expected_displacement = moving_voxel_displacement(deformation, moving)[0]
+    expected_warped = (moving.modify_sampler(LinearInterpolator(extrapolation_mode="zeros"))
+                       @ deformation).resample_to(reference.coordinate_system).sample().generate_values()
+    torch.manual_seed(91)
+    result = build_solver(reg, "cpu", None).register(None, sample, None)
+    torch.testing.assert_close(result["displacement"], expected_displacement, rtol=0, atol=0)
+    torch.testing.assert_close(result["warped_moving"], expected_warped, rtol=0, atol=0)
+    assert torch.isfinite(result["displacement"]).all()
+    assert result["history"][0]["step"] == 6
+
+
+def test_resect_hpo_uses_hebo_proposals_and_resumes(tmp_path, monkeypatch):
+    cfg = _resect_config()
+    hpo = cfg.eval.registration.hpo
+    hpo.search.n_trials = 3
+    monkeypatch.setattr(study_module, "_validation_sample_ids", lambda cfg, output_dir: ["case"])
+    monkeypatch.setattr(study_module, "_run_or_load_evaluation", lambda **kwargs: {
+        "curious2018_tre_mean_mm": sum(float(v) for v in kwargs["parameters"].values())
+    })
+    monkeypatch.setattr(study_module, "best_posterior_trial_numbers",
+                        lambda study, sampler, n_candidates, repeats: [0, 1, 2])
+    summary = study_module.run_registration_hpo(cfg, None, tmp_path)
+    resumed = study_module.run_registration_hpo(cfg, None, tmp_path)
+    study = optuna.load_study(study_name="locor_resect", storage=f"sqlite:///{tmp_path / 'study.sqlite3'}")
+    assert len(study.trials) == 3
+    assert study.trials[0].system_attrs["hebo_suggestion"]["sobol_draws"] > 0
+    assert all("hebo_suggestion" in trial.system_attrs for trial in study.trials)
+    assert summary["selected_trial"] == resumed["selected_trial"]
+    assert len(summary["candidate_trials"]) == 3
+    assert all(len(candidate["repeat_values"]) == 3 for candidate in summary["candidate_trials"])

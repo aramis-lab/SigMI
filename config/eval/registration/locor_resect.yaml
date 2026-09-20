@@ -1,0 +1,6 @@
+defaults:
+  - locor
+  - override /data@data: resect
+  - override /eval/registration/solver@solver: locor_resect
+  - override /eval/registration/hpo@hpo: locor_resect
+  - _self_

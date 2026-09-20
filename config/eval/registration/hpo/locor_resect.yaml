@@ -1,0 +1,6 @@
+# Same published numeric bounds as LuMIR; submission rigid/diffusion stage structure.
+defaults:
+  - locor_brain
+  - _self_
+
+study_name: locor_resect

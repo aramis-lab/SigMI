@@ -15,6 +15,8 @@ SOLVERS = {
         ConvexAdamSolver, MultiResSVFSolver, FireANTsSyNSolver,
     )
 }
+# Both upstream variants share the same evaluator adapter.
+SOLVERS["locor_remind2reg"] = LoCoRSolver
 
 
 def validate_solver_metric(registration_cfg):
@@ -40,7 +42,7 @@ def build_solver(registration_cfg, device, model):
         return MultiResSVFSolver(registration_cfg=registration_cfg, device=device)
     if solver_name == "multigradicon":
         return MultiGradICONSolver(registration_cfg=registration_cfg, device=device)
-    if solver_name == "locor":
+    if solver_name in ("locor", "locor_remind2reg"):
         return LoCoRSolver(registration_cfg=registration_cfg, device=device)
     if solver_name == "ants_syn":
         return ANTsSyNSolver(
