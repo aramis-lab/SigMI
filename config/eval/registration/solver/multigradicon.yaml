@@ -15,7 +15,7 @@ moving_modality: mri
 io_iterations: 50
 io_learning_rate: 0.00002
 similarity:
-  name: lncc # lncc | lncc2 | mind
+  name: lncc2 # lncc | lncc2 | mind
   sigma: 5
   radius: 2
   dilation: 2
