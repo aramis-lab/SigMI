@@ -1,4 +1,5 @@
 from eval.metrics.factory import build_metric
+from eval.registration.solvers.synthmorph import SynthMorphSolver
 from eval.registration.solvers.ants_syn import ANTsSyNSolver
 from eval.registration.solvers.convex_adam import ConvexAdamSolver
 from eval.registration.solvers.locor import LoCoRSolver
@@ -10,7 +11,7 @@ from eval.registration.solvers.fireants_syn import FireANTsSyNSolver
 SOLVERS = {
     solver.name: solver
     for solver in (
-        ANTsSyNSolver, LoCoRSolver, MultiGradICONSolver,
+        ANTsSyNSolver, LoCoRSolver, MultiGradICONSolver, SynthMorphSolver,
         ConvexAdamSolver, MultiResSVFSolver, FireANTsSyNSolver,
     )
 }
@@ -31,6 +32,8 @@ def validate_solver_metric(registration_cfg):
 def build_solver(registration_cfg, device, model):
     validate_solver_metric(registration_cfg)
     solver_name = registration_cfg.solver.name
+    if solver_name == "synthmorph":
+        return SynthMorphSolver(registration_cfg=registration_cfg, device=device)
     if solver_name == "fireants_syn":
         return FireANTsSyNSolver(registration_cfg=registration_cfg, device=device)
     if solver_name == "multires_svf":

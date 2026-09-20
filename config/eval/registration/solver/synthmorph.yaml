@@ -1,0 +1,14 @@
+# source: official freesurfer/synthmorph:4 mri_synthmorph defaults.
+# https://hub.docker.com/r/freesurfer/synthmorph
+# OCI digest: sha256:4438987d847dcefd22bf274af4aa4db3f19bab22dc8641c928362cf229de6ff0
+# Deformable-only for prealigned LuMIR. Preserve native image headers.
+# Fixed released baseline parameters; no IO or external similarity metric.
+name: synthmorph
+use_masks: ${..data.registration_integration.use_masks}
+model: deform
+regularization: 0.5
+integration_steps: 7
+extent: 256
+threads: 8
+container_runtime: singularity
+container_image: ${project_root}/containers/synthmorph-4.sif

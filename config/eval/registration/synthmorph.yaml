@@ -1,0 +1,9 @@
+defaults:
+  - default_registration
+  - override /eval/metric@metric: null
+  - override /eval/registration/solver@solver: synthmorph
+  - _self_
+
+metric: null
+hpo:
+  study_name: synthmorph

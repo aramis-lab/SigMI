@@ -208,3 +208,6 @@ poetry.toml
 
 # LSP config files
 pyrightconfig.json
+
+# Downloaded registration runtime images
+/containers/
