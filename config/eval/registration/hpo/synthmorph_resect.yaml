@@ -1,0 +1,7 @@
+# Reuse the LuMIR regularization range [0.01, 0.99] and 50 + 3x3 budget.
+# The dataset supplies the RESECT validation TRE objective.
+defaults:
+  - synthmorph
+  - _self_
+
+study_name: synthmorph_resect

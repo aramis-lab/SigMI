@@ -1,0 +1,8 @@
+# RESECT completeness baseline: retain the released deformable inference settings.
+# SynthMorph has no registration-mask input or IO loss; preserve both native images.
+# Override the dataset mask default explicitly. Only regularization is searched.
+defaults:
+  - synthmorph
+  - _self_
+
+use_masks: false

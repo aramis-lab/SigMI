@@ -1,0 +1,9 @@
+defaults:
+  - synthmorph
+  - override /data@data: resect
+  - override /eval/registration/solver@solver: synthmorph_resect
+  - override /eval/registration/hpo@hpo: synthmorph_resect
+  - _self_
+
+hpo:
+  study_name: synthmorph_resect
