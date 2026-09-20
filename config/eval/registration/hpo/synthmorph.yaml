@@ -1,7 +1,15 @@
-# Inherit the standard HEBO budget and best-observed validation selection.
+# Same reduced budget as ANTs/LoCoR: 50 search evaluations + 3 candidates x 3 repeats.
 defaults:
   - hebo
   - override search_space: synthmorph
   - _self_
 
 study_name: synthmorph
+search:
+  n_trials: 50
+selection:
+  method: posterior_repeats
+  n_candidates: 3
+  # GP refits for ranking existing trials; these do not run registration.
+  posterior_repeats: 50
+  repeat_seeds: [1001, 1002, 1003]
