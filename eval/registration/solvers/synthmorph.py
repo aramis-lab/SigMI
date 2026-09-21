@@ -4,6 +4,7 @@
 from os import environ
 from pathlib import Path
 from subprocess import run
+import sys
 from tempfile import TemporaryDirectory
 
 import nibabel as nib
@@ -77,6 +78,8 @@ class SynthMorphSolver(RegistrationSolver):
             if sample_dir is not None:
                 Path(sample_dir).mkdir(parents=True, exist_ok=True)
                 (Path(sample_dir) / 'synthmorph.log').write_text(completed.stdout + completed.stderr)
+            if completed.returncode != 0:
+                print(completed.stdout + completed.stderr, file=sys.stderr, flush=True)
             completed.check_returncode()
             warp = nib.load(work / 'warp.nii.gz')
             assert warp.shape == (*sample['fixed'].shape[2:], 3)

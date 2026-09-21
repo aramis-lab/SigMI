@@ -1,4 +1,5 @@
 import collections
+import logging
 from collections.abc import MutableMapping, Sequence
 import random
 from typing import Any
@@ -22,9 +23,15 @@ import torch
 from torch.quasirandom import SobolEngine
 
 
+# HEBO imports gpy_wgp, which globally disables INFO and WARNING messages.
+# Restore trial progress and failure tracebacks for the registration application.
+logging.disable(logging.NOTSET)
+
+
 # HEBO's pymoo 0.5 stack still uses aliases removed by Python 3.10 and NumPy 1.24.
 collections.MutableMapping = MutableMapping
-np.bool = bool
+# Keep NumPy scalar/array conversion; Python bool breaks np.testing assertions.
+np.bool = np.bool_
 np.float = float
 np.int = int
 np.object = object

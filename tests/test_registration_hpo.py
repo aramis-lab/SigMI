@@ -3,6 +3,7 @@ from pathlib import Path
 from hydra import compose, initialize_config_dir
 from hebo.acq_optimizers.evolution_optimizer import EvolutionOpt
 from hebo.optimizers import hebo as hebo_module
+import numpy as np
 import optuna
 from optuna.distributions import (
     CategoricalDistribution,
@@ -627,3 +628,11 @@ def test_registration_hpo_continues_until_target_after_invalid_trial(
         optuna.trial.TrialState.COMPLETE
     ) == 2
     assert all(gc_after_trial_values)
+
+
+def test_hebo_import_preserves_numpy_boolean_array_assertions():
+    """the HEBO compatibility aliases must not break SynthMorph header checks."""
+    assert np.bool is np.bool_
+    np.testing.assert_allclose(np.eye(4), np.eye(4), atol=1e-4)
+    with pytest.raises(AssertionError):
+        np.testing.assert_allclose(np.eye(4), np.zeros((4, 4)), atol=1e-4)
