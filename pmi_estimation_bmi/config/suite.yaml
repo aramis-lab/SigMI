@@ -17,6 +17,14 @@ integration:
   sizes: [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]
   seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
   stream: 1
+# Our independent-reference experiment; frozen B=256 critics, fixed held-out queries.
+reference:
+  batch_size: 256
+  pool_size: 10000
+  sizes: [7, 15, 31, 63, 127, 255, 511, 1023, 2047, 4095]
+  subset_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  pool_stream: 2
+  subset_stream: 3
 train:
   # BMI defaults: check the held-out objective every 250 updates; stop after
   # two checks without a new best score. The patience rule lives in BMI.

@@ -18,3 +18,9 @@ plot:
   batch_size: 16
   grid_steps: 21
   scatter_points: 64
+
+reference:
+  batch_size: 16
+  pool_size: 32
+  sizes: [3, 7]
+  subset_seeds: [0, 1]

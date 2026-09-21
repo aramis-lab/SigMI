@@ -25,6 +25,7 @@ from pmi_estimation_bmi.critics import OBJECTIVES, make_critic
 from pmi_estimation_bmi.evaluation import errors, evaluate, mi_functional, validation_objective
 from pmi_estimation_bmi.plots import make_artifacts
 from pmi_estimation_bmi.tasks import OracleTask, sample_key
+from pmi_estimation_bmi.reference import run_reference_study
 
 
 LABELS = {'sigmi': 'SigMI', 'infonce_representation': 'RepInfoNCE', 'infonce': 'InfoNCE', 'nwj': 'NWJ'}
@@ -177,6 +178,7 @@ def main(cfg: DictConfig):
         # Release compiled shapes before moving to the next dimensionality.
         jax.clear_caches()
     make_artifacts(cfg, out)
+    run_reference_study(cfg, out)
     count = len(cfg.task_names) * len(cfg.seeds) * len(cfg.batch_sizes) * len(cfg.methods)
     write_json(out / 'complete.json', dict(completed_fits=count, artifacts_complete=True))
     print(f'Completed {count} fits and all artifacts: {out}', flush=True)
