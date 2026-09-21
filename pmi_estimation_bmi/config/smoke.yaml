@@ -1,0 +1,20 @@
+defaults:
+  - suite
+  - _self_
+# Pipeline validation only; never report this as a scientific result.
+output_dir: pmi_estimation_bmi/results/v2_smoke
+batch_sizes: [16, 32]
+seeds: [0]
+n_samples: 128
+mi_samples: 256
+train:
+  steps: 10
+  log_every: 2
+integration:
+  batch_size: 16
+  sizes: [8, 16]
+  seeds: [0, 1]
+plot:
+  batch_size: 16
+  grid_steps: 21
+  scatter_points: 64

@@ -1,0 +1,66 @@
+# BMI v2 BMM tasks; upstream definitions are preserved in upstream/v2_config.py.
+# Defaults run the entire study from one entry point. No Hydra multirun needed.
+output_dir: pmi_estimation_bmi/results/v2_bmm
+resume: true
+methods: [sigmi, infonce_representation, infonce, nwj]
+task_names: [x, ai, waves, galaxy, concentric_3_5, concentric_5_5, concentric_3_10, concentric_5_10, concentric_25_5, inliers_5_02, inliers_25_02, inliers_5_05, inliers_25_05]
+batch_sizes: [16, 32, 64, 128, 256]
+seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+# Fixed evaluation size for the training-batch comparison.
+n_samples: 5000
+train_fraction: 0.5
+mi_samples: 100000
+# Stock how_good_integration_is.smk evaluation grid and 20 sample seeds.
+# Only B=256 needs this sweep; all B receive the fixed held-out evaluation.
+integration:
+  batch_size: 256
+  sizes: [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192]
+  seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+  stream: 1
+train:
+  # BMI defaults: check the held-out objective every 250 updates; stop after
+  # two checks without a new best score. The patience rule lives in BMI.
+  early_stopping: true
+  steps: 10000
+  learning_rate: 0.1
+  log_every: 250
+critic:
+  concat_hidden: [16, 8]
+  representation_dim: 8
+  # Only SigMI has a learned scale and bias; RepInfoNCE uses plain dot products.
+  temperature: 10.0
+  # Choose one hidden-layer width per tower to stay below the stock MLP budget.
+  minimum_parameter_ratio: 0.9
+plot:
+  seed: 0
+  batch_size: 256
+  grid_steps: 101
+  extent: [-5, 5]
+  pmi_limits: [-10, 5]
+  histogram_range: [-5, 5]
+  histogram_bins: 50
+  scatter_points: 2500
+  columns: 4
+  dpi: 150
+sampling:
+  training_stream: 0
+# Distribution parameters below match the 13 BMM entries of BMI v2 exactly.
+tasks:
+  x: {_target_: bmi.benchmark.tasks.mixtures.task_x, gaussian_correlation: 0.9}
+  ai: {_target_: bmi.benchmark.tasks.mixtures.task_ai}
+  waves: {_target_: bmi.benchmark.tasks.mixtures.task_waves, n_components: 12, wave_amplitude: 5.0, wave_frequency: 3.0}
+  galaxy: {_target_: bmi.benchmark.tasks.mixtures.task_galaxy, speed: 0.5, distance: 3.0}
+  concentric_3_5: {_target_: bmi.benchmark.tasks.mixtures.task_concentric_multinormal, dim_x: 3, n_components: 5}
+  concentric_5_5: {_target_: bmi.benchmark.tasks.mixtures.task_concentric_multinormal, dim_x: 5, n_components: 5}
+  concentric_3_10: {_target_: bmi.benchmark.tasks.mixtures.task_concentric_multinormal, dim_x: 3, n_components: 10}
+  concentric_5_10: {_target_: bmi.benchmark.tasks.mixtures.task_concentric_multinormal, dim_x: 5, n_components: 10}
+  concentric_25_5: {_target_: bmi.benchmark.tasks.mixtures.task_concentric_multinormal, dim_x: 25, n_components: 5}
+  inliers_5_02: {_target_: bmi.benchmark.tasks.mixtures.task_multinormal_sparse_w_inliers, dim_x: 5, dim_y: 5, inlier_fraction: 0.2}
+  inliers_25_02: {_target_: bmi.benchmark.tasks.mixtures.task_multinormal_sparse_w_inliers, dim_x: 25, dim_y: 25, inlier_fraction: 0.2}
+  inliers_5_05: {_target_: bmi.benchmark.tasks.mixtures.task_multinormal_sparse_w_inliers, dim_x: 5, dim_y: 5, inlier_fraction: 0.5}
+  inliers_25_05: {_target_: bmi.benchmark.tasks.mixtures.task_multinormal_sparse_w_inliers, dim_x: 25, dim_y: 25, inlier_fraction: 0.5}
+hydra:
+  run:
+    dir: ${output_dir}/hydra/${now:%Y%m%d_%H%M%S}
+  job:
+    chdir: false

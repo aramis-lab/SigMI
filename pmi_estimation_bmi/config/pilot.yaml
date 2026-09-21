@@ -1,0 +1,8 @@
+defaults:
+  - suite
+  - _self_
+output_dir: pmi_estimation_bmi/results/v2_pilot
+# One complete task for inspecting scientific behavior before the full study.
+task_names: [x]
+batch_sizes: [256]
+seeds: [0]
