@@ -11,6 +11,8 @@ inverse_consistency_weight: 1.5
 # Set both explicitly for each dataset; MRI/US use is not an upstream US protocol.
 fixed_modality: mri
 moving_modality: mri
+# Adapter-only US mode: percentile over positive voxels, with zero padding retained.
+ultrasound_quantile: 0.99
 # null disables instance optimization; 50 matches the upstream CLI default.
 io_iterations: 50
 io_learning_rate: 0.00002

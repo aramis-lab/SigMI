@@ -12,9 +12,24 @@ import numpy as np
 import torch
 
 from data.registration_transforms import compose_voxel_displacement_with_header_affines
-from eval.registration.multigradicon_upstream import make_network, preprocess
+from eval.registration.multigradicon_upstream import apply_mask, make_network, preprocess
 from eval.registration.multigradicon_masking import enable_overlap_masking
 from eval.registration.solvers.interface import RegistrationSolver
+
+
+def _preprocess(image, modality, ultrasound_quantile, segmentation=None):
+    """normalize sparse ultrasound using nonzero support, keeping padding zero."""
+    if modality != "us":
+        return preprocess(image, modality, segmentation)
+    values = torch.from_numpy(itk.array_from_image(image))
+    assert torch.isfinite(values).all() and (values >= 0).all()
+    support = values[values > 0]
+    assert support.numel() > 0
+    assert 0 < ultrasound_quantile <= 1
+    upper = torch.quantile(support, ultrasound_quantile).item()
+    image = itk.clamp_image_filter(image, Bounds=(0., upper))
+    image = itk.shift_scale_image_filter(image, shift=0., scale=1 / upper)
+    return image if segmentation is None else apply_mask(image, segmentation)
 
 
 def _similarity(cfg):
@@ -106,8 +121,8 @@ class MultiGradICONSolver(RegistrationSolver):
         if cfg.loss_function_masking:
             transform, _, loss = register_pair_with_mask(
                 self.network,
-                preprocess(moving, cfg.moving_modality),
-                preprocess(fixed, cfg.fixed_modality),
+                _preprocess(moving, cfg.moving_modality, cfg.ultrasound_quantile),
+                _preprocess(fixed, cfg.fixed_modality, cfg.ultrasound_quantile),
                 mask_A=moving_mask,
                 mask_B=fixed_mask,
                 finetune_steps=cfg.io_iterations,
@@ -117,8 +132,8 @@ class MultiGradICONSolver(RegistrationSolver):
         else:
             transform, _, loss = register_pair(
                 self.network,
-                preprocess(moving, cfg.moving_modality, moving_mask),
-                preprocess(fixed, cfg.fixed_modality, fixed_mask),
+                _preprocess(moving, cfg.moving_modality, cfg.ultrasound_quantile, moving_mask),
+                _preprocess(fixed, cfg.fixed_modality, cfg.ultrasound_quantile, fixed_mask),
                 finetune_steps=cfg.io_iterations,
                 learning_rate=cfg.io_learning_rate,
                 return_artifacts=True,

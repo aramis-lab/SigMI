@@ -90,8 +90,23 @@ def test_preprocessing_matches_cloned_upstream(modality):
     spec.loader.exec_module(reference)
     sample = _sample()
     image = adapter._itk_image(sample["fixed"] * 3000 - 1200, sample["fixed_nifti_affine"])
-    np.testing.assert_array_equal(np.array(preprocess(image, modality)),
+    np.testing.assert_array_equal(np.array(adapter._preprocess(image, modality, .99)),
                                   np.array(reference.preprocess(image, modality)))
+
+
+def test_sparse_ultrasound_normalization_preserves_padding_and_geometry():
+    values = np.zeros((20, 30, 40), dtype=np.float32)
+    values[0, 0, :4] = [10, 20, 30, 100]
+    image = itk.image_from_array(values)
+    image.SetSpacing((1.2, 2.3, 3.4))
+    image.SetOrigin((4., 5., 6.))
+    assert np.quantile(values, .99) == 0
+    normalized = adapter._preprocess(image, "us", .5)
+    expected = np.clip(values / 25., 0, 1)
+    np.testing.assert_allclose(itk.array_from_image(normalized), expected)
+    assert tuple(normalized.GetSpacing()) == tuple(image.GetSpacing())
+    assert tuple(normalized.GetOrigin()) == tuple(image.GetOrigin())
+    np.testing.assert_array_equal(normalized.GetDirection(), image.GetDirection())
 
 
 def test_itk_boundary_preserves_xyz_and_physical_geometry():
