@@ -94,21 +94,32 @@ def run_reference_study(cfg, out):
                 model = eqx.tree_deserialise_leaves(fit / 'critic.eqx', model)
                 target = destination / method
                 target.mkdir(exist_ok=True)
-                for size in ref.sizes:
-                    path = target / f'r{size}.npz'
-                    if not path.exists():
-                        if method in ('sigmi', 'nwj'):
-                            scores = np.asarray(reference_pmi(model, method, x, y, reference_y[:1], ref.batch_size))
-                            predictions = np.broadcast_to(scores, (len(ref.subset_seeds), len(ix))).copy()
-                        else:
-                            predictions = np.stack([np.asarray(reference_pmi(model, method, x, y,
-                                reference_y[subset[:size]], ref.batch_size)) for subset in indices])
-                        assert np.isfinite(predictions).all()
-                        temporary = path.with_name(f'{path.stem}.tmp.npz')
-                        np.savez_compressed(temporary, pmi=predictions)
-                        temporary.replace(path)
+                path = target / 'predictions.npz'
+                cached = {}
+                if path.exists():
                     with np.load(path) as saved:
-                        predictions = saved['pmi']
+                        cached = dict(saved)
+                # Invariant pointwise methods are evaluated and stored only once.
+                keys = ['fixed'] if method in ('sigmi', 'nwj') else [f'r{size}' for size in ref.sizes]
+                for score_key in keys:
+                    if score_key in cached:
+                        continue
+                    if score_key == 'fixed':
+                        prediction = np.asarray(reference_pmi(model, method, x, y, reference_y[:1], ref.batch_size))
+                    else:
+                        size = int(score_key[1:])
+                        prediction = np.stack([np.asarray(reference_pmi(model, method, x, y,
+                            reference_y[subset[:size]], ref.batch_size)) for subset in indices])
+                    assert np.isfinite(prediction).all()
+                    cached[score_key] = prediction
+                    temporary = path.with_name('predictions.tmp.npz')
+                    np.savez_compressed(temporary, **cached)
+                    temporary.replace(path)
+                for size in ref.sizes:
+                    if method in ('sigmi', 'nwj'):
+                        predictions = np.broadcast_to(cached['fixed'], (len(ref.subset_seeds), len(ix)))
+                    else:
+                        predictions = cached[f'r{size}']
                     pair_sd = np.std(predictions.astype(np.float64), axis=0, ddof=1)
                     for repeat, prediction in zip(ref.subset_seeds, predictions):
                         records.append(dict(task=task_name, training_seed=seed, method=method,

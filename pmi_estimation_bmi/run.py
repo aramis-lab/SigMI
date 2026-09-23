@@ -26,6 +26,8 @@ from pmi_estimation_bmi.evaluation import errors, evaluate, mi_functional, valid
 from pmi_estimation_bmi.plots import make_artifacts
 from pmi_estimation_bmi.tasks import OracleTask, sample_key
 from pmi_estimation_bmi.reference import run_reference_study
+from pmi_estimation_bmi.schedule import fit_schedule
+from pmi_estimation_bmi.integration_store import integration_key, read_integrations, write_integrations
 
 
 LABELS = {'sigmi': 'SigMI', 'infonce_representation': 'RepInfoNCE', 'infonce': 'InfoNCE', 'nwj': 'NWJ'}
@@ -141,20 +143,22 @@ def run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_ke
     summary['pmi_requires_reference'] = method in ('infonce', 'infonce_representation')
     write_json(directory / 'metrics.json', summary)
     if batch == cfg.integration.batch_size:
+        dest = directory / 'integration.json'
+        integrations = read_integrations(dest)
         for n in cfg.integration.sizes:
             for evaluation_seed in cfg.integration.seeds:
-                dest = directory / 'integration' / f'n{n}_seed{evaluation_seed}.json'
-                if dest.exists():
+                key = integration_key(n, evaluation_seed)
+                if key in integrations:
                     continue
                 rx, ry, oracle = task.sample(n, sample_key(evaluation_seed, cfg.integration.stream))
                 rx = (rx - jnp.asarray(data['mean_x'])) / jnp.asarray(data['scale_x'])
                 ry = (ry - jnp.asarray(data['mean_y'])) / jnp.asarray(data['scale_y'])
                 estimate = float(mi_functional(model, method, rx, ry, batch))
                 assert np.isfinite(estimate)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                write_json(dest, dict(task=task_name, estimator=LABELS[method], method=method,
+                integrations[key] = dict(task=task_name, estimator=LABELS[method], method=method,
                     training_seed=seed, evaluation_seed=evaluation_seed, batch_size=batch,
-                    n_points=n, estimate=estimate, oracle_mc=float(oracle.mean())))
+                    n_points=n, estimate=estimate, oracle_mc=float(oracle.mean()))
+                write_integrations(dest, integrations)
     write_json(directory / 'complete.json', dict(complete=True))
 
 
@@ -162,7 +166,7 @@ def run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_ke
 def main(cfg: DictConfig):
     assert list(cfg.methods) == ['sigmi', 'infonce_representation', 'infonce', 'nwj']
     assert cfg.plot.seed in cfg.seeds and cfg.plot.batch_size in cfg.batch_sizes
-    assert cfg.integration.batch_size in cfg.batch_sizes
+    assert cfg.integration.batch_size == cfg.reference.batch_size == cfg.plot.batch_size == cfg.baseline_batch_size
     assert max(cfg.batch_sizes) <= int(cfg.n_samples * cfg.train_fraction)
     assert min(cfg.integration.sizes) >= 2
     assert 0 < cfg.train.log_every <= cfg.train.steps
@@ -171,15 +175,14 @@ def main(cfg: DictConfig):
         task = OracleTask(cfg.tasks[task_name], cfg.mi_samples)
         for seed in cfg.seeds:
             data, init_key, fit_key = prepare_data(task, cfg, seed, out / task_name / f'seed_{seed}')
-            for batch in cfg.batch_sizes:
-                for method in cfg.methods:
-                    run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_key, out)
+            for batch, method in fit_schedule(cfg):
+                run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_key, out)
         print(f'{task_name}: completed all fits and evaluations', flush=True)
         # Release compiled shapes before moving to the next dimensionality.
         jax.clear_caches()
     make_artifacts(cfg, out)
     run_reference_study(cfg, out)
-    count = len(cfg.task_names) * len(cfg.seeds) * len(cfg.batch_sizes) * len(cfg.methods)
+    count = len(cfg.task_names) * len(cfg.seeds) * len(list(fit_schedule(cfg)))
     write_json(out / 'complete.json', dict(completed_fits=count, artifacts_complete=True))
     print(f'Completed {count} fits and all artifacts: {out}', flush=True)
 

@@ -19,6 +19,8 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 from pmi_estimation_bmi import bmi_plot_functions as bmi_plot
+from pmi_estimation_bmi.schedule import fit_schedule
+from pmi_estimation_bmi.integration_store import integration_key, read_integrations
 from pmi_estimation_bmi.critics import make_critic, sigmi_pmi
 from pmi_estimation_bmi.evaluation import pair_scores
 from pmi_estimation_bmi.tasks import OracleTask
@@ -102,19 +104,19 @@ def make_artifacts(cfg, out):
     records, integration = [], []
     for task_name in cfg.task_names:
         for seed in cfg.seeds:
-            for batch in cfg.batch_sizes:
-                for method in cfg.methods:
-                    directory = out / task_name / f'seed_{seed}' / f'batch_{batch}' / method
-                    assert json.loads((directory / 'complete.json').read_text())['complete']
-                    records.append(json.loads((directory / 'metrics.json').read_text()))
-                    if batch == cfg.integration.batch_size:
-                        for n in cfg.integration.sizes:
-                            for s in cfg.integration.seeds:
-                                integration.append(json.loads((directory / 'integration' / f'n{n}_seed{s}.json').read_text()))
+            for batch, method in fit_schedule(cfg):
+                directory = out / task_name / f'seed_{seed}' / f'batch_{batch}' / method
+                assert json.loads((directory / 'complete.json').read_text())['complete']
+                records.append(json.loads((directory / 'metrics.json').read_text()))
+                if batch == cfg.integration.batch_size:
+                    table = read_integrations(directory / 'integration.json')
+                    for n in cfg.integration.sizes:
+                        for s in cfg.integration.seeds:
+                            integration.append(table[integration_key(n, s)])
     metrics, estimates = pd.DataFrame(records), pd.DataFrame(integration)
     metrics.to_csv(out / 'results.csv', index=False)
     estimates.to_csv(out / 'integration.csv', index=False)
-    counts = metrics[['task', 'method', 'parameters', 'baseline_parameters', 'parameter_ratio', 'representation_width']].drop_duplicates()
+    counts = metrics[['task', 'method', 'parameters', 'baseline_parameters', 'parameter_ratio', 'representation_hidden']].drop_duplicates()
     counts.to_csv(out / 'parameter_counts.csv', index=False)
     summary = metrics.groupby(['task', 'batch_size', 'estimator'])[['pmi_mae', 'pmi_rmse', 'pmi_bias', 'mi_estimate', 'mi_error']].agg(['mean', 'std'])
     summary.to_csv(out / 'summary.csv')
@@ -157,7 +159,7 @@ def make_artifacts(cfg, out):
         fig, axes = panel_grid(len(cfg.task_names), cfg)
         for ax, task_name in zip(axes, cfg.task_names):
             task_metrics = metrics[metrics.task == task_name]
-            for method in cfg.methods:
+            for method in cfg.batch_sweep_methods:
                 data = task_metrics[task_metrics.method == method].groupby('batch_size')[metric].agg(['mean', 'std'])
                 points, mean, std = data.index.to_numpy(), data['mean'].to_numpy(), data['std'].to_numpy()
                 name = LABELS[method]

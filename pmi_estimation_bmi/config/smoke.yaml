@@ -4,6 +4,7 @@ defaults:
 # Pipeline validation only; never report this as a scientific result.
 output_dir: pmi_estimation_bmi/results/v2_smoke
 batch_sizes: [16, 32]
+baseline_batch_size: 16
 seeds: [0]
 n_samples: 128
 mi_samples: 256

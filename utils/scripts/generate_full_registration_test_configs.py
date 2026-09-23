@@ -104,7 +104,7 @@ def generate(repo, run_dir, write):
         "hpo": {"study_name": method},
     }
     stem = f"{dataset}_{output_method}"
-    output = repo / "config/eval/registration/full_registration" / f"{stem}.yaml"
+    output = repo / "config/eval/registration/table2" / f"{stem}.yaml"
     text = HEADER + f"# source: {hpo}/study_summary.json\n"
     text += f"# selected trial: {winner['trial_number']}; {objective}: {winner['mean_objective']}\n"
     text += yaml.safe_dump(body, sort_keys=False)
@@ -126,7 +126,7 @@ def generate(repo, run_dir, write):
         output.write_text(text)
         with initialize_config_dir(version_base="1.3", config_dir=str(repo / "config")):
             actual = compose(config_name="pipeline", overrides=[
-                "run.name=full_registration_config_check", f"eval/registration=full_registration/{stem}",
+                "run.name=full_registration_config_check", f"eval/registration=table2/{stem}",
             ])
         assert actual.eval.registration.dataset.split == "test"
         assert actual.eval.registration.data.name == dataset
@@ -134,7 +134,7 @@ def generate(repo, run_dir, write):
         assert OmegaConf.to_container(actual.eval.registration.solver, resolve=True) == OmegaConf.to_container(expected.eval.registration.solver, resolve=True)
         assert OmegaConf.to_container(actual.eval.registration.data, resolve=True) == OmegaConf.to_container(reg.data, resolve=True), "dataset changed since HPO"
     print(f"{'WROTE' if write else 'READY'} {output.relative_to(repo)}: selected trial {winner['trial_number']}")
-    print(f"pixi run python eval_registration.py eval/registration=full_registration/{stem}")
+    print(f"pixi run python eval_registration.py eval/registration=table2/{stem}")
 
 
 def main():

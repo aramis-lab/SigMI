@@ -100,5 +100,9 @@ jaxlib = "==0.4.28"
 hydra-core = ">=1.3.2,<2"
 matplotlib = ">=3.8,<4"
 
+# Use the matching CUDA plugin on Linux; macOS keeps CPU JAX.
+[feature.bmi.target.linux-64.pypi-dependencies]
+jax = { version = "==0.4.28", extras = ["cuda12"] }
+
 [environments]
 bmi = { features = ["bmi"], no-default-feature = true }

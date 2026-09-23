@@ -1,4 +1,4 @@
-"""our only new models/objective: parameter-matched cosine towers and sigmoid BCE.
+"""our only new models/objective: shared learned-temperature cosine towers and sigmoid BCE.
 
 BMI's concatenated MLP and InfoNCE/NWJ objectives are imported without changes.
 """
@@ -11,45 +11,47 @@ from bmi.estimators.neural._backend_quadratic_memory import get_full_scores, inf
 
 
 class Encoder(eqx.Module):
-    hidden: eqx.nn.Linear
-    projection: eqx.nn.Linear
+    layers: tuple
 
-    def __init__(self, key, dim, width, representation_dim):
-        hidden_key, projection_key = jax.random.split(key)
-        self.hidden = eqx.nn.Linear(dim, width, key=hidden_key)
-        self.projection = eqx.nn.Linear(width, representation_dim, key=projection_key)
+    def __init__(self, key, dim, hidden, representation_dim):
+        dimensions = [dim, *hidden, representation_dim]
+        keys = jax.random.split(key, len(dimensions) - 1)
+        self.layers = tuple(eqx.nn.Linear(a, b, key=k)
+                            for a, b, k in zip(dimensions[:-1], dimensions[1:], keys))
 
     def __call__(self, x):
-        return self.projection(jax.nn.relu(self.hidden(x)))
+        for layer in self.layers[:-1]:
+            x = jax.nn.relu(layer(x))
+        return self.layers[-1](x)
 
 
 class RepresentationCritic(eqx.Module):
     encoder_x: Encoder
     encoder_y: Encoder
+    log_temperature: jax.Array
 
-    def __init__(self, key, dim_x, dim_y, width, representation_dim):
+    def __init__(self, key, dim_x, dim_y, hidden, representation_dim, temperature):
         key_x, key_y = jax.random.split(key)
-        self.encoder_x = Encoder(key_x, dim_x, width, representation_dim)
-        self.encoder_y = Encoder(key_y, dim_y, width, representation_dim)
+        self.encoder_x = Encoder(key_x, dim_x, hidden, representation_dim)
+        self.encoder_y = Encoder(key_y, dim_y, hidden, representation_dim)
+        self.log_temperature = jnp.log(jnp.asarray(temperature))
 
     def __call__(self, x, y):
         zx, zy = self.encoder_x(x), self.encoder_y(y)
         zx, zy = zx / jnp.linalg.norm(zx), zy / jnp.linalg.norm(zy)
-        # These dot products go directly into BMI's unchanged InfoNCE objective.
-        return jnp.dot(zx, zy)
+        # Our learned-temperature logits feed BMI's unchanged InfoNCE objective.
+        return jnp.exp(self.log_temperature) * jnp.dot(zx, zy)
 
 
 class SigMICritic(RepresentationCritic):
-    log_temperature: jax.Array
     bias: jax.Array
 
-    def __init__(self, key, dim_x, dim_y, width, representation_dim, temperature, batch_size):
-        super().__init__(key, dim_x, dim_y, width, representation_dim)
-        self.log_temperature = jnp.log(jnp.asarray(temperature))
+    def __init__(self, key, dim_x, dim_y, hidden, representation_dim, temperature, batch_size):
+        super().__init__(key, dim_x, dim_y, hidden, representation_dim, temperature)
         self.bias = -jnp.log(jnp.asarray(batch_size - 1.0))
 
     def __call__(self, x, y):
-        return jnp.exp(self.log_temperature) * super().__call__(x, y) + self.bias
+        return super().__call__(x, y) + self.bias
 
 
 def parameter_count(model):
@@ -57,26 +59,20 @@ def parameter_count(model):
 
 
 def make_critic(method, key, dim_x, dim_y, cfg, batch_size):
-    """match both towers together, including their scale and bias, to BMI's MLP."""
+    """use the selected towers for both methods; keep BMI's MLP unchanged."""
     baseline = MLP(key, dim_x, dim_y, list(cfg.concat_hidden))
     budget = parameter_count(baseline)
-    # Reserve two extra scalars for SigMI; keep the tower widths identical.
-    # SigMI: w*(dx+dy+2+2*d) + 2*d + 2. RepInfoNCE has two fewer parameters.
-    dim = cfg.representation_dim
-    width = (budget - 2 * dim - 2) // (dim_x + dim_y + 2 + 2 * dim)
-    assert width > 0
-    if method in ('sigmi', 'infonce_representation'):
-        if method == 'sigmi':
-            model = SigMICritic(key, dim_x, dim_y, width, dim, cfg.temperature, batch_size)
-        else:
-            model = RepresentationCritic(key, dim_x, dim_y, width, dim)
-        assert cfg.minimum_parameter_ratio * budget <= parameter_count(model) <= budget
+    hidden = list(cfg.representation_hidden)
+    if method == 'sigmi':
+        model = SigMICritic(key, dim_x, dim_y, hidden, cfg.representation_dim, cfg.temperature, batch_size)
+    elif method == 'infonce_representation':
+        model = RepresentationCritic(key, dim_x, dim_y, hidden, cfg.representation_dim, cfg.temperature)
     else:
         assert method in ('infonce', 'nwj')
         model = baseline
     return model, dict(parameters=parameter_count(model), baseline_parameters=budget,
                       parameter_ratio=parameter_count(model) / budget,
-                      representation_width=width if method in ('sigmi', 'infonce_representation') else None)
+                      representation_hidden='-'.join(map(str, hidden)) if method in ('sigmi', 'infonce_representation') else None)
 
 
 def sigmoid_objective(critic, xs, ys):

@@ -5,6 +5,9 @@ resume: true
 methods: [sigmi, infonce_representation, infonce, nwj]
 task_names: [x, ai, waves, galaxy, concentric_3_5, concentric_5_5, concentric_3_10, concentric_5_10, concentric_25_5, inliers_5_02, inliers_25_02, inliers_5_05, inliers_25_05]
 batch_sizes: [16, 32, 64, 128, 256]
+# Matched representation comparison; other baselines train only at the default B.
+batch_sweep_methods: [sigmi, infonce_representation]
+baseline_batch_size: 256
 seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 # Fixed evaluation size for the training-batch comparison.
 n_samples: 5000
@@ -35,10 +38,11 @@ train:
 critic:
   concat_hidden: [16, 8]
   representation_dim: 8
-  # Only SigMI has a learned scale and bias; RepInfoNCE uses plain dot products.
+  # Selected using RepInfoNCE validation; identical towers/temperature for SigMI.
+  # Independent x/y weights. Not parameter-matched to BMI's concatenated MLP.
+  representation_hidden: [8, 32]
   temperature: 10.0
-  # Choose one hidden-layer width per tower to stay below the stock MLP budget.
-  minimum_parameter_ratio: 0.9
+
 plot:
   seed: 0
   batch_size: 256

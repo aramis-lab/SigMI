@@ -1,4 +1,4 @@
-"""scientific contract tests: BMI parity, prior correction, task provenance and budgets."""
+"""scientific contract tests: BMI parity, prior correction, task provenance and shared architectures."""
 
 import ast
 import hashlib
@@ -21,6 +21,7 @@ from pmi_estimation_bmi.critics import OBJECTIVES, make_critic, parameter_count,
 from pmi_estimation_bmi.evaluation import evaluate, mi_functional, normalized_infonce, sigmoid_validation, validation_objective
 from pmi_estimation_bmi.tasks import OracleTask, sample_key
 from pmi_estimation_bmi import run as runner
+from pmi_estimation_bmi.architecture_search import LearnedScaleCritic
 
 
 ROOT = Path(__file__).parent
@@ -82,20 +83,20 @@ class ScientificContractTests(unittest.TestCase):
             self.assertTrue(np.isfinite(truth).all())
             self.assertEqual(adapter.task.id, expected.id)
 
-    def test_fair_architectures_and_gradients(self):
+    def test_shared_architectures_and_gradients(self):
         for dx, dy in [(1, 1), (2, 1), (3, 1), (5, 1), (25, 1), (5, 5), (25, 25)]:
             key = jax.random.PRNGKey(0)
             a, budget = make_critic('sigmi', key, dx, dy, self.cfg.critic, 16)
             b, _ = make_critic('infonce_representation', key, dx, dy, self.cfg.critic, 16)
-            self.assertLessEqual(parameter_count(a), budget['baseline_parameters'])
-            self.assertGreaterEqual(budget['parameter_ratio'], .9)
+            self.assertEqual([layer.out_features for layer in b.encoder_x.layers], [8, 32, 8])
             for field in ('encoder_x', 'encoder_y'):
                 for left, right in zip(jax.tree_util.tree_leaves(getattr(a, field)), jax.tree_util.tree_leaves(getattr(b, field))):
                     np.testing.assert_array_equal(left, right)
             np.testing.assert_allclose(a.bias, -np.log(15), atol=1e-6)
             self.assertFalse(hasattr(b, 'bias'))
-            self.assertFalse(hasattr(b, 'log_temperature'))
-            self.assertEqual(parameter_count(a), parameter_count(b) + 2)
+            np.testing.assert_allclose(jnp.exp(b.log_temperature), 10., atol=1e-6)
+            np.testing.assert_array_equal(a.log_temperature, b.log_temperature)
+            self.assertEqual(parameter_count(a), parameter_count(b) + 1)
         x = jax.random.normal(key, (4, dx))
         y = jax.random.normal(key, (4, dy))
         for objective in (sigmoid_objective, infonce):
@@ -112,17 +113,30 @@ class ScientificContractTests(unittest.TestCase):
             zx, zy = jax.vmap(critic.encoder_x)(xs), jax.vmap(critic.encoder_y)(ys)
             zx = zx / jnp.linalg.norm(zx, axis=1, keepdims=True)
             zy = zy / jnp.linalg.norm(zy, axis=1, keepdims=True)
-            logits = zx @ zy.T
+            logits = jnp.exp(critic.log_temperature) * (zx @ zy.T)
             return jnp.log(len(xs)) + jnp.mean(jnp.diag(logits) - jax.scipy.special.logsumexp(logits, axis=1))
 
         zx, zy = jax.vmap(model.encoder_x)(x), jax.vmap(model.encoder_y)(y)
         logits = (zx / jnp.linalg.norm(zx, axis=1, keepdims=True)) @ (zy / jnp.linalg.norm(zy, axis=1, keepdims=True)).T
-        np.testing.assert_allclose(get_full_scores(model, x, y), logits, atol=1e-6)
+        logits = jnp.exp(model.log_temperature) * logits
+        np.testing.assert_allclose(get_full_scores(model, x, y), logits, atol=2e-6)
         self.assertIs(OBJECTIVES['infonce_representation'], infonce)
         np.testing.assert_allclose(infonce(model, x, y), matrix_objective(model, x, y), atol=1e-6)
         for actual, expected in zip(jax.tree_util.tree_leaves(jax.grad(infonce)(model, x, y)),
                                     jax.tree_util.tree_leaves(jax.grad(matrix_objective)(model, x, y))):
-            np.testing.assert_allclose(actual, expected, atol=1e-6)
+            np.testing.assert_allclose(actual, expected, atol=2e-6)
+
+    def test_selected_search_critic_parity(self):
+        cfg = OmegaConf.create(dict(hidden=[8, 32], output=8, normalize=True,
+            hidden_activation='relu', output_activation='identity', score_scale=10.0))
+        key = jax.random.PRNGKey(13)
+        selected = LearnedScaleCritic(key, 2, 1, cfg)
+        actual, _ = make_critic('infonce_representation', key, 2, 1, self.cfg.critic, 16)
+        x, y = jax.random.normal(key, (8, 2)), jax.random.normal(key, (8, 1))
+        np.testing.assert_array_equal(get_full_scores(actual, x, y), get_full_scores(selected, x, y))
+        for a, b in zip(jax.tree_util.tree_leaves(actual), jax.tree_util.tree_leaves(selected)):
+            np.testing.assert_array_equal(a, b)
+        self.assertGreater(float(jnp.abs(jax.grad(infonce)(actual, x, y).log_temperature)), 0.)
 
     def test_sigmoid_validation_preserves_training_prior(self):
         x = jnp.array([[-1.], [.2], [1.3], [.8]])
