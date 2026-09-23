@@ -35,7 +35,16 @@ def generate(repo, run_dir, write):
     reg = cfg.eval.registration
     method = str(reg.solver.name)
     dataset = str(reg.data.name)
-    assert method in ("locor", "ants_syn", "synthmorph"), method
+    assert method in ("locor", "locor_remind2reg", "ants_syn", "synthmorph"), method
+    base_method = method
+    solver_config = method
+    output_method = method
+    if dataset == "resect":
+        base_method, solver_config, output_method = {
+            "locor_remind2reg": ("locor_resect", "locor_resect", "locor"),
+            "ants_syn": ("ants_resect", "ants_resect", "ants_syn"),
+            "synthmorph": ("synthmorph_resect", "synthmorph_resect", "synthmorph"),
+        }[method]
     assert reg.metric is None
     assert reg.dataset.split == "val"
     assert reg.hpo.selection.method == "posterior_repeats"
@@ -85,7 +94,7 @@ def generate(repo, run_dir, write):
         "defaults": [
             "/eval/registration/default_registration@_here_",
             {"override /eval/metric@metric": None},
-            {"override /eval/registration/solver@solver": method},
+            {"override /eval/registration/solver@solver": solver_config},
             {"override /data@data": dataset},
             "_self_",
         ],
@@ -94,21 +103,22 @@ def generate(repo, run_dir, write):
         "dataset": {"split": "test"},
         "hpo": {"study_name": method},
     }
-    stem = f"{dataset}_{method}"
+    stem = f"{dataset}_{output_method}"
     output = repo / "config/eval/registration/full_registration" / f"{stem}.yaml"
-    text = HEADER + f"# source: {hpo.relative_to(repo)}/study_summary.json\n"
+    text = HEADER + f"# source: {hpo}/study_summary.json\n"
     text += f"# selected trial: {winner['trial_number']}; {objective}: {winner['mean_objective']}\n"
     text += yaml.safe_dump(body, sort_keys=False)
     # Verify inherited settings before writing, including derived iteration/rate values.
     with initialize_config_dir(version_base="1.3", config_dir=str(repo / "config")):
         base = compose(config_name="pipeline", overrides=[
-            "run.name=full_registration_config_check", f"eval/registration={method}",
+            "run.name=full_registration_config_check", f"eval/registration={base_method}",
             f"data@eval.registration.data={dataset}",
         ])
-    assert OmegaConf.to_container(base.eval.registration.solver, resolve=False) == OmegaConf.to_container(reg.solver, resolve=False), "base solver changed since HPO"
     expected = OmegaConf.create(OmegaConf.to_container(cfg, resolve=False))
     for path, value in overrides.items():
         OmegaConf.update(expected, path, value)
+        OmegaConf.update(base, path, value)
+    assert OmegaConf.to_container(base.eval.registration.solver, resolve=True) == OmegaConf.to_container(expected.eval.registration.solver, resolve=True), "unsearched solver settings changed since HPO"
     if write:
         output.parent.mkdir(parents=True, exist_ok=True)
         if output.exists():

@@ -22,14 +22,14 @@ METRIC_NAMES = {name: name for name in BASE_METRICS} | {
     name: "sigmi" for name in SIGMI_METRICS
 }
 METRIC_LABELS = {
-    "local_ncc": "Local NCC",
+    "local_ncc": "Squared LNCC",
     "mattes_mi": "Mattes MI",
     "nmi": "NMI",
     "srwcr": "SRWCR",
     "mindssc": "MIND-SSC",
     "anatomix": "Anatomix",
-    "sigmi9_mask07": r"SigMI RF9 ($p=0.7$)",
-    "sigmi17_mask07": r"SigMI RF17 ($p=0.7$)",
+    "sigmi9_mask07": "SigMI-R9",
+    "sigmi17_mask07": "SigMI-R17",
 }
 ANNOTATION_FIELDS = {
     "lumir": ("fixed_label_map_relfile", "moving_label_map_relfile"),
@@ -81,6 +81,13 @@ SCORES = {
         ),
     },
 }
+TABLE_MEASURES = {
+    "lumir": ("dice",),
+    "abdomen": ("dice",),
+    "resect": ("tre",),
+    "trusted": ("dice",),
+}
+
 STEMS = {
     f"{dataset}_{family}_{metric}": (dataset, family, metric)
     for dataset in DATASETS for family in FAMILIES for metric in METRICS
@@ -291,7 +298,7 @@ def _table(completed, baseline):
             ]
             if not available:
                 continue
-            for measure in SCORES[dataset]:
+            for measure in TABLE_MEASURES[dataset]:
                 rank = max if measure == "dice" else min
                 winners[(dataset, family, measure)] = rank(
                     available,
@@ -305,7 +312,7 @@ def _table(completed, baseline):
                     float(np.mean(list(baseline[(dataset, measure)].values()))),
                     float(np.std(list(baseline[(dataset, measure)].values()))),
                 )
-                for measure in SCORES[dataset]
+                for measure in TABLE_MEASURES[dataset]
                 if (dataset, measure) in baseline
             }
         else:
@@ -317,7 +324,7 @@ def _table(completed, baseline):
                 bold_mean=winners.get((dataset, family, measure)) == metric
                 if family is not None else False,
             )
-            for measure in SCORES[dataset]
+            for measure in TABLE_MEASURES[dataset]
         ]
 
     lines = [
@@ -327,9 +334,8 @@ def _table(completed, baseline):
             r"uses the identity deformation. Entries are mean $\pm$ "
             r"population standard deviation across scored cases. "
             r"Dice is in percent; TRE is in millimetres. "
-            r"TRUSTED uses voxel Dice on the prepared CT grid and landmark-1 "
-            r"TRE in native US space; its unregistered TRE comes from the "
-            r"evaluator's initial metric. \textemdash{} denotes a missing completed run.}"
+            r"TRUSTED uses voxel Dice on the prepared CT grid. "
+            r"\textemdash{} denotes a missing completed run.}"
         ),
         r"  \label{tab:solver-measure-comparison}",
         r"  \centering",
@@ -337,17 +343,17 @@ def _table(completed, baseline):
         r"  \setlength{\tabcolsep}{4pt}",
         r"  \renewcommand{\arraystretch}{1.1}",
         r"  \resizebox{\linewidth}{!}{%",
-        r"  \begin{tabular}{@{}llrrrrr@{}}",
+        r"  \begin{tabular}{@{}llrrrr@{}}",
         r"    \toprule",
-        r"    & & LuMIR & Abdomen & RESECT & \multicolumn{2}{c}{TRUSTED} \\",
+        r"    & & LuMIR & Abdomen & RESECT & TRUSTED \\",
         r"    \cmidrule(lr){3-3}",
         r"    \cmidrule(lr){4-4}",
         r"    \cmidrule(lr){5-5}",
-        r"    \cmidrule(l){6-7}",
+        r"    \cmidrule(lr){6-6}",
         (
             r"    Solver & Similarity & Dice (\%) $\uparrow$"
             r" & Dice (\%) $\uparrow$ & TRE (mm) $\downarrow$"
-            r" & Dice (\%) $\uparrow$ & TRE (mm) $\downarrow$ \\"
+            r" & Dice (\%) $\uparrow$ \\"
         ),
         r"    \midrule",
     ]
@@ -361,7 +367,7 @@ def _table(completed, baseline):
         lines.append(r"    \midrule")
         for index, metric in enumerate(METRICS):
             if metric == SIGMI_METRICS[0]:
-                lines.append(r"    \cmidrule(lr){2-7}")
+                lines.append(r"    \cmidrule(lr){2-6}")
             solver = (
                 rf"\multirow{{{len(METRICS)}}}{{*}}{{{FAMILY_NAMES[family]}}}"
                 if index == 0 else ""
