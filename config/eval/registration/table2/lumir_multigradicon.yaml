@@ -1,0 +1,11 @@
+# @package eval.registration
+# Direct test evaluation; no HPO. Pretrained multiGradICON with 50 IO steps.
+# source: outputs_multirun/20260920_044246_multigradicon_lumir_test_h100/0_20260920_044246_multigradicon_lumir_test_h100/.hydra/config.yaml
+# RESECT uses overlap-masked IO and positive-voxel ultrasound normalization.
+defaults:
+  - /eval/registration/multigradicon@_here_
+  - override /data@data: lumir
+  - _self_
+
+dataset:
+  split: test
