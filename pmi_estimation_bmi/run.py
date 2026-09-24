@@ -1,7 +1,7 @@
 """our single entry point: all tasks, fits, evaluations, resume checks and artifacts.
 
-The imported BMI samplers, MLP, batch sampling, optimizer loop and MI objectives
-are unchanged. See README.md for the complete, explicit protocol delta.
+The imported BMI samplers, MLP and MI objectives are unchanged. Our loop
+retains best checkpoints and uses explicit method settings; see PROTOCOL.md.
 """
 
 import hashlib
@@ -15,9 +15,10 @@ import hydra
 import jax
 import jax.numpy as jnp
 import numpy as np
+import optax
 from omegaconf import DictConfig, OmegaConf
 from sklearn.preprocessing import StandardScaler
-from bmi.estimators.neural._basic_training import basic_training
+from bmi.estimators.neural._basic_training import get_batch
 from bmi.estimators.neural._estimators import train_test_split
 from bmi.utils import ProductSpace
 
@@ -91,32 +92,64 @@ def prepare_data(task, cfg, seed, directory):
     return data, init_key, fit_key
 
 
+def prepare_evaluation(task, cfg, seed, data, directory):
+    """draw independent final queries; reuse the training-derived standardization."""
+    path = directory / 'evaluation.npz'
+    if not path.exists():
+        x, y, truth = task.sample(cfg.evaluation.n_samples, sample_key(seed, cfg.evaluation.stream))
+        np.savez_compressed(path, x=(x-data['mean_x'])/data['scale_x'],
+            y=(y-data['mean_y'])/data['scale_y'], truth=truth)
+    with np.load(path) as saved:
+        return dict(saved)
+
+
 def train_model(model, method, data, cfg, batch, fit_key, directory):
     marker = directory / 'training.json'
     if marker.exists():
         return eqx.tree_deserialise_leaves(directory / 'critic.eqx', model), json.loads(marker.read_text())
-    ix = data['train_indices']
+    policy = cfg.train.methods[method]
+    optimizer = optax.adam(policy.learning_rate)
+    state = optimizer.init(eqx.filter(model, eqx.is_inexact_array))
+    objective = OBJECTIVES[method]
+    validation = eqx.filter_jit(validation_objective(method, batch))
+
+    @eqx.filter_jit
+    def step(model, state, x, y):
+        value, grad = eqx.filter_value_and_grad(lambda m: -objective(m, x, y))(model)
+        updates, state = optimizer.update(grad, state, eqx.filter(model, eqx.is_inexact_array))
+        return eqx.apply_updates(model, updates), state, -value
+
+    ix, vx = data['train_indices'], data['test_indices']
     x, y = jnp.asarray(data['x'][ix]), jnp.asarray(data['y'][ix])
-    held_out = data['test_indices']
-    validation_x, validation_y = jnp.asarray(data['x'][held_out]), jnp.asarray(data['y'][held_out])
+    xv, yv = jnp.asarray(data['x'][vx]), jnp.asarray(data['y'][vx])
+    best_score, stale, best_step = -float('inf'), 0, 0
+    history, train_history = [], []
+    best = model
     start = perf_counter()
-    log, model = basic_training(fit_key, model, OBJECTIVES[method], x, y,
-        mi_formula_test=validation_objective(method, batch),
-        xs_test=validation_x, ys_test=validation_y, batch_size=batch,
-        max_n_steps=cfg.train.steps, test_every_n_steps=cfg.train.log_every,
-        early_stopping=cfg.train.early_stopping, learning_rate=cfg.train.learning_rate, verbose=False)
-    # BMI stops after two held-out checks without a new best score and returns
-    # the final critic; it does not restore the best-scoring checkpoint.
-    assert all(np.isfinite(a).all() for a in jax.tree_util.tree_leaves(model))
-    metadata = dict(seconds=perf_counter() - start, steps=log.additional_information['n_training_steps'],
-                    train_objective=log._mi_train_history,
-                    validation_objective=log._mi_test_history,
-                    best_validation_objective=float(log.final_mi),
-                    early_stopping_triggered=bool(log.early_stop()))
-    assert 0 < metadata['steps'] <= cfg.train.steps
-    eqx.tree_serialise_leaves(directory / 'critic.eqx', model)
+    for n, batch_key in enumerate(jax.random.split(fit_key, cfg.train.steps), 1):
+        bx, by = get_batch(x, y, batch_key, batch)
+        model, state, value = step(model, state, bx, by)
+        train_history.append([n, float(value)])
+        if n % cfg.train.log_every == 0:
+            score = float(validation(model, xv, yv))
+            assert np.isfinite(score)
+            history.append([n, score])
+            if score > best_score:
+                best, best_score, best_step, stale = model, score, n, 0
+                eqx.tree_serialise_leaves(directory / 'best.eqx', best)
+            else:
+                stale += 1
+            if cfg.train.early_stopping and n >= policy.min_steps and stale >= policy.patience:
+                break
+    eqx.tree_serialise_leaves(directory / 'last.eqx', model)
+    assert all(np.isfinite(a).all() for a in jax.tree_util.tree_leaves(best))
+    eqx.tree_serialise_leaves(directory / 'critic.eqx', best)
+    metadata = dict(steps=n, best_step=best_step, checkpoint='best_validation',
+        learning_rate=policy.learning_rate, patience=policy.patience, min_steps=policy.min_steps,
+        early_stopping_triggered=bool(cfg.train.early_stopping and n >= policy.min_steps and stale >= policy.patience), best_validation_objective=best_score,
+        seconds=perf_counter()-start, validation_objective=history, train_objective=train_history)
     write_json(marker, metadata)
-    return model, metadata
+    return best, metadata
 
 
 def run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_key, out):
@@ -127,14 +160,16 @@ def run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_ke
     print(f'{task_name} seed={seed} B={batch} {method}', flush=True)
     model, architecture = make_critic(method, init_key, task.task.dim_x, task.task.dim_y, cfg.critic, batch)
     model, training = train_model(model, method, data, cfg, batch, fit_key, directory)
-    ix = data['test_indices']
-    truth = data['truth'][ix]
-    x, y = jnp.asarray(data['x'][ix]), jnp.asarray(data['y'][ix])
+    final = prepare_evaluation(task, cfg, seed, data, out / task_name / f'seed_{seed}')
+    truth = final['truth']
+    x, y = jnp.asarray(final['x']), jnp.asarray(final['y'])
     pmi, raw, mi = evaluate(model, method, x, y, batch)
     np.savez_compressed(directory / 'pointwise.npz', truth=truth, pmi=pmi, raw_critic=raw)
     summary = dict(task=task_name, task_id=task.task.id, seed=seed, batch_size=batch,
                    method=method, estimator=LABELS[method], **architecture,
-                   training_steps=training['steps'], train_seconds=training['seconds'],
+                   training_steps=training['steps'], best_step=training['best_step'], checkpoint=training['checkpoint'],
+                   learning_rate=training['learning_rate'], patience=training['patience'],
+                   train_seconds=training['seconds'],
                    early_stopping_triggered=training['early_stopping_triggered'],
                    mi_estimate=mi, mi_true=float(task.task.mutual_information),
                    oracle_test_mean=float(truth.mean()), **errors(pmi, truth))
@@ -164,6 +199,8 @@ def run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_ke
 
 @hydra.main(version_base=None, config_path='config', config_name='suite')
 def main(cfg: DictConfig):
+    assert cfg.evaluation.stream not in (cfg.sampling.training_stream, cfg.integration.stream, cfg.reference.pool_stream, cfg.reference.subset_stream)
+    assert cfg.evaluation.n_samples >= 2
     assert list(cfg.methods) == ['sigmi', 'infonce_representation', 'infonce', 'nwj']
     assert cfg.plot.seed in cfg.seeds and cfg.plot.batch_size in cfg.batch_sizes
     assert cfg.integration.batch_size == cfg.reference.batch_size == cfg.plot.batch_size == cfg.baseline_batch_size
@@ -178,8 +215,6 @@ def main(cfg: DictConfig):
             for batch, method in fit_schedule(cfg):
                 run_method(task, task_name, cfg, seed, batch, method, data, init_key, fit_key, out)
         print(f'{task_name}: completed all fits and evaluations', flush=True)
-        # Release compiled shapes before moving to the next dimensionality.
-        jax.clear_caches()
     make_artifacts(cfg, out)
     run_reference_study(cfg, out)
     count = len(cfg.task_names) * len(cfg.seeds) * len(list(fit_schedule(cfg)))

@@ -1,0 +1,25 @@
+defaults:
+  - suite
+  - _self_
+output_dir: pmi_estimation_bmi/results/stability_search
+task_names: [x, galaxy, waves, concentric_3_5, inliers_25_02]
+seeds: [0, 1, 2]
+search:
+  phase: development
+  batch_size: 256
+  test_samples: 2500
+  test_stream: 71
+  arm_names: [stock, sigmi_current_01, rep_current_01, sigmi_current_001, rep_current_001, sigmi_current_0001, rep_current_0001, sigmi_concat_01, sigmi_concat_001, sigmi_concat_0001]
+  architectures:
+    current: {hidden: [8, 32], output: 8, hidden_activation: relu, output_activation: identity, normalize: true, score_scale: 10.0}
+  arms:
+    stock: {method: infonce, architecture: concat, learning_rate: 0.1, patience: 2, min_steps: 0}
+    sigmi_current_01: {method: sigmi, architecture: current, learning_rate: 0.1, patience: 8, min_steps: 1000}
+    rep_current_01: {method: infonce_representation, architecture: current, learning_rate: 0.1, patience: 8, min_steps: 1000}
+    sigmi_concat_01: {method: sigmi, architecture: concat, learning_rate: 0.1, patience: 8, min_steps: 1000}
+    sigmi_current_001: {method: sigmi, architecture: current, learning_rate: 0.01, patience: 8, min_steps: 1000}
+    rep_current_001: {method: infonce_representation, architecture: current, learning_rate: 0.01, patience: 8, min_steps: 1000}
+    sigmi_concat_001: {method: sigmi, architecture: concat, learning_rate: 0.01, patience: 8, min_steps: 1000}
+    sigmi_current_0001: {method: sigmi, architecture: current, learning_rate: 0.001, patience: 8, min_steps: 1000}
+    rep_current_0001: {method: infonce_representation, architecture: current, learning_rate: 0.001, patience: 8, min_steps: 1000}
+    sigmi_concat_0001: {method: sigmi, architecture: concat, learning_rate: 0.001, patience: 8, min_steps: 1000}

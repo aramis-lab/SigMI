@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -155,33 +156,64 @@ class ScientificContractTests(unittest.TestCase):
         self.assertIs(validation_objective('infonce_representation', 16), bmi_eval.infonce)
         self.assertIs(validation_objective('nwj', 16), bmi_eval.nwj)
 
-    def test_native_early_stopping_is_wired_for_every_method(self):
+    def test_best_checkpoint_and_method_stopping(self):
+        self.assertEqual(self.cfg.train.methods.sigmi.learning_rate, .01)
+        self.assertEqual(self.cfg.train.methods.infonce_representation.patience, 8)
+        self.assertEqual(self.cfg.train.methods.infonce.learning_rate, .1)
+        self.assertEqual(self.cfg.train.methods.nwj.patience, 2)
         self.cfg.train.steps = 10
         self.cfg.train.log_every = 2
         x = np.linspace(-1, 1, 32, dtype=np.float32)[:, None]
         data = dict(x=x, y=x[::-1].copy(), train_indices=np.arange(16), test_indices=np.arange(16, 32))
         key = jax.random.PRNGKey(0)
-        # A constant held-out score gives a best at step 2, then failures at 4/6.
         constant_score = lambda model, xs, ys: jnp.asarray(0.0)
         with TemporaryDirectory() as temporary:
             for method in self.cfg.methods:
+                self.cfg.train.methods[method].patience = 2
+                self.cfg.train.methods[method].min_steps = 0
                 model, _ = make_critic(method, key, 1, 1, self.cfg.critic, 8)
                 directory = Path(temporary) / method
                 directory.mkdir()
-                with patch.object(runner, 'validation_objective', return_value=constant_score), patch.object(runner, 'basic_training', wraps=basic_training) as training_call:
-                    _, metadata = runner.train_model(model, method, data, self.cfg, 8, key, directory)
+                with patch.object(runner, 'validation_objective', return_value=constant_score):
+                    best, metadata = runner.train_model(model, method, data, self.cfg, 8, key, directory)
                 self.assertEqual(metadata['steps'], 6)
+                self.assertEqual(metadata['best_step'], 2)
                 self.assertTrue(metadata['early_stopping_triggered'])
-                self.assertEqual([step for step, _ in metadata['validation_objective']], [2, 4, 6])
-                np.testing.assert_array_equal(training_call.call_args.kwargs['xs_test'], x[16:])
-                np.testing.assert_array_equal(training_call.call_args.kwargs['ys_test'], data['y'][16:])
+                saved = eqx.tree_deserialise_leaves(directory / 'critic.eqx', model)
+                last = eqx.tree_deserialise_leaves(directory / 'last.eqx', model)
+                for left, right in zip(jax.tree_util.tree_leaves(best), jax.tree_util.tree_leaves(saved)):
+                    np.testing.assert_array_equal(left, right)
+                self.assertTrue(any(not np.array_equal(left, right) for left, right in zip(jax.tree_util.tree_leaves(best), jax.tree_util.tree_leaves(last))))
+            self.cfg.train.methods.sigmi.min_steps = 8
+            directory = Path(temporary) / 'minimum'
+            directory.mkdir()
+            model, _ = make_critic('sigmi', key, 1, 1, self.cfg.critic, 8)
+            with patch.object(runner, 'validation_objective', return_value=constant_score):
+                _, metadata = runner.train_model(model, 'sigmi', data, self.cfg, 8, key, directory)
+            self.assertEqual(metadata['steps'], 8)
             self.cfg.train.early_stopping = False
             directory = Path(temporary) / 'disabled'
             directory.mkdir()
             with patch.object(runner, 'validation_objective', return_value=constant_score):
-                _, metadata = runner.train_model(model, method, data, self.cfg, 8, key, directory)
+                _, metadata = runner.train_model(model, 'sigmi', data, self.cfg, 8, key, directory)
             self.assertEqual(metadata['steps'], 10)
             self.assertFalse(metadata['early_stopping_triggered'])
+
+    def test_final_queries_are_independent_and_reused(self):
+        self.cfg.n_samples = 32
+        self.cfg.evaluation.n_samples = 16
+        task = OracleTask(self.cfg.tasks.x, 64)
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            data, _, _ = runner.prepare_data(task, self.cfg, 0, directory)
+            final = runner.prepare_evaluation(task, self.cfg, 0, data, directory)
+            x, y, truth = task.sample(16, sample_key(0, self.cfg.evaluation.stream))
+            np.testing.assert_allclose(final['x'], (x-data['mean_x'])/data['scale_x'])
+            np.testing.assert_array_equal(final['truth'], truth)
+            with patch.object(task, 'sample', side_effect=AssertionError('cached draw must be reused')):
+                cached = runner.prepare_evaluation(task, self.cfg, 0, data, directory)
+            np.testing.assert_array_equal(cached['x'], final['x'])
+            self.assertFalse(np.array_equal(final['x'], data['x'][data['test_indices']]))
 
     def test_upstream_files_and_plot_functions_unchanged(self):
         hashes = json.loads((ROOT / 'upstream/SHA256.json').read_text())

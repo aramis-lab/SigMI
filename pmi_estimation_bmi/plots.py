@@ -64,7 +64,7 @@ def plot_profiles(cfg, out, task_name):
         ax.plot([low, high], [low, high], 'k:', linewidth=1)
         ax.set_xlabel('Oracle PMI (nats)')
         ax.set_ylabel('Estimated PMI (nats)')
-    fig.suptitle(f'{task_name}: held-out pairs; seed={cfg.plot.seed}, B={cfg.plot.batch_size}\nInfoNCE estimates use BMI sample normalization; SigMI/NWJ need no reference')
+    fig.suptitle(f'{task_name}: independent test pairs; seed={cfg.plot.seed}, B={cfg.plot.batch_size}\nInfoNCE estimates use BMI sample normalization; SigMI/NWJ need no reference')
     save_figure(fig, directory / 'profiles_and_pairs', cfg)
 
 
@@ -121,7 +121,7 @@ def make_artifacts(cfg, out):
     summary = metrics.groupby(['task', 'batch_size', 'estimator'])[['pmi_mae', 'pmi_rmse', 'pmi_bias', 'mi_estimate', 'mi_error']].agg(['mean', 'std'])
     summary.to_csv(out / 'summary.csv')
     (out / 'benchmark.html').write_text('<html><meta charset="utf-8"><title>BMI BMM study</title><body>'
-        '<h1>BMI BMM study</h1><p>Mean and SD across training seeds. One-seed SD is undefined. '
+        '<h1>BMI BMM study</h1><p>Best validation checkpoints; independent final queries. Mean and SD across training seeds. One-seed SD is undefined. '
         'InfoNCE PMI errors use sample normalization; SigMI/NWJ pair scores are reference-free. '
         'Integration curves use joint evaluation size N, not an independent reference size.</p>'
         + summary.to_html(float_format=lambda x: f'{x:.4f}') + '<h2>Parameter budgets</h2>'
@@ -172,5 +172,5 @@ def make_artifacts(cfg, out):
             ax.set_xlabel('Training batch size B')
             ax.set_ylabel(label)
         axes[0].legend(fontsize=7)
-        fig.suptitle(f'Fixed held-out evaluation size; bands: SD across {len(cfg.seeds)} training seeds')
+        fig.suptitle(f'Fixed independent test size; bands: SD across {len(cfg.seeds)} training seeds')
         save_figure(fig, out / f'batch_{metric}_all_tasks', cfg)

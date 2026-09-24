@@ -9,9 +9,12 @@ batch_sizes: [16, 32, 64, 128, 256]
 batch_sweep_methods: [sigmi, infonce_representation]
 baseline_batch_size: 256
 seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-# Fixed evaluation size for the training-batch comparison.
+# BMI training/validation split; final queries below are independent.
 n_samples: 5000
 train_fraction: 0.5
+evaluation:
+  n_samples: 2500
+  stream: 71
 mi_samples: 100000
 # Stock how_good_integration_is.smk evaluation grid and 20 sample seeds.
 # Only B=256 needs this sweep; all B receive the fixed held-out evaluation.
@@ -29,12 +32,16 @@ reference:
   pool_stream: 2
   subset_stream: 3
 train:
-  # BMI defaults: check the held-out objective every 250 updates; stop after
-  # two checks without a new best score. The patience rule lives in BMI.
+  # Our best-checkpoint loop; stock methods retain BMI optimizer/stopping settings.
   early_stopping: true
   steps: 10000
   learning_rate: 0.1
   log_every: 250
+  methods:
+    sigmi: {learning_rate: 0.01, patience: 8, min_steps: 1000}
+    infonce_representation: {learning_rate: 0.01, patience: 8, min_steps: 1000}
+    infonce: {learning_rate: '${train.learning_rate}', patience: 2, min_steps: 0}
+    nwj: {learning_rate: '${train.learning_rate}', patience: 2, min_steps: 0}
 critic:
   concat_hidden: [16, 8]
   representation_dim: 8

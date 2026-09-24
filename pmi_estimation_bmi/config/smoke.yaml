@@ -8,6 +8,8 @@ baseline_batch_size: 16
 seeds: [0]
 n_samples: 128
 mi_samples: 256
+evaluation:
+  n_samples: 64
 train:
   steps: 10
   log_every: 2

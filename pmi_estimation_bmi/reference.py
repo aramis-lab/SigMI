@@ -70,8 +70,9 @@ def run_reference_study(cfg, out):
             destination.mkdir(parents=True, exist_ok=True)
             with np.load(original / 'samples.npz') as saved:
                 data = dict(saved)
-            ix = data['test_indices']
-            x, y, truth = jnp.asarray(data['x'][ix]), jnp.asarray(data['y'][ix]), data['truth'][ix]
+            with np.load(original / 'evaluation.npz') as final:
+                x, y, truth = jnp.asarray(final['x']), jnp.asarray(final['y']), final['truth']
+            ix = np.arange(len(truth))
             pool_path = destination / 'reference_pool.npz'
             if not pool_path.exists():
                 rx, ry, _ = task.sample(ref.pool_size, sample_key(seed, ref.pool_stream))
