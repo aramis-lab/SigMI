@@ -126,7 +126,6 @@ def run_reference_study(cfg, out):
                         records.append(dict(task=task_name, training_seed=seed, method=method,
                             estimator=LABELS[method], batch_size=ref.batch_size, reference_size=size,
                             subset_seed=repeat, mean_pair_sd=float(pair_sd.mean()), **errors(prediction, truth)))
-        jax.clear_caches()
     frame = pd.DataFrame(records)
     frame.to_csv(root / 'results.csv', index=False)
     # First average repeats within each fit; plot SD between training seeds.
