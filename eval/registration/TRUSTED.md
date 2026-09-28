@@ -7,8 +7,7 @@ or inverse displacement fields. Select our existing solver and metric normally.
 
 ## Preparation
 
-Run locally where the released data is available, or run the same command on
-Jean Zay after reviewing/transferring the code. Use a new output directory:
+Run where the released data is available. Use a new output directory:
 
 ```bash
 pixi run python -m utils.scripts.preprocess_trusted \

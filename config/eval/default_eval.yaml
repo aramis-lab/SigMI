@@ -11,7 +11,7 @@ controlled_deformation:
   split: ${eval.split}
 
 target:
-  run_id: repr02_evalrandompatch_continue_20260401_164910
+  run_id: sigmi
   checkpoint_glob: "best-val_auroc*.ckpt" # should match exactly one file
 
   hydra_multirun_dir: ${project_root}/outputs_multirun/${eval.target.run_id}

@@ -342,7 +342,7 @@ def log_batch_viz(
         plt.close(fig)
 
     if wandb_run is not None:
-        # how to display in wandb: https://github.com/wandb/wandb/issues/6286#issuecomment-2734616342
+        # how to display in wandb: https://github.com/wandb/wandb/issues/6286
         wandb_run.log(
             {
                 f"{key_prefix}/pair_table": table,

@@ -6,6 +6,20 @@ Install pixi using the [official install script](https://pixi.prefix.dev/latest/
 
 No further setup is required, pixi will automatically ensure a correct environment is present once you run the first command. Environments are placed in the project directory.
 
+Run commands from the repository root. Hydra uses that directory as
+`project_root`; dataset caches and logging caches stay inside the project.
+Multiruns use the local launcher by default. For a Slurm H100 allocation,
+select `hydra/launcher=h100` and supply your site's account and queue settings.
+W&B is disabled by default; set `wandb.entity` when enabling it.
+
+The paper's RF9 and RF17 evaluation configs expect model bundles under
+`checkpoints/sigmi9_mask07/` and `checkpoints/sigmi17_mask07/`. Each bundle
+contains `checkpoints/last-100000.ckpt`, `.hydra/config.yaml`, and
+`code_snapshot/`. These artifacts and datasets are not included in the source
+checkout. Override the metric's `checkpoint_dir`, `config_path`, and
+`snapshot_dir` to evaluate a new training run. Before distributing bundles,
+sanitize saved configs, logs, checkpoint metadata, and code snapshots too.
+
 ## Pipeline
 
 ### Preprocess ReMIND
@@ -155,13 +169,13 @@ pixi run python utils/scripts/sync_wandb.py
 Limit a sync to one run or multirun by its run id prefix:
 
 ```bash
-pixi run wsync my_multirun_20260619_120000
+pixi run wsync example_run
 ```
 
 Use `--dry-run` first to print the planned `wandb sync` commands:
 
 ```bash
-pixi run wsync-dry-run my_multirun_20260619_120000
+pixi run wsync-dry-run example_run
 ```
 
 ### Restart a job from a multirun snapshot

@@ -39,7 +39,7 @@ metadata:
   file: ds/synthetic_us/synthetic_us_85-5-10.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/synthetic_us
+  dir: ${project_root}/.cache/synthetic_us
   force_rebuild: false
 
 materialization:
