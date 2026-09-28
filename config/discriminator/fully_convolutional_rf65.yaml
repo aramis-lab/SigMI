@@ -1,9 +1,0 @@
-defaults:
-  - fully_convolutional
-  - _self_
-
-# 65^3 receptive field; eight blocks and sixteen convolutions/ReLUs.
-embedding_dim: 128
-blocks_per_stage: 2
-kernel_sizes: [5, 5]
-stage_channels: [7, 15, 30, 60]
