@@ -37,10 +37,10 @@ def load_discriminator_from_snapshot(snapshot_path, checkpoint_path, config_path
             siglip_temp_learnable=cfg.discriminator.siglip_temp.learnable,
             siglip_bias_init=cfg.discriminator.siglip_bias.init,
             siglip_bias_learnable=cfg.discriminator.siglip_bias.learnable,
-            # Archived snapshots before configurable architectures omit the architecture keys.
+            # Archived snapshots omit newer architecture and objective keys.
             **{
                 key: cfg.discriminator[key]
-                for key in ("blocks_per_stage", "stage_channels", "kernel_sizes", "pointwise_second_block")
+                for key in ("blocks_per_stage", "stage_channels", "kernel_sizes", "pointwise_second_block", "loss")
                 if key in cfg.discriminator
             },
         )

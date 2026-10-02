@@ -14,6 +14,7 @@ from train.trainer import (
     _build_optimizer,
     _mixup_target_matrix,
     _siglip_loss,
+    _infonce_loss,
     _stop_gradient_for_modalities,
 )
 
@@ -67,8 +68,10 @@ class AxisReferenceEncoder(torch.nn.Module):
 def _trainer_cfg():
     return OmegaConf.create(
         {
+            "discriminator": {"loss": "siglip"},
             "seed": 42,
             "train": {
+                "mixup": {"enabled": False},
                 "micro_batch_size": 2,
                 "dataset_batches_per_step": {"synthetic": 1},
                 "train_loader_kwargs": {
@@ -408,8 +411,10 @@ def test_pretrained_cosine_measurement_does_not_enable_auxiliary_loss():
     assert distance.item() == pytest.approx(1.0)
 
 
-def test_training_step_returns_constant_microbatch_siglip_loss():
+@pytest.mark.parametrize("objective", ["siglip", "infonce"])
+def test_training_step_returns_constant_microbatch_contrastive_loss(objective):
     cfg = _trainer_cfg()
+    cfg.discriminator.loss = objective
     trainer = DiscriminatorTrainer(
         cfg=cfg,
         discriminator=FakeFullyConvolutionalSigLIP(),
@@ -434,10 +439,16 @@ def test_training_step_returns_constant_microbatch_siglip_loss():
 
     loss = trainer.training_step(batch=batch, batch_idx=0)
 
-    torch.testing.assert_close(loss, logged["train/siglip_loss"])
+    logits, _ = trainer._score_pair_matrix(batch["c1"], batch["c2"])
+    expected_loss = (
+        _infonce_loss(logits, torch.eye(2), 2)[0]
+        if objective == "infonce" else _siglip_loss(logits, torch.eye(2), 2)[0]
+    )
+    torch.testing.assert_close(loss, expected_loss)
+    torch.testing.assert_close(loss, logged[f"train/{objective}_loss"])
     assert set(logged) == {
-        "train/siglip_loss",
-        "train/synthetic/siglip_loss",
+        f"train/{objective}_loss",
+        f"train/synthetic/{objective}_loss",
         "train/matched_pair_cosine_similarity",
         "train/synthetic/matched_pair_cosine_similarity",
         "train/aux_loss/pretrained_embedding_alignment",
@@ -497,9 +508,12 @@ def test_training_step_uses_two_way_soft_targets_with_constant_prior():
     torch.testing.assert_close(loss, expected_loss)
 
 
-def test_validation_progress_bar_shows_auroc_instead_of_siglip_loss():
+@pytest.mark.parametrize("objective", ["siglip", "infonce"])
+def test_validation_progress_bar_shows_auroc_instead_of_contrastive_loss(objective):
+    cfg = _trainer_cfg()
+    cfg.discriminator.loss = objective
     trainer = DiscriminatorTrainer(
-        cfg=_trainer_cfg(),
+        cfg=cfg,
         discriminator=FakeFullyConvolutionalSigLIP(),
     )
     logged_kwargs = {}
@@ -515,9 +529,15 @@ def test_validation_progress_bar_shows_auroc_instead_of_siglip_loss():
         "spacing": torch.ones(2, 3),
     }
 
-    trainer.validation_step(batch=batch, batch_idx=0)
+    loss = trainer.validation_step(batch=batch, batch_idx=0)
+    _, labels, logits = trainer._predict_pair_batch(batch["c1"], batch["c2"], torch.eye(2), 0.5)
+    expected_loss = (
+        _infonce_loss(logits, labels, 2)[0]
+        if objective == "infonce" else _siglip_loss(logits, labels, 2)[0]
+    )
+    torch.testing.assert_close(loss, expected_loss)
 
-    assert logged_kwargs["val/siglip_loss"]["prog_bar"] is False
+    assert logged_kwargs[f"val/{objective}_loss"]["prog_bar"] is False
     assert logged_kwargs["val/auroc"]["prog_bar"] is True
 
 
@@ -820,3 +840,63 @@ def test_optimizer_does_not_decay_calibration_head():
     assert torch.equal(model.siglip_log_temp, head_before[0])
     assert torch.equal(model.siglip_bias, head_before[1])
     assert not torch.equal(model.embedding_projection.weight, encoder_before)
+
+
+
+def test_infonce_matches_symmetric_cross_entropy_and_gradients():
+    logits = torch.tensor([[2.0, -1.0, 0.5], [0.1, 1.0, -0.4], [-0.8, 0.3, 1.5]], requires_grad=True)
+    loss, per_pair = _infonce_loss(logits, torch.eye(3), 3)
+    targets = torch.arange(3)
+    expected = 0.5 * (
+        torch.nn.functional.cross_entropy(logits, targets)
+        + torch.nn.functional.cross_entropy(logits.T, targets)
+    )
+    torch.testing.assert_close(loss, expected)
+    torch.testing.assert_close(per_pair.sum() / 3, loss)
+    torch.testing.assert_close(
+        torch.autograd.grad(loss, logits, retain_graph=True)[0],
+        torch.autograd.grad(expected, logits)[0],
+    )
+    transposed_loss, _ = _infonce_loss(logits.T, torch.eye(3), 3)
+    torch.testing.assert_close(loss, transposed_loss)
+
+
+def test_infonce_rejects_mixup_and_soft_targets():
+    cfg = _trainer_cfg()
+    cfg.discriminator.loss = "infonce"
+    cfg.train.mixup.enabled = True
+    with pytest.raises(AssertionError, match="mixup"):
+        DiscriminatorTrainer(cfg, FakeFullyConvolutionalSigLIP())
+    with pytest.raises(AssertionError):
+        _infonce_loss(torch.zeros(2, 2), torch.full((2, 2), 0.5), 2)
+
+
+def test_infonce_prediction_skips_prior_correction():
+    cfg = _trainer_cfg()
+    cfg.discriminator.loss = "infonce"
+    trainer = DiscriminatorTrainer(cfg, FakeFullyConvolutionalSigLIP(pi_train=0.25))
+    c1 = torch.tensor([1.0, 2.0]).view(2, 1, 1, 1, 1)
+    c2 = torch.tensor([1.5, 3.0]).view(2, 1, 1, 1, 1)
+    raw_logits, _ = trainer._score_pair_matrix(c1, c2)
+    for prior in (0.25, 0.5):
+        probabilities, labels, logits = trainer._predict_pair_batch(c1, c2, torch.eye(2), prior)
+        torch.testing.assert_close(logits, raw_logits)
+        torch.testing.assert_close(probabilities, 0.5 * (logits.softmax(0) + logits.softmax(1)))
+        torch.testing.assert_close(trainer._contrastive_loss(logits, labels, 2)[0], _infonce_loss(logits, labels, 2)[0])
+
+
+def test_infonce_optimizer_updates_temperature_without_bias():
+    cfg = _trainer_cfg()
+    cfg.discriminator.loss = "infonce"
+    model = FullyConvolutional3DSigLIP(8, 2, 10.0, True, -3.43, True, loss="infonce")
+    trainer = DiscriminatorTrainer(cfg, model)
+    optimizer = trainer.configure_optimizers()
+    first = torch.randn(3, 8, 1, 1, 1)
+    second = torch.randn_like(first)
+    logits = model.logit_matrix(first, second).reshape(3, 3)
+    before = model.siglip_log_temp.detach().clone()
+    trainer._contrastive_loss(logits, torch.eye(3), 3)[0].backward()
+    assert model.siglip_log_temp.grad.abs() > 0
+    optimizer.step()
+    assert not torch.equal(before, model.siglip_log_temp)
+    assert optimizer.param_groups[1]["params"] == [model.siglip_log_temp]

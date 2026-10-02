@@ -244,6 +244,7 @@ def _validate_training_patch_sizes(train_cfg, receptive_field):
 
 def _get_model(cfg):
     pytorch_module = FullyConvolutional3DSigLIP(
+        loss=cfg.discriminator.loss,
         embedding_dim=cfg.discriminator.embedding_dim,
         blocks_per_stage=cfg.discriminator.blocks_per_stage,
         kernel_sizes=cfg.discriminator.kernel_sizes,

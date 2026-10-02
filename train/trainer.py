@@ -104,6 +104,22 @@ def _siglip_loss(logits, labels, batch_size):
     return per_pair_loss.sum() / batch_size, per_pair_loss
 
 
+def _infonce_loss(logits, labels, batch_size):
+    """average row and column cross entropy against diagonal matches.
+
+    logits already contain the model's learned scale; no extra temperature.
+    """
+    assert logits.shape == labels.shape == (batch_size, batch_size)
+    assert torch.equal(
+        labels, torch.eye(batch_size, device=labels.device, dtype=labels.dtype),
+    )
+    targets = torch.arange(batch_size, device=logits.device)
+    row_loss = F.cross_entropy(logits, targets, reduction="none")
+    column_loss = F.cross_entropy(logits.T, targets, reduction="none")
+    anchor_loss = 0.5 * (row_loss + column_loss)
+    return anchor_loss.mean(), torch.diag(anchor_loss)
+
+
 def _stop_gradient_for_modalities(embeddings, modalities, stop_modalities):
     """detach selected batch rows while preserving gradients for other rows."""
     assert len(modalities) == embeddings.shape[0]
@@ -151,6 +167,10 @@ class DiscriminatorTrainer(L.LightningModule):
         super().__init__()
         self.cfg = cfg
         self.discriminator = discriminator
+        self.loss_name = cfg.discriminator.loss
+        assert self.loss_name in ("siglip", "infonce")
+        if self.loss_name == "infonce":
+            assert not cfg.train.mixup.enabled, "InfoNCE requires mixup to be disabled"
         # Keep the reference encoder outside the registered module tree. It is
         # immutable source-checkpoint state, not trainable or checkpoint state.
         self._pretrained_reference = []
@@ -262,11 +282,22 @@ class DiscriminatorTrainer(L.LightningModule):
         pi_test,
     ):
         training_logits, _ = self._score_pair_matrix(c1, c2)
+        if self.loss_name == "infonce":
+            probabilities = 0.5 * (
+                training_logits.softmax(dim=0) + training_logits.softmax(dim=1)
+            )
+            return probabilities, pair_targets, training_logits
         pmi = self.discriminator.pmi(training_logits)
         test_prior_log_odds = math.log(pi_test / (1.0 - pi_test))
         logits = pmi + test_prior_log_odds
         pred_p_paired = p_joint(pmi, pi_test)
         return pred_p_paired, pair_targets, logits
+
+    def _contrastive_loss(self, logits, labels, batch_size):
+        """apply the configured objective to the same candidate matrix."""
+        if self.loss_name == "infonce":
+            return _infonce_loss(logits, labels, batch_size)
+        return _siglip_loss(logits, labels, batch_size)
 
     def _score_pair_matrix(
         self,
@@ -438,7 +469,7 @@ class DiscriminatorTrainer(L.LightningModule):
             modalities_c1=batch["modality_c1"],
             modalities_c2=batch["modality_c2"],
         )
-        siglip_loss, _ = _siglip_loss(
+        contrastive_loss, _ = self._contrastive_loss(
             training_logits,
             pair_targets,
             batch_size,
@@ -468,21 +499,25 @@ class DiscriminatorTrainer(L.LightningModule):
             else alignment_distance.new_zeros(())
         )
         loss = (
-            siglip_loss
+            contrastive_loss
             + alignment_cfg.weight * alignment_loss
         )
-        pred_p_paired = torch.sigmoid(training_logits)
+        pred_p_paired = (
+            0.5 * (training_logits.softmax(dim=0) + training_logits.softmax(dim=1))
+            if self.loss_name == "infonce"
+            else torch.sigmoid(training_logits)
+        )
         self.log(
-            "train/siglip_loss",
-            siglip_loss,
+            f"train/{self.loss_name}_loss",
+            contrastive_loss,
             on_step=True,
             prog_bar=True,
             logger=True,
             batch_size=batch_size,
         )
         self.log(
-            f"train/{dataset_name}/siglip_loss",
-            siglip_loss,
+            f"train/{dataset_name}/{self.loss_name}_loss",
+            contrastive_loss,
             on_step=True,
             prog_bar=False,
             logger=True,
@@ -625,7 +660,7 @@ class DiscriminatorTrainer(L.LightningModule):
             pair_targets,
             pi_test=0.5,
         )
-        loss, per_pair_siglip_loss = _siglip_loss(
+        loss, per_pair_loss = self._contrastive_loss(
             logits,
             labels,
             batch_size,
@@ -646,13 +681,13 @@ class DiscriminatorTrainer(L.LightningModule):
             {
                 "pred_p_paired": pred_flat.detach().cpu(),
                 "labels": labels.reshape(-1).detach().cpu(),
-                "per_pair_siglip_loss": per_pair_siglip_loss.reshape(-1).detach().cpu(),
+                "per_pair_loss": per_pair_loss.reshape(-1).detach().cpu(),
                 "spacing": pair_spacing.reshape(-1, 3).detach().cpu(),
             }
         )
 
         self.log(
-            "val/siglip_loss",
+            f"val/{self.loss_name}_loss",
             loss,
             prog_bar=False,
             batch_size=batch_size,
@@ -706,8 +741,8 @@ class DiscriminatorTrainer(L.LightningModule):
             [output["labels"] for output in self.val_spacing_outputs],
             dim=0,
         )
-        per_pair_siglip_loss = torch.cat(
-            [output["per_pair_siglip_loss"] for output in self.val_spacing_outputs],
+        per_pair_loss = torch.cat(
+            [output["per_pair_loss"] for output in self.val_spacing_outputs],
             dim=0,
         )
         spacing = torch.cat(
@@ -731,9 +766,9 @@ class DiscriminatorTrainer(L.LightningModule):
                     metric_value
                 )
             spacing_metric_log[
-                f"val/by_spacing/{spacing_key}/siglip_loss_per_pair"
+                f"val/by_spacing/{spacing_key}/{self.loss_name}_loss_per_pair"
             ] = (
-                per_pair_siglip_loss[spacing_mask].mean()
+                per_pair_loss[spacing_mask].mean()
             )
             spacing_metric_log[f"val/by_spacing/{spacing_key}/n_pairs"] = (
                 spacing_mask.sum()
@@ -873,7 +908,7 @@ class DiscriminatorTrainer(L.LightningModule):
 
         # log only the selected simple metrics to the hydra log
         simple_metrics = [
-            "train/siglip_loss",
+            f"train/{self.loss_name}_loss",
             "val/auroc",
             "val/registration_tre_mean_mm",
         ]
@@ -916,8 +951,9 @@ class DiscriminatorTrainer(L.LightningModule):
                 },
                 {
                     "params": [
-                        self.discriminator.siglip_log_temp,
-                        self.discriminator.siglip_bias,
+                        parameter
+                        for name, parameter in self.discriminator.named_parameters()
+                        if name in ("siglip_log_temp", "siglip_bias")
                     ],
                     "weight_decay": self.cfg.train.optimizer.head_weight_decay,
                 },

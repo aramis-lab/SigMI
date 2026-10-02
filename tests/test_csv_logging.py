@@ -1,5 +1,6 @@
 import csv
 
+import pytest
 import torch
 from omegaconf import OmegaConf
 
@@ -67,9 +68,11 @@ def test_evaluated_validation_history_filters_each_extensive_evaluation():
     ]
 
 
-def test_local_curve_callback_writes_extensive_validation_comparisons(tmp_path):
+@pytest.mark.parametrize("objective", ["siglip", "infonce"])
+def test_local_curve_callback_writes_extensive_validation_comparisons(tmp_path, objective):
     cfg = OmegaConf.create(
         {
+            "discriminator": {"loss": objective},
             "local_logging": {
                 "csv": {"name": "csv"},
                 "curves": {"dir": "curves"},
@@ -83,8 +86,8 @@ def test_local_curve_callback_writes_extensive_validation_comparisons(tmp_path):
         {
             "sanity_checking": False,
             "callback_metrics": {
-                "train/siglip_loss": torch.tensor(0.4),
-                "val/siglip_loss": torch.tensor(0.3),
+                f"train/{objective}_loss": torch.tensor(0.4),
+                f"val/{objective}_loss": torch.tensor(0.3),
                 "val/precision": torch.tensor(0.8),
                 "val/recall": torch.tensor(0.85),
                 "val/auroc": torch.tensor(0.9),

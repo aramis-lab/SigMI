@@ -97,12 +97,15 @@ class FullyConvolutional3DSigLIP(nn.Module):
         stage_channels=None,
         kernel_sizes=(3, 3),
         pointwise_second_block=False,
+        loss="siglip",
     ):
         super().__init__()
         assert embedding_dim >= 1, "embedding_dim must be positive"
         assert n_negatives_per_positive >= 1, "training requires negative pairs"
         assert siglip_temp_init > 0.0, "siglip_temp.init must be positive"
 
+        assert loss in ("siglip", "infonce")
+        self.loss = loss
         self.embedding_dim = embedding_dim
         assert isinstance(blocks_per_stage, int) and blocks_per_stage >= 1
         self.blocks_per_stage = blocks_per_stage
@@ -152,10 +155,13 @@ class FullyConvolutional3DSigLIP(nn.Module):
             torch.tensor(math.log(float(siglip_temp_init))),
             requires_grad=siglip_temp_learnable,
         )
-        self.siglip_bias = nn.Parameter(
-            torch.tensor(float(siglip_bias_init)),
-            requires_grad=siglip_bias_learnable,
-        )
+        if self.loss == "siglip":
+            self.siglip_bias = nn.Parameter(
+                torch.tensor(float(siglip_bias_init)),
+                requires_grad=siglip_bias_learnable,
+            )
+        else:
+            self.register_parameter("siglip_bias", None)
 
         pi_train = 1.0 / (n_negatives_per_positive + 1)
         self.register_buffer("pi_train", torch.tensor(pi_train))
@@ -210,14 +216,17 @@ class FullyConvolutional3DSigLIP(nn.Module):
         return torch.split(embeddings, batch_sizes, dim=0)
 
     def logit(self, first_embeddings, second_embeddings):
-        """return calibrated SigLIP logits for channel-first embedding tensors."""
+        """return scaled cosine scores, adding bias only for sigmoid training."""
         first_embeddings = F.normalize(first_embeddings, dim=1)
         second_embeddings = F.normalize(second_embeddings, dim=1)
         dot_product = (first_embeddings * second_embeddings).sum(
             dim=1,
             keepdim=True,
         )
-        return self.siglip_temp * dot_product + self.siglip_bias
+        scores = self.siglip_temp * dot_product
+        if self.loss == "siglip":
+            scores = scores + self.siglip_bias
+        return scores
 
     def logit_matrix(self, first_embeddings, second_embeddings):
         """score every first embedding against every second embedding."""
@@ -229,13 +238,18 @@ class FullyConvolutional3DSigLIP(nn.Module):
             first_embeddings,
             second_embeddings,
         )
-        return self.siglip_temp * dot_product + self.siglip_bias
+        scores = self.siglip_temp * dot_product
+        if self.loss == "siglip":
+            scores = scores + self.siglip_bias
+        return scores
 
     def pmi(self, logits):
-        """PMI estimate (log density ratio of joint vs product of marginals).
+        """remove the sigmoid training prior or return raw infonce scores.
 
-        pi_train removes the fixed one-positive-per-column training prior.
+        raw infonce scores are similarity values, not calibrated PMI.
         """
+        if self.loss == "infonce":
+            return logits
         return logits - torch.log(
             self.pi_train / (1.0 - self.pi_train)
         )

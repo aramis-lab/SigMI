@@ -12,6 +12,7 @@ from omegaconf import OmegaConf
 from torch.utils.data import default_collate
 from torchdata.stateful_dataloader import StatefulDataLoader
 
+from discriminator.fully_convolutional import FullyConvolutional3DSigLIP
 from data.batch_transform import SpacingBatchIndex
 from train.multi_dataset import MultiDatasetTrainLoader
 from train.spacing_batch_sampler import SpacingAwareBatchSampler
@@ -1395,3 +1396,37 @@ def test_receptive_field_training_configs(receptive_field):
         with pytest.raises(AssertionError, match="must equal the model receptive field"):
             _validate_training_patch_sizes(cfg.train, receptive_field)
         pipeline.patch_size[0] = receptive_field
+
+
+
+@pytest.mark.parametrize("receptive_field", [9, 17, 33, 65])
+def test_infonce_composes_for_all_fully_convolutional_models(receptive_field):
+    config_dir = Path(__file__).parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
+        cfg = compose(config_name="pipeline", overrides=[
+            "run.name=test_infonce",
+            f"discriminator=fully_convolutional_rf{receptive_field}",
+            "discriminator.loss=infonce",
+            "train.mixup.enabled=false",
+        ])
+    OmegaConf.resolve(cfg)
+    assert cfg.discriminator.loss == "infonce"
+    assert cfg.train.checkpoint.kwargs_list[1].monitor == "val/infonce_loss"
+    assert "val/infonce_loss" in cfg.train.checkpoint.kwargs_list[1].filename
+    assert cfg.train.early_stopping.kwargs.monitor == "val/infonce_loss"
+    assert cfg.discriminator.siglip_temp.learnable
+    model = FullyConvolutional3DSigLIP(
+        embedding_dim=cfg.discriminator.embedding_dim,
+        n_negatives_per_positive=cfg.train.micro_batch_size - 1,
+        siglip_temp_init=cfg.discriminator.siglip_temp.init,
+        siglip_temp_learnable=cfg.discriminator.siglip_temp.learnable,
+        siglip_bias_init=cfg.discriminator.siglip_bias.init,
+        siglip_bias_learnable=cfg.discriminator.siglip_bias.learnable,
+        blocks_per_stage=cfg.discriminator.blocks_per_stage,
+        stage_channels=cfg.discriminator.stage_channels,
+        kernel_sizes=cfg.discriminator.kernel_sizes,
+        pointwise_second_block=cfg.discriminator.pointwise_second_block,
+        loss=cfg.discriminator.loss,
+    )
+    assert model.receptive_field == receptive_field
+    assert model.siglip_bias is None

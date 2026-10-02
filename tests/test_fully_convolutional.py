@@ -448,7 +448,8 @@ def test_receptive_field_variants(kernels, receptive_field, widths, parameter_co
     assert torch.equal(volume.grad != 0, support)
 
 
-def test_rf9_snapshot_reload_preserves_architecture_and_scores(tmp_path):
+@pytest.mark.parametrize("loss", ["siglip", "infonce"])
+def test_rf9_snapshot_reload_preserves_architecture_and_scores(tmp_path, loss):
     cfg = OmegaConf.create({
         "train": {"micro_batch_size": 32},
         "discriminator": {
@@ -457,11 +458,12 @@ def test_rf9_snapshot_reload_preserves_architecture_and_scores(tmp_path):
             "pointwise_second_block": True,
             "siglip_temp": {"init": 10.0, "learnable": True},
             "siglip_bias": {"init": -math.log(31), "learnable": True},
+            "loss": loss,
         },
     })
     model = FullyConvolutional3DSigLIP(
         8, 31, 10.0, True, -math.log(31), True,
-        stage_channels=[1, 2, 4, 8], kernel_sizes=[3, 1], pointwise_second_block=True,
+        stage_channels=[1, 2, 4, 8], kernel_sizes=[3, 1], pointwise_second_block=True, loss=loss,
     )
     config_path = tmp_path / "config.yaml"
     checkpoint_path = tmp_path / "last-1.ckpt"
@@ -471,5 +473,28 @@ def test_rf9_snapshot_reload_preserves_architecture_and_scores(tmp_path):
         Path(__file__).resolve().parents[1], checkpoint_path, config_path,
     )
     assert restored.receptive_field == 9
+    assert restored.loss == loss
     patch = torch.randn(2, 1, 9, 9, 9)
-    torch.testing.assert_close(restored.encode(patch), model.encode(patch), rtol=0, atol=0)
+    embeddings = model.encode(patch)
+    torch.testing.assert_close(restored.encode(patch), embeddings, rtol=0, atol=0)
+    torch.testing.assert_close(
+        restored.pmi(restored.logit(embeddings[:1], embeddings[1:])),
+        model.pmi(model.logit(embeddings[:1], embeddings[1:])),
+        rtol=0, atol=0,
+    )
+
+
+
+def test_infonce_scores_keep_only_learned_temperature():
+    model = FullyConvolutional3DSigLIP(8, 2, 10.0, True, -100.0, True, loss="infonce")
+    first = torch.randn(3, 8, 1, 1, 1)
+    second = torch.randn_like(first)
+    expected = 10.0 * (F.normalize(first, dim=1) * F.normalize(second, dim=1)).sum(dim=1, keepdim=True)
+    logits = model.logit(first, second)
+    torch.testing.assert_close(logits, expected)
+    torch.testing.assert_close(model.pmi(logits), expected)
+    matrix = model.logit_matrix(first, second).reshape(3, 3)
+    torch.testing.assert_close(matrix.diag(), logits.flatten())
+    assert model.siglip_bias is None
+    assert "siglip_bias" not in model.state_dict()
+    assert "siglip_bias" not in dict(model.named_parameters())

@@ -13,6 +13,8 @@ from utils.offline_logging import (
 MAIN_CURVE_METRICS = [
     "train/siglip_loss",
     "val/siglip_loss",
+    "train/infonce_loss",
+    "val/infonce_loss",
     "val/precision",
     "val/recall",
     "val/auroc",
@@ -89,8 +91,8 @@ class LocalCurvePlotCallback(Callback):
 
         self._plot_curves(
             curves_dir / "loss.png",
-            ["train/siglip_loss", "val/siglip_loss"],
-            "siglip loss",
+            [f"train/{self.cfg.discriminator.loss}_loss", f"val/{self.cfg.discriminator.loss}_loss"],
+            f"{self.cfg.discriminator.loss} loss",
             history,
         )
         self._plot_curves(
