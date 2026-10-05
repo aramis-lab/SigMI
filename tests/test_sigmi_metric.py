@@ -1,10 +1,14 @@
+from pathlib import Path
+
 import pytest
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from omegaconf import OmegaConf
+from hydra import compose, initialize_config_dir
 
 from eval.metrics.exceptions import EmptyMetricOverlapError
+from eval.metrics.infonce import InfoNCEMetric
 from eval.registration.mapping_utils import (
     axis_aligned_nifti_affine,
     mapping_values_and_mask,
@@ -562,3 +566,122 @@ def test_sigmi_checkpoint_glob_requires_one_match(tmp_path, matches):
         (tmp_path / f"last-{index}.ckpt").touch()
     with pytest.raises(AssertionError, match="one match"):
         build_metric(cfg, model=None)
+
+
+
+class DenseInfoNCEModel(DenseSiglipModel):
+    loss = "infonce"
+
+    def __init__(self, receptive_field=1):
+        super().__init__(receptive_field=receptive_field)
+        self.siglip_temp = nn.Parameter(torch.tensor(7.0))
+
+    def logit(self, fixed_features, moving_features):
+        raise AssertionError("the infonce metric must use the dot product directly")
+
+    def pmi(self, logits):
+        raise AssertionError("the infonce metric must not apply a PMI correction")
+
+
+def _infonce_cfg(**kwargs):
+    cfg = _sigmi_cfg(cost_volume="negative_dot_product", **kwargs)
+    cfg.name = "infonce"
+    return cfg
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_infonce_comparison_uses_scaled_unit_dot_products(dtype):
+    model = DenseInfoNCEModel()
+    metric = build_encoded_metric(_infonce_cfg(), model)
+    first = torch.tensor([[2.0, 0.0], [2.0, 0.0], [2.0, 0.0]], dtype=dtype).view(3, 2, 1, 1, 1)
+    second = torch.tensor([[3.0, 0.0], [0.0, 3.0], [-3.0, 0.0]], dtype=dtype).view(3, 2, 1, 1, 1)
+    assert isinstance(metric, InfoNCEMetric)
+    torch.testing.assert_close(metric.compare(first, second), torch.tensor([7.0, 0.0, -7.0]))
+    assert all(not p.requires_grad for p in model.parameters())
+
+
+@pytest.mark.parametrize("cache_key", [None, 0])
+def test_infonce_loss_and_image_gradients_match_masked_scaled_cosine(cache_key):
+    metric = InfoNCEMetric(_infonce_cfg(), DenseInfoNCEModel())
+    fixed = torch.full((1, 1, 2, 3, 4), 0.25)
+    moving = torch.full_like(fixed, 0.75).requires_grad_()
+    mask = torch.ones_like(fixed, dtype=torch.bool)
+    mask[..., 0, 0, 0] = False
+    fixed_mapping = _mapping(fixed, mask)
+    metric.initialize_fixed_cache(fixed_mapping)
+    loss = metric.loss(fixed_mapping, _mapping(moving, mask), cache_key=cache_key)
+    expected_scores = 7.0 * F.cosine_similarity(
+        torch.cat([fixed, 1.0 - fixed], dim=1),
+        torch.cat([moving, 1.0 - moving], dim=1),
+        dim=1,
+    ).unsqueeze(1)
+    expected = -expected_scores[mask].mean()
+    torch.testing.assert_close(loss, expected)
+    gradient = torch.autograd.grad(loss, moving)[0]
+    expected_gradient = torch.autograd.grad(expected, moving)[0]
+    torch.testing.assert_close(gradient, expected_gradient)
+    assert gradient[mask].abs().sum() > 0
+    assert gradient[~mask].eq(0.0).all()
+
+
+def test_infonce_cost_volume_is_negative_dot_product_without_softmax():
+    model = DenseInfoNCEModel()
+    metric = InfoNCEMetric(_infonce_cfg(), model)
+    image = _mapping(torch.rand(1, 1, 4, 6, 8))
+    mesh = torch.zeros(3, 1)
+    costs = metric.cost_volume(0, image, image, mesh, sampling_spacing=2)
+    torch.testing.assert_close(costs, torch.full((1, 2, 3, 4), -7.0))
+    with torch.no_grad():
+        model.siglip_temp.fill_(14.0)
+    doubled = metric.cost_volume(0, image, image, mesh, sampling_spacing=2)
+    torch.testing.assert_close(doubled, 2.0 * costs)
+
+
+def test_infonce_rejects_sigmoid_checkpoints_and_softmax_costs():
+    model = DenseInfoNCEModel()
+    model.loss = "siglip"
+    with pytest.raises(AssertionError, match="InfoNCE checkpoint"):
+        InfoNCEMetric(_infonce_cfg(), model)
+    cfg = _infonce_cfg()
+    cfg.cost_volume = "negative_softmax_pmi"
+    with pytest.raises(AssertionError, match="cost_volume"):
+        InfoNCEMetric(cfg, DenseInfoNCEModel())
+
+
+def test_infonce_loads_the_configured_checkpoint(tmp_path, monkeypatch):
+    cfg = _infonce_cfg()
+    cfg.checkpoint_dir = str(tmp_path)
+    cfg.checkpoint_glob = "last-*.ckpt"
+    cfg.snapshot_dir = str(tmp_path / "snapshot")
+    cfg.config_path = str(tmp_path / "config.yaml")
+    for step in (98000, 100000, 96000):
+        (tmp_path / f"last-{step}.ckpt").touch()
+    model = DenseInfoNCEModel()
+    calls = []
+
+    def load_model(**kwargs):
+        calls.append(kwargs)
+        return model
+
+    monkeypatch.setattr("eval.metrics.infonce.load_discriminator_from_snapshot", load_model)
+    metric = build_metric(cfg, model=None)
+    assert metric.model is model
+    assert metric.name == "infonce"
+    assert calls[0]["checkpoint_path"] == tmp_path / "last-100000.ckpt"
+
+
+@pytest.mark.parametrize("rf,arm", [(9, 0), (17, 1), (33, 2)])
+def test_infonce_registration_configs_select_the_matched_training_arm(rf, arm, monkeypatch):
+    monkeypatch.setenv("SCRATCH", "/tmp")
+    OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
+    with initialize_config_dir(config_dir=str(Path(__file__).parents[1] / "config"), version_base="1.3"):
+        cfg = compose(config_name="pipeline", overrides=[
+            "run.name=test", f"eval/metric@eval.registration.metric=infonce{rf}_mask07",
+        ])
+    metric_cfg = cfg.eval.registration.metric
+    OmegaConf.resolve(metric_cfg)
+    assert metric_cfg.name == "infonce"
+    assert metric_cfg.cost_volume == "negative_dot_product"
+    assert f"/{arm}_20261002_" in metric_cfg.checkpoint_dir
+    assert metric_cfg.checkpoint_glob == "last-*.ckpt"
+    assert metric_cfg.config_path.endswith("/.hydra/config.yaml")

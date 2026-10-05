@@ -1,0 +1,8 @@
+# source: frozen InfoNCE encoder; reuse SigMI's encoding and overlap handling.
+defaults:
+  - sigmi
+  - _self_
+
+name: infonce
+cost_volume: negative_dot_product
+checkpoint_glob: last-*.ckpt

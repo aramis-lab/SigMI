@@ -1,0 +1,10 @@
+# source: matched pure-synthetic RF17 InfoNCE run, masking p=0.7, 100k steps.
+defaults:
+  - infonce
+  - _self_
+
+training_run_dir: ${oc.env:SCRATCH}/deepmi_outputs/20261002_144106_infonce_rf9_rf17_rf33_mask07_h100_v2
+training_arm_dir: ${.training_run_dir}/1_20261002_144106_infonce_rf9_rf17_rf33_mask07_h100_v2
+checkpoint_dir: ${.training_arm_dir}/checkpoints
+snapshot_dir: ${.training_run_dir}/code_snapshot
+config_path: ${.training_arm_dir}/.hydra/config.yaml

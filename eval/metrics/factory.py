@@ -1,5 +1,6 @@
 from eval.metrics.anatomix import AnatomixMetric
 from eval.metrics.sigmi import SigMIMetric
+from eval.metrics.infonce import InfoNCEMetric
 from eval.metrics.sigmi_structural_rep import SigMIStructuralRepMetric
 from eval.metrics.interface import EncodedMetric
 from eval.metrics.local_ncc import LocalNCCMetric
@@ -22,6 +23,8 @@ def build_metric(metric_cfg, model):
         return SRWCRMetric(metric_cfg=metric_cfg)
     if metric_name == "ssd":
         return SSDMetric(metric_cfg=metric_cfg)
+    if metric_name == "infonce":
+        return InfoNCEMetric(metric_cfg=metric_cfg, model=model)
     if metric_name == "sigmi":
         return SigMIMetric(metric_cfg=metric_cfg, model=model)
     if metric_name == "sigmi_structural_rep":

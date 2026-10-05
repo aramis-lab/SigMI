@@ -4,6 +4,7 @@ from omegaconf import OmegaConf
 
 from discriminator.fully_convolutional import FullyConvolutional3DSigLIP
 from eval.metrics.sigmi import SigMIMetric
+from eval.metrics.infonce import InfoNCEMetric
 from eval.metrics.ssd import SSDMetric
 from eval.registration.solvers.fireants_syn import MappingSyNLoss
 from eval.registration.mapping_utils import (
@@ -12,11 +13,12 @@ from eval.registration.mapping_utils import (
 )
 
 
+@pytest.mark.parametrize("objective", ["siglip", "infonce"])
 @pytest.mark.parametrize("blocks_per_stage", [1, 2])
 @pytest.mark.parametrize("stride", [1, 3])
 @pytest.mark.parametrize("inference_dtype", ["float32", "bfloat16"])
 def test_sequential_backward_preserves_both_image_gradients(
-    blocks_per_stage, stride, inference_dtype, monkeypatch,
+    objective, blocks_per_stage, stride, inference_dtype, monkeypatch,
 ):
     torch.manual_seed(42)
     model = FullyConvolutional3DSigLIP(
@@ -27,6 +29,7 @@ def test_sequential_backward_preserves_both_image_gradients(
         siglip_bias_init=-3.4339872044851463,
         siglip_bias_learnable=True,
         blocks_per_stage=blocks_per_stage,
+        loss=objective,
     )
     size = model.receptive_field + 8
     first = torch.rand(1, 1, size, size + 2, size + 4)
@@ -45,10 +48,11 @@ def test_sequential_backward_preserves_both_image_gradients(
     monkeypatch.setattr(model, "encode", counted_encode)
     for enabled in (False, True):
         calls.clear()
-        metric = SigMIMetric(
+        metric_class = InfoNCEMetric if objective == "infonce" else SigMIMetric
+        metric = metric_class(
             OmegaConf.create({
                 "stride": stride,
-                "cost_volume": "negative_pmi",
+                "cost_volume": "negative_dot_product" if objective == "infonce" else "negative_pmi",
                 "inference_dtype": inference_dtype,
                 "memory_efficient_stride": stride,
             }),

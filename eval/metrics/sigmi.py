@@ -33,7 +33,7 @@ def _load_checkpoint(metric_cfg):
         f"matches={checkpoint_paths}"
     )
     checkpoint_path = checkpoint_paths[0]
-    logger.info(f"Using SigMI checkpoint: {checkpoint_path}")
+    logger.info(f"Using {metric_cfg.name} checkpoint: {checkpoint_path}")
     return load_discriminator_from_snapshot(
         snapshot_path=Path(metric_cfg.snapshot_dir),
         checkpoint_path=checkpoint_path,
@@ -115,6 +115,7 @@ class SigMIMetric(EncodedMetric):
     name = "sigmi"
     is_symmetric = True
     channel_mode = "all"
+    cost_volume_kinds = ("negative_pmi", "negative_softmax_pmi")
 
     def __init__(self, metric_cfg, model):
         if model is None:
@@ -123,10 +124,9 @@ class SigMIMetric(EncodedMetric):
         assert int(metric_cfg.memory_efficient_stride) >= 1, (
             "sigmi memory-efficient stride must be positive"
         )
-        assert str(metric_cfg.cost_volume) in (
-            "negative_pmi",
-            "negative_softmax_pmi",
-        ), "sigmi cost_volume must be negative_pmi or negative_softmax_pmi"
+        assert str(metric_cfg.cost_volume) in self.cost_volume_kinds, (
+            f"{self.name} cost_volume must be one of {self.cost_volume_kinds}"
+        )
         assert str(metric_cfg.inference_dtype) in ("float32", "bfloat16"), (
             "sigmi inference_dtype must be float32 or bfloat16"
         )
@@ -216,10 +216,10 @@ class SigMIMetric(EncodedMetric):
         return self._encode_values(volumes, stride=self.stride)
 
     def compare(self, first_encodings, second_encodings):
-        """return mean PMI for every aligned pair in two encoding batches."""
+        """return mean similarity for every aligned pair in two encoding batches."""
         assert first_encodings.shape == second_encodings.shape
-        pmi = self._pmi(first_encodings, second_encodings)
-        return pmi.flatten(start_dim=1).mean(dim=1)
+        similarity = self._similarity(first_encodings, second_encodings)
+        return similarity.flatten(start_dim=1).mean(dim=1)
 
     def _encode_mapping(self, image, stride):
         """encode unmasked values, then apply the mask at feature centers."""
@@ -285,18 +285,18 @@ class SigMIMetric(EncodedMetric):
     def optimizers(self):
         return []
 
-    def _pmi(self, fixed_features, moving_features):
+    def _similarity(self, fixed_features, moving_features):
         logits = self.model.logit(fixed_features, moving_features)
         return self.model.pmi(logits.float())
 
-    def _mean_pmi(self, fixed_features, moving_features, valid_mask):
-        pmi = self._pmi(fixed_features, moving_features)
-        valid_mask = valid_mask.to(pmi.dtype)
+    def _mean_similarity(self, fixed_features, moving_features, valid_mask):
+        similarity = self._similarity(fixed_features, moving_features)
+        valid_mask = valid_mask.to(similarity.dtype)
         if not bool(valid_mask.any()):
             raise EmptyMetricOverlapError(
-                "sigmi requires nonempty feature overlap"
+                f"{self.name} requires nonempty feature overlap"
             )
-        return (pmi * valid_mask).sum() / valid_mask.sum()
+        return (similarity * valid_mask).sum() / valid_mask.sum()
 
     def loss(
         self,
@@ -324,7 +324,7 @@ class SigMIMetric(EncodedMetric):
         return self._feature_loss(fixed_features, moving_features)
 
     def _feature_loss(self, fixed_features, moving_features):
-        """compare feature mappings with the usual overlap and PMI normalization."""
+        """compare feature mappings over their valid overlap."""
         fixed_features, moving_features, valid_mask = (
             sample_image_pair_and_valid_mask(
                 fixed_features,
@@ -332,7 +332,7 @@ class SigMIMetric(EncodedMetric):
                 self.channel_mode,
             )
         )
-        return -self._mean_pmi(
+        return -self._mean_similarity(
             fixed_features,
             moving_features,
             valid_mask,
@@ -346,7 +346,7 @@ class SigMIMetric(EncodedMetric):
         displacement,
         sampling_spacing,
     ):
-        """average dense PMI inside each convex-stage control-grid cell."""
+        """average dense similarity inside each convex-stage control-grid cell."""
         _ = fixed, moving
         fixed_features_mapping, moving_features_mapping, cost_padding = (
             self.cost_feature_pairs[direction_index]
@@ -361,20 +361,20 @@ class SigMIMetric(EncodedMetric):
         shifted_moving = shift_with_zeros(moving_features, displacement)
         shifted_mask = shift_with_zeros(moving_mask, displacement)
         valid_mask = fixed_mask & shifted_mask
-        pmi = self._pmi(fixed_features, shifted_moving)
-        valid_pmi = pmi * valid_mask.to(pmi.dtype)
+        similarity = self._similarity(fixed_features, shifted_moving)
+        valid_similarity = similarity * valid_mask.to(similarity.dtype)
         cost_padding = tuple(
             value
             for padding in reversed(cost_padding)
             for value in padding
         )
-        valid_pmi = F.pad(valid_pmi, cost_padding, value=0.0)
+        valid_similarity = F.pad(valid_similarity, cost_padding, value=0.0)
         valid_mask = F.pad(valid_mask, cost_padding, value=False)
         assert all(
-            size % sampling_spacing == 0 for size in valid_pmi.shape[2:]
+            size % sampling_spacing == 0 for size in valid_similarity.shape[2:]
         )
-        pmi_sum = F.avg_pool3d(
-            valid_pmi,
+        similarity_sum = F.avg_pool3d(
+            valid_similarity,
             kernel_size=sampling_spacing,
             stride=sampling_spacing,
         )
@@ -388,12 +388,12 @@ class SigMIMetric(EncodedMetric):
             valid_fraction,
             torch.ones_like(valid_fraction),
         )
-        mean_pmi = torch.where(
+        mean_similarity = torch.where(
             valid_fraction > 0,
-            pmi_sum / safe_fraction,
-            torch.zeros_like(pmi_sum),
+            similarity_sum / safe_fraction,
+            torch.zeros_like(similarity_sum),
         )
-        return -mean_pmi[0, 0]
+        return -mean_similarity[0, 0]
 
     def cost_volume(
         self,
@@ -429,7 +429,7 @@ class SigMIMetric(EncodedMetric):
                     moving_features,
                     fixed_padding,
                 )
-        negative_pmi = enumerate_cost_volume(
+        negative_similarity = enumerate_cost_volume(
             local_costs=self.local_costs,
             direction_index=direction_index,
             fixed=fixed,
@@ -437,6 +437,6 @@ class SigMIMetric(EncodedMetric):
             displacement_mesh=displacement_mesh,
             sampling_spacing=sampling_spacing,
         )
-        if self.cost_volume_kind == "negative_pmi":
-            return negative_pmi
-        return -F.softmax(-negative_pmi, dim=0)
+        if self.cost_volume_kind == self.cost_volume_kinds[0]:
+            return negative_similarity
+        return -F.softmax(-negative_similarity, dim=0)
