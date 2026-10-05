@@ -14,12 +14,15 @@ from omegaconf import OmegaConf
 DATASETS = ("lumir", "abdomen", "resect", "trusted")
 FAMILIES = ("svf", "ca", "syn")
 BASE_METRICS = ("local_ncc", "mattes_mi", "nmi", "srwcr", "mindssc", "anatomix")
-SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07")
-METRICS = BASE_METRICS + SIGMI_METRICS
+SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07", "sigmi33_mask07")
+INFONCE_METRICS = ("infonce9_mask07", "infonce17_mask07", "infonce33_mask07")
+METRICS = BASE_METRICS + SIGMI_METRICS + INFONCE_METRICS
 FAMILY_NAMES = {"svf": "MultiresSVF", "ca": "ConvexAdam", "syn": "FireANTs SyN"}
 SOLVER_NAMES = {"svf": "multires_svf", "ca": "convex_adam", "syn": "fireants_syn"}
 METRIC_NAMES = {name: name for name in BASE_METRICS} | {
     name: "sigmi" for name in SIGMI_METRICS
+} | {
+    name: "infonce" for name in INFONCE_METRICS
 }
 METRIC_LABELS = {
     "local_ncc": "Squared LNCC",
@@ -30,6 +33,10 @@ METRIC_LABELS = {
     "anatomix": "Anatomix",
     "sigmi9_mask07": "SigMI-R9",
     "sigmi17_mask07": "SigMI-R17",
+    "sigmi33_mask07": "SigMI-R33",
+    "infonce9_mask07": "InfoNCE-R9",
+    "infonce17_mask07": "InfoNCE-R17",
+    "infonce33_mask07": "InfoNCE-R33",
 }
 ANNOTATION_FIELDS = {
     "lumir": ("fixed_label_map_relfile", "moving_label_map_relfile"),

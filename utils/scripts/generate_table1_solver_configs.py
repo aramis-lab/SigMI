@@ -15,7 +15,8 @@ DATASETS = ("lumir", "abdomen", "resect", "trusted", "psmareg")
 SOLVERS = ("ca", "svf", "syn")
 BASE_METRICS = ("local_ncc", "mattes_mi", "nmi", "srwcr", "mindssc", "anatomix")
 SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07", "sigmi33_mask07")
-METRICS = BASE_METRICS + SIGMI_METRICS
+INFONCE_METRICS = ("infonce9_mask07", "infonce17_mask07", "infonce33_mask07")
+METRICS = BASE_METRICS + SIGMI_METRICS + INFONCE_METRICS
 SOLVER_FAMILIES = {
     "convex_adam": "ca",
     "multires_svf": "svf",
@@ -263,7 +264,7 @@ def _baseline_text(dataset, family, metric):
 
 
 def _metric_checkpoint_status(config_dir, metric):
-    """report whether a new SigMI preset has a usable frozen checkpoint."""
+    """report whether a learned metric preset has a usable frozen checkpoint."""
     with initialize_config_dir(version_base="1.3", config_dir=str(config_dir)):
         config = compose(
             config_name="pipeline",
@@ -275,6 +276,11 @@ def _metric_checkpoint_status(config_dir, metric):
     metric_cfg = config.eval.registration.metric
     checkpoint_dir = Path(str(metric_cfg.checkpoint_dir))
     checkpoints = sorted(checkpoint_dir.glob(str(metric_cfg.checkpoint_glob)))
+    if metric in INFONCE_METRICS and checkpoints:
+        checkpoints = [max(
+            checkpoints,
+            key=lambda path: int(path.stem.removeprefix("last-")),
+        )]
     assert len(checkpoints) <= 1, f"ambiguous checkpoint for {metric}: {checkpoints}"
     missing = []
     if not checkpoints:
@@ -356,7 +362,7 @@ def main():
     signatures = _metric_signatures(config_dir)
     checkpoint_status = {
         metric: _metric_checkpoint_status(config_dir, metric)
-        for metric in SIGMI_METRICS
+        for metric in SIGMI_METRICS + INFONCE_METRICS
     }
     expected_keys = {
         (dataset, family, metric)
