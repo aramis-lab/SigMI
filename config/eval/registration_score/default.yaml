@@ -1,23 +1,11 @@
-mode: collect # prepare, estimate, collect, analyze, fit, apply, clusters
+mode: collect # collect, analyze, fit, apply, clusters
 registration:
-  # each directory contains search/trial_*/config.yaml and study_summary.json
-  study_dirs: []
-  discover_table1_presets: true
-  dispatch_manifest: null
-  # optional resolved registration-script configs outside HPO; each has
-  # key, rf, producer, config_path, and artifact_dir (the original evaluation tree)
-  script_configs: []
-  # input plan from a previous prepare run
-  plan_path: null
-  arm_index: 0
-  split: val
-  # null means all completed validation trials; test always uses the selected trial
-  trial_numbers: null
-  sample_ids: null
-  # saved fields are reused; missing fields require explicitly selecting rerun
+  # select a generated preset via eval/registration=table1/<dataset>_<solver>_<metric>
+  config: ${eval.registration}
+  # missing cached fields require explicitly selecting rerun
   field_source: saved # saved or rerun
   rerun_seed_policy: source_seed_per_case
-  # optional input fields from a previous collection run
+  # optional input fields from a previous score collection's fields/ directory
   saved_field_root: null
 
 scoring:
@@ -32,8 +20,7 @@ scoring:
 analysis:
   # input Hydra run directories containing completed collections
   collection_dirs: []
-  split: ${eval.registration_score.registration.split}
-  arm_indices: null
+  split: ${eval.registration_score.registration.config.dataset.split}
   feature: final_mean
   max_false_rejection_rate: 0.10
   n_folds: 2

@@ -1,7 +1,5 @@
 import json
 from pathlib import Path
-import subprocess
-import sys
 from types import SimpleNamespace
 
 from hydra import compose, initialize_config_dir
@@ -14,10 +12,10 @@ import torch.nn.functional as F
 from eval.registration_score.analysis import (
     analyze, apply_thresholds, aucs, choose_threshold, feature_value, fit_thresholds,
     patient_components, threshold_sweep, group_key, correlation,
-    quality_values,
+    quality_values, score_consistency,
 )
 from eval.registration_score.runner import (
-    collect, file_digest, prepare, selected_arm, source_config,
+    collect,
 )
 from eval.registration_score.clusters import cluster_summary
 from eval.registration_score import runner
@@ -26,6 +24,7 @@ from eval.registration_score.spatial import (
     prepared_pair, window_fraction, warp_volume,
 )
 from utils.offline_logging import write_json
+from utils.scripts.generate_table1_solver_configs import _same_metric_config
 from discriminator.fully_convolutional import FullyConvolutional3DSigLIP
 from eval.metrics.sigmi import SigMIMetric
 from eval.metrics.infonce import InfoNCEMetric
@@ -62,7 +61,7 @@ def case(score, quality, subjects, dataset="abdomen"):
 
 def monoconfig(values):
     root = {"eval": {"registration_score": values}}
-    for key in ("device", "project_root"):
+    for key in ("device", "project_root", "seed"):
         if key in values:
             root[key] = values.pop(key)
     return OmegaConf.create(root)
@@ -216,7 +215,7 @@ def test_pipeline_config_composes_score_subtree_for_both_splits(rf, monkeypatch)
     monkeypatch.setenv("SCRATCH", "/tmp")
     OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
     with initialize_config_dir(version_base="1.3", config_dir=str(Path(__file__).resolve().parents[1] / "config")):
-        cfg = compose(config_name="pipeline", overrides=["run.name=score_test", f"eval/registration_score=rf{rf}", "eval.registration_score.registration.split=test"])
+        cfg = compose(config_name="pipeline", overrides=["run.name=score_test", f"eval/registration_score=rf{rf}", "eval.registration.dataset.split=test"])
     resolved = OmegaConf.to_container(cfg, resolve=True)
     score_cfg = resolved["eval"]["registration_score"]
     assert score_cfg["receptive_field"] == rf
@@ -227,56 +226,25 @@ def test_pipeline_config_composes_score_subtree_for_both_splits(rf, monkeypatch)
     assert "output" not in resolved
 
 
-def test_test_selects_only_validation_winner_and_resets_case_ids(tmp_path):
-    paths = []
-    for number in range(2):
-        path = tmp_path / f"trial_{number}.yaml"
-        OmegaConf.save(OmegaConf.create({"device": "cpu", "eval": {"split": "val", "registration": {"dataset": {"split": "val", "sample_ids": ["validation-only"], "n_samples": None}}}}), path)
-        paths.append({"number": number, "config_path": str(path), "config_sha256": file_digest(path)})
-    plan = {"arms": [{"rf": 9, "selected_trial": 1, "trials": paths}]}
-    plan_path = tmp_path / "plan.json"
-    plan_path.write_text(json.dumps(plan))
-    cfg = monoconfig({"device": "cpu", "receptive_field": 9, "registration": {"plan_path": str(plan_path), "arm_index": 0, "split": "test", "trial_numbers": None, "sample_ids": None}})
-    _, _, trials = selected_arm(cfg)
-    assert [trial["number"] for trial in trials] == [1]
-    source = source_config(cfg, trials[0])
-    assert source.eval.registration.dataset.split == "test"
-    assert source.eval.registration.dataset.sample_ids is None
-    cfg.eval.registration_score.receptive_field = 17
-    with pytest.raises(AssertionError, match="matching"):
-        selected_arm(cfg)
-    assert selected_arm(cfg, require_matching_rf=False)[1]["rf"] == 9
-
-
-def test_plan_freezes_source_configs_and_generates_rf_specific_commands(tmp_path):
-    arm = tmp_path / "arm"
-    study = arm / "registration_hpo"
-    trial_dir = study / "search/trial_0"
-    (trial_dir / "registration_eval").mkdir(parents=True)
-    (arm / ".hydra").mkdir()
-    source = OmegaConf.create({"eval": {"registration": {"data": {"name": "abdomen"}, "solver": {"name": "convex_adam"}, "dataset": {"split": "val"}}}})
-    OmegaConf.save(source, arm / ".hydra/config.yaml")
-    OmegaConf.save(OmegaConf.create(["eval/metric@eval.registration.metric=sigmi9_mask07"]), arm / ".hydra/overrides.yaml")
-    OmegaConf.save(source, trial_dir / "config.yaml")
-    write_json(trial_dir / "registration_eval/results.json", {})
-    write_json(study / "study_summary.json", {"n_trials": 1, "selected_trial": {"trial_number": 0}})
-    cfg = monoconfig({"project_root": str(tmp_path), "registration": {"plan_path": str(tmp_path / "registration_score_plan.json"), "study_dirs": [str(study)], "discover_table1_presets": False, "dispatch_manifest": None, "script_configs": []}})
-    prepare(cfg, tmp_path)
-    plan = json.loads(Path(cfg.eval.registration_score.registration.plan_path).read_text())
-    assert plan["arms"][0]["rf"] == 9
-    assert plan["arms"][0]["trials"][0]["config_sha256"] == file_digest(trial_dir / "config.yaml")
-    assert "eval/registration_score=rf9" in (tmp_path / "registration_score_plan.txt").read_text()
-    with pytest.raises(AssertionError, match="frozen"):
-        prepare(cfg, tmp_path)
-    hydra_run = tmp_path / "hydra_run"
-    result = subprocess.run(
-        [sys.executable, str(Path(__file__).resolve().parents[1] / "registration_score_eval.py"), "run.name=score_test", "eval.registration_score.mode=prepare", f"project_root={tmp_path}", "eval.registration_score.registration.discover_table1_presets=false", f"eval.registration_score.registration.study_dirs={json.dumps([str(study)])}", f"hydra.run.dir={hydra_run}"],
-        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (hydra_run / ".hydra/config.yaml").exists()
-    assert (hydra_run / "registration_score_plan.json").exists()
-    assert (hydra_run / "registration_score_plan.txt").exists()
+@pytest.mark.parametrize("split", ["val", "test"])
+def test_score_evaluation_uses_composed_generated_registration_preset(split, tmp_path, monkeypatch):
+    monkeypatch.setenv("SCRATCH", str(tmp_path))
+    config_root = Path(__file__).resolve().parents[1] / "config"
+    with initialize_config_dir(version_base="1.3", config_dir=str(config_root)):
+        cfg = compose(config_name="pipeline", overrides=[
+            "run.name=score_test", "eval/registration_score=rf17",
+            "eval/registration=table1/abdomen_svf_sigmi17_mask07",
+            "data@eval.registration.data=abdomen",
+            f"eval.registration.dataset.split={split}",
+        ])
+    registration = cfg.eval.registration_score.registration.config
+    assert OmegaConf.to_container(registration, resolve=True) == OmegaConf.to_container(cfg.eval.registration, resolve=True)
+    assert registration.data.name == "abdomen"
+    assert registration.dataset.split == split
+    assert cfg.eval.registration_score.analysis.split == split
+    assert registration.solver.base_dense_learning_rate == 0.004566577637572402
+    assert "plan_path" not in cfg.eval.registration_score.registration
+    assert "trial_numbers" not in cfg.eval.registration_score.registration
 
 
 def test_clusters_preserve_crop_offset_and_physical_volume():
@@ -336,12 +304,8 @@ def test_collection_saves_actual_cross_scores_and_resumes_without_registration(t
     labels[:, :, 2:5, 2:6, 2:7] = 1
     sample = {"sample_id": "case1", "orig_id": "patient1", "metadata": {}, "fixed": values, "moving": values.clone(), "fixed_mask": torch.ones_like(values, dtype=torch.bool), "moving_mask": torch.ones_like(values, dtype=torch.bool), "fixed_label_map": labels, "moving_label_map": labels.clone(), "fixed_nifti_affine": torch.eye(4, dtype=torch.float64), "moving_nifti_affine": torch.eye(4, dtype=torch.float64), "fixed_path": inputs[0], "moving_path": inputs[1]}
     metric_cfg = {"name": "sigmi", "checkpoint_dir": str(tmp_path), "checkpoint_glob": "last-*.ckpt"}
-    source_path = tmp_path / "config.yaml"
-    OmegaConf.save(OmegaConf.create({"seed": 42, "device": "cpu", "eval": {"split": "val", "registration": {"data": {"name": "abdomen"}, "dataset": {"split": "val", "sample_ids": None, "n_samples": None}, "evaluation": {"format": "learn2reg_abdomen_mrct_2021"}, "metric": metric_cfg, "solver": {"name": "convex_adam"}, "exports": {"lumir_learn2reg_2025": {"output_dir": "exports/lumir_learn2reg_2025"}}}}}), source_path)
-    trial = {"number": 0, "config_path": str(source_path), "config_sha256": file_digest(source_path), "artifact_dir": str(tmp_path / "old_eval")}
-    plan_path = tmp_path / "plan.json"
-    write_json(plan_path, {"sha256": "plan-identity", "arms": [{"key": "abdomen_ca_sigmi3", "rf": 3, "producer": "sigmi", "selected_trial": 0, "trials": [trial]}]})
-    cfg = monoconfig({"device": "cpu", "receptive_field": 3, "registration": {"plan_path": str(plan_path), "arm_index": 0, "split": "val", "trial_numbers": None, "sample_ids": None, "field_source": "rerun", "rerun_seed_policy": "source_seed_per_case", "saved_field_root": None}, "scoring": {**OmegaConf.to_container(scoring_config()), "normalization": "whole_image_minmax_before_warp", "inference_dtype": "float32"}, "metrics": {"sigmi": metric_cfg, "infonce": {**metric_cfg, "name": "infonce"}}})
+    registration = {"data": {"name": "abdomen"}, "dataset": {"split": "val", "sample_ids": None, "n_samples": None}, "evaluation": {"format": "learn2reg_abdomen_mrct_2021"}, "metric": metric_cfg, "solver": {"name": "convex_adam"}}
+    cfg = monoconfig({"seed": 42, "device": "cpu", "receptive_field": 3, "registration": {"config": registration, "field_source": "rerun", "rerun_seed_policy": "source_seed_per_case", "saved_field_root": None}, "scoring": {**OmegaConf.to_container(scoring_config()), "normalization": "whole_image_minmax_before_warp", "inference_dtype": "float32"}, "metrics": {"sigmi": metric_cfg, "infonce": {**metric_cfg, "name": "infonce"}}})
     calls = []
     def register(**kwargs):
         calls.append(kwargs["sample"]["sample_id"])
@@ -352,7 +316,7 @@ def test_collection_saves_actual_cross_scores_and_resumes_without_registration(t
     monkeypatch.setattr(runner, "seed_everything", lambda source: None)
     monkeypatch.setattr(runner, "evaluate_registration", lambda *args: {"learn2reg_abdomen_mrct_dice": 1.0})
     collect(cfg, tmp_path / "scores")
-    path = tmp_path / "scores/val/abdomen_ca_sigmi3/trial_0/cases/case1.json"
+    path = tmp_path / "scores/val/abdomen_convex_adam_sigmi_rf3/cases/case1.json"
     record = json.loads(path.read_text())
     assert set(record["scorers"]) == {"sigmi", "infonce"}
     assert record["field_metadata"]["origin"] == "rerun"
@@ -369,23 +333,22 @@ def test_validation_fit_and_test_application_use_provided_splits(tmp_path):
     config_root = Path(__file__).resolve().parents[1] / "config"
     with initialize_config_dir(version_base="1.3", config_dir=str(config_root)):
         cfg = compose(config_name="pipeline", overrides=["run.name=score_test", f"project_root={tmp_path}", "eval.registration_score.analysis.max_false_rejection_rate=0.0"])
-    plan = {"sha256": "plan", "arms": [{"key": "abdomen_ca_sigmi9", "rf": 9, "producer": "sigmi", "selected_trial": 1, "trials": [{"number": 0}, {"number": 1}]}]}
-    cfg.eval.registration_score.registration.plan_path = str(tmp_path / "plan.json")
     cfg.eval.registration_score.analysis.collection_dirs = [str(tmp_path / "collections")]
-    write_json(cfg.eval.registration_score.registration.plan_path, plan)
     provenance = {"sigmi": {"checkpoint_sha256": "fixed-head", "temperature": 1}}
-    for split, patients, trials in (("val", ["A", "B", "C", "D"], [0, 1]), ("test", ["X", "Y"], [1])):
-        write_json((tmp_path / "collections") / "completed" / split / "abdomen_ca_sigmi9.json", {"plan_sha256": "plan", "trials": trials})
-        for trial in trials:
-            directory = (tmp_path / "collections") / split / "abdomen_ca_sigmi9" / f"trial_{trial}"
-            write_json(directory / "collection.json", {"sample_ids": patients, "sample_subset_requested": False})
-            for index, patient in enumerate(patients):
-                quality = .4 if (index + trial) % 2 else .9
-                score = 1. if quality < .7 else 3.
-                stats = {"mean": score, "count": 4, "roi_count": 4, "std": 0., "min": score, "max": score, "coverage": 1., "quantiles": {"0.1": score}}
-                identity = {"split": split, "plan_sha256": "plan", "dataset": "abdomen", "solver": "convex_adam", "rf": 9, "producer": "sigmi", "trial": trial, "sample_id": patient, "orig_id": patient, "subjects": [patient], "provenance": provenance}
-                record = {"identity": identity, "scorers": {"sigmi": {"initial": stats, "final": stats, "quality": {"learn2reg_abdomen_mrct_dice": quality}, "identity_quality": {"learn2reg_abdomen_mrct_dice": .3}, "labels": [], "landmarks": [], "initial_map_path": "initial.npz", "final_map_path": "final.npz"}}}
-                write_json(directory / "cases" / f"{patient}.json", record)
+    for split, patients in (("val", ["A", "B", "C", "D"]), ("test", ["X", "Y"])):
+        directory = (tmp_path / "collections") / split / "abdomen_convex_adam_sigmi_rf9"
+        write_json((tmp_path / "collections") / "completed" / split / "abdomen_convex_adam_sigmi_rf9.json", {
+            "record_dir": str(directory.relative_to(tmp_path / "collections")),
+            "registration_config_sha256": "selected-preset", "split": split,
+            "sample_ids": patients, "sample_subset_requested": False,
+        })
+        for index, patient in enumerate(patients):
+            quality = .4 if index % 2 else .9
+            score = 1. if quality < .7 else 3.
+            stats = {"mean": score, "count": 4, "roi_count": 4, "std": 0., "min": score, "max": score, "coverage": 1., "quantiles": {"0.1": score}}
+            identity = {"split": split, "effective_registration_config_sha256": "selected-preset", "dataset": "abdomen", "solver": "convex_adam", "rf": 9, "producer": "sigmi", "sample_id": patient, "orig_id": patient, "subjects": [patient], "provenance": provenance}
+            record = {"identity": identity, "scorers": {"sigmi": {"initial": stats, "final": stats, "quality": {"learn2reg_abdomen_mrct_dice": quality}, "identity_quality": {"learn2reg_abdomen_mrct_dice": .3}, "labels": [], "landmarks": [], "initial_map_path": "initial.npz", "final_map_path": "final.npz"}}}
+            write_json(directory / "cases" / f"{patient}.json", record)
     fit_thresholds(cfg, tmp_path / "run")
     cfg.eval.registration_score.analysis.thresholds_path = str(tmp_path / "run/validation_thresholds.json")
     frozen = json.loads(Path(cfg.eval.registration_score.analysis.thresholds_path).read_text())
@@ -394,14 +357,21 @@ def test_validation_fit_and_test_application_use_provided_splits(tmp_path):
         assert not set(fold["train_subjects"]) & set(fold["held_out_subjects"])
     analyze(cfg, tmp_path / "run")
     assert ((tmp_path / "run") / "analysis/val/cases.csv").exists()
-    cfg.eval.registration_score.registration.split = "test"
+    summary = json.loads(next(((tmp_path / "run") / "analysis/val").glob("*.json")).read_text())["summary"]
+    assert summary["n_valid"] == 4
+    assert summary["final_score_mean"] == pytest.approx(2)
+    assert summary["final_score_std"] == pytest.approx(1)
+    assert summary["successful_final_score_count"] == 2
+    assert summary["successful_final_score_mean"] == pytest.approx(3)
+    assert summary["successful_final_score_std"] == pytest.approx(0)
+    cfg.eval.registration.dataset.split = "test"
     apply_thresholds(cfg, tmp_path / "run")
     report = json.loads(((tmp_path / "run") / "analysis/test/frozen_summary.json").read_text())
     assert report["groups"][0]["failure_sensitivity"] == 1
     threshold_bytes = Path(cfg.eval.registration_score.analysis.thresholds_path).read_bytes()
     apply_thresholds(cfg, tmp_path / "run")
     assert Path(cfg.eval.registration_score.analysis.thresholds_path).read_bytes() == threshold_bytes
-    path = (tmp_path / "collections") / "test/abdomen_ca_sigmi9/trial_1/cases/X.json"
+    path = (tmp_path / "collections") / "test/abdomen_convex_adam_sigmi_rf9/cases/X.json"
     record = json.loads(path.read_text())
     record["identity"]["subjects"] = ["A"]
     write_json(path, record)
@@ -445,3 +415,28 @@ def test_correlations_exclude_missing_and_report_undefined_constant_scores():
     assert result["n_valid"] == 2 and result["n_missing"] == 1
     constant = correlation([1, 1], np.array([1., 2.]))
     assert constant["rho"] is None and constant["pearson_r"] is None
+
+
+def test_between_case_score_consistency_excludes_failures_and_uses_landmark_means():
+    cases = [
+        {"identity": {"dataset": "resect"}, "scores": {"initial_landmark_mean": 2., "final_landmark_mean": 3.}},
+        {"identity": {"dataset": "resect"}, "scores": {"initial_landmark_mean": 4., "final_landmark_mean": 5.}},
+        {"identity": {"dataset": "resect"}, "scores": {"initial_landmark_mean": 6., "final_landmark_mean": -10.}},
+    ]
+    result = score_consistency(cases, np.array([False, False, True]))
+    assert result["initial_score_mean"] == pytest.approx(4)
+    assert result["initial_score_std"] == pytest.approx(np.std([2., 4., 6.]))
+    assert result["successful_final_score_count"] == 2
+    assert result["successful_final_score_mean"] == pytest.approx(4)
+    assert result["successful_final_score_std"] == pytest.approx(1)
+    empty = score_consistency(cases, np.ones(3, dtype=bool))
+    assert empty["successful_final_score_count"] == 0
+    assert empty["successful_final_score_std"] is None
+
+
+def test_config_generator_recognizes_archived_metric_after_pinning_checkpoint():
+    saved = {"name": "infonce", "checkpoint_dir": "same-training-run", "checkpoint_glob": "last-*.ckpt"}
+    current = {**saved, "checkpoint_glob": "last-100000.ckpt"}
+    assert _same_metric_config(saved, current)
+    assert not _same_metric_config(saved, {**current, "checkpoint_dir": "another-run"})
+    assert not _same_metric_config({**saved, "checkpoint_glob": "last-98000.ckpt"}, current)

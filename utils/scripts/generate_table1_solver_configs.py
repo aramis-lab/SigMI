@@ -4,6 +4,7 @@ import argparse
 import copy
 import json
 import math
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import yaml
@@ -44,6 +45,18 @@ def _metric_signatures(config_dir):
     return signatures
 
 
+def _same_metric_config(saved, current):
+    """allow the explicit 100k selector to narrow an archived last-checkpoint glob."""
+    saved_settings = {key: value for key, value in saved.items() if key != "checkpoint_glob"}
+    current_settings = {key: value for key, value in current.items() if key != "checkpoint_glob"}
+    if saved_settings != current_settings:
+        return False
+    return saved["checkpoint_glob"] == current["checkpoint_glob"] or (
+        current["checkpoint_glob"] == "last-100000.ckpt"
+        and fnmatchcase(current["checkpoint_glob"], saved["checkpoint_glob"])
+    )
+
+
 def _identity(run_dir, signatures):
     """identify one arm from saved Hydra values, then check its group selectors."""
     config = yaml.safe_load((run_dir / ".hydra/config.yaml").read_text())
@@ -53,7 +66,7 @@ def _identity(run_dir, signatures):
     base_name = f"{family}_{dataset}"
     metric_matches = [
         name for name, signature in signatures.items()
-        if registration["metric"] == signature
+        if _same_metric_config(registration["metric"], signature)
     ]
     assert len(metric_matches) == 1, (
         f"saved metric parameters do not identify one preset: {run_dir}: "
@@ -318,9 +331,10 @@ def _verify_generated(repo, records, signatures, baseline_keys):
                     current = current[part]
                 current[parts[-1]] = value
             assert actual == expected, f"generated solver differs: {stem}"
-            assert OmegaConf.to_container(
-                config.eval.registration.metric, resolve=False
-            ) == record["config"]["eval"]["registration"]["metric"], (
+            assert _same_metric_config(
+                record["config"]["eval"]["registration"]["metric"],
+                OmegaConf.to_container(config.eval.registration.metric, resolve=False),
+            ), (
                 f"generated config changed metric preset: {stem}"
             )
         for dataset, family in sorted(NO_HPO):

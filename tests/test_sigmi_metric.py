@@ -683,5 +683,5 @@ def test_infonce_registration_configs_select_the_matched_training_arm(rf, arm, m
     assert metric_cfg.name == "infonce"
     assert metric_cfg.cost_volume == "negative_dot_product"
     assert f"/{arm}_20261002_" in metric_cfg.checkpoint_dir
-    assert metric_cfg.checkpoint_glob == "last-*.ckpt"
+    assert metric_cfg.checkpoint_glob == "last-100000.ckpt"
     assert metric_cfg.config_path.endswith("/.hydra/config.yaml")

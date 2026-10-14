@@ -14,33 +14,28 @@ def read_cases(cfg):
     """read only completed collections and preserve paired scorer outputs."""
     split = str(cfg.eval.registration_score.analysis.split)
     assert split in ("val", "test")
-    plan = json.loads(Path(cfg.eval.registration_score.registration.plan_path).read_text())
-    arms = plan["arms"]
-    if cfg.eval.registration_score.analysis.arm_indices is not None:
-        arms = [arms[int(index)] for index in cfg.eval.registration_score.analysis.arm_indices]
     cases = []
-    for arm in arms:
-        matches = [Path(root) for root in cfg.eval.registration_score.analysis.collection_dirs if (Path(root) / "completed" / split / f"{arm['key']}.json").is_file()]
-        assert len(matches) == 1, f"provide exactly one completed collection directory for {arm['key']}"
-        collection_dir = matches[0]
-        completion = collection_dir / "completed" / split / f"{arm['key']}.json"
-        assert completion.exists(), f"score collection incomplete: {completion}"
-        completed = json.loads(completion.read_text())
-        assert completed["plan_sha256"] == plan["sha256"]
-        expected = {arm["selected_trial"]} if split == "test" else {trial["number"] for trial in arm["trials"]}
-        assert set(completed["trials"]) == expected, f"finish all planned {split} trials before analyzing {arm['key']}"
-        for number in sorted(expected):
-            directory = collection_dir / split / arm["key"] / f"trial_{number}"
-            records = sorted((directory / "cases").glob("*.json"))
-            manifest = json.loads((directory / "collection.json").read_text())
-            assert not manifest["sample_subset_requested"], "canary subsets must use a separate Hydra run and cannot be analyzed as full collections"
-            assert {path.stem for path in records} == set(manifest["sample_ids"])
-            for path in records:
-                record = json.loads(path.read_text())
-                identity = record["identity"]
-                assert identity["split"] == split and identity["plan_sha256"] == plan["sha256"]
-                for scorer, scores in record["scorers"].items():
-                    cases.append({"identity": identity, "scorer": scorer, "scores": scores, "record_path": str(path.resolve())})
+    seen = set()
+    for root in cfg.eval.registration_score.analysis.collection_dirs:
+        collection_dir = Path(root)
+        completions = list((collection_dir / "completed" / split).glob("*.json"))
+        assert len(completions) == 1, f"provide a completed Hydra collection job directory: {collection_dir}"
+        manifest = json.loads(completions[0].read_text())
+        assert manifest["split"] == split
+        assert not manifest["sample_subset_requested"], "canary subsets cannot be analyzed as full collections"
+        directory = collection_dir / manifest["record_dir"]
+        records = sorted((directory / "cases").glob("*.json"))
+        assert {path.stem for path in records} == set(manifest["sample_ids"])
+        for path in records:
+            record = json.loads(path.read_text())
+            identity = record["identity"]
+            assert identity["split"] == split
+            assert identity["effective_registration_config_sha256"] == manifest["registration_config_sha256"]
+            key = (identity["dataset"], identity["solver"], identity["rf"], identity["producer"], identity["sample_id"])
+            assert key not in seen, f"duplicate registration case: {key}"
+            seen.add(key)
+            for scorer, scores in record["scorers"].items():
+                cases.append({"identity": identity, "scorer": scorer, "scores": scores, "record_path": str(path.resolve())})
     assert cases, "no completed score records"
     return cases
 
@@ -156,6 +151,23 @@ def patient_components(cases):
     return [find(case["identity"]["subjects"][0]) for case in cases]
 
 
+def score_consistency(cases, bad):
+    """summarize between-case variation of annotation-local mean scores (population std)."""
+    result = {}
+    for state in ("initial", "final"):
+        values = np.asarray([np.nan if feature_value(case, f"{state}_mean") is None else feature_value(case, f"{state}_mean") for case in cases], dtype=np.float64)
+        populations = {"": np.ones(len(cases), dtype=bool)}
+        if bad is not None:
+            populations["successful_"] = ~bad
+        for prefix, selected in populations.items():
+            scores = values[selected & np.isfinite(values)]
+            key = f"{prefix}{state}_score"
+            result[f"{key}_count"] = len(scores)
+            result[f"{key}_mean"] = float(scores.mean()) if scores.size else None
+            result[f"{key}_std"] = float(scores.std(ddof=0)) if scores.size else None
+    return result
+
+
 def analyze(cfg, output_dir):
     """summarize case, label, and landmark associations without fitting on test."""
     cases = read_cases(cfg)
@@ -164,7 +176,7 @@ def analyze(cfg, output_dir):
     for case in cases:
         grouped.setdefault(group_key(case), []).append(case)
         identity, scores = case["identity"], case["scores"]
-        flat = {key: identity[key] for key in ("dataset", "solver", "rf", "producer", "trial", "split", "sample_id", "orig_id")}
+        flat = {key: identity[key] for key in ("dataset", "solver", "rf", "producer", "split", "sample_id", "orig_id")}
         flat.update({"scorer": case["scorer"], "subjects": identity["subjects"], "primary_initial_mean": feature_value(case, "initial_mean"), "primary_final_mean": feature_value(case, "final_mean"), "record_path": case["record_path"], "initial_map_path": scores["initial_map_path"], "final_map_path": scores["final_map_path"]})
         flat["analysis_feature"] = str(cfg.eval.registration_score.analysis.feature)
         flat["analysis_feature_value"] = feature_value(case, cfg.eval.registration_score.analysis.feature)
@@ -179,9 +191,9 @@ def analyze(cfg, output_dir):
                 flat[f"dense_{state}_q{quantile}"] = value
         case_rows.append(flat)
         for row in scores["labels"]:
-            label_rows.append({**{key: flat[key] for key in ("dataset", "solver", "rf", "producer", "trial", "split", "sample_id", "scorer")}, "label": row["label"], "initial_mean": row["initial"]["mean"], "final_mean": row["final"]["mean"], "final_coverage": row["final"]["coverage"], "dice": row["dice"] if "dice" in row else None})
+            label_rows.append({**{key: flat[key] for key in ("dataset", "solver", "rf", "producer", "split", "sample_id", "scorer")}, "label": row["label"], "initial_mean": row["initial"]["mean"], "final_mean": row["final"]["mean"], "final_coverage": row["final"]["coverage"], "dice": row["dice"] if "dice" in row else None})
         for row in scores["landmarks"]:
-            landmark_rows.append({**{key: flat[key] for key in ("dataset", "solver", "rf", "producer", "trial", "split", "sample_id", "scorer")}, "landmark_index": row["landmark_index"], "center_voxel_xyz": row["center_voxel_xyz"], "initial_score": row["initial"]["score"] if row["initial"]["valid"] else None, "final_score": row["final"]["score"] if row["final"]["valid"] else None, "initial_support_fraction": row["initial"]["support_fraction"], "final_support_fraction": row["final"]["support_fraction"], "tre_mm": row["tre_mm"], "initial_tre_mm": row["initial_tre_mm"]})
+            landmark_rows.append({**{key: flat[key] for key in ("dataset", "solver", "rf", "producer", "split", "sample_id", "scorer")}, "landmark_index": row["landmark_index"], "center_voxel_xyz": row["center_voxel_xyz"], "initial_score": row["initial"]["score"] if row["initial"]["valid"] else None, "final_score": row["final"]["score"] if row["final"]["valid"] else None, "initial_support_fraction": row["initial"]["support_fraction"], "final_support_fraction": row["final"]["support_fraction"], "tre_mm": row["tre_mm"], "initial_tre_mm": row["initial_tre_mm"]})
     summary_rows = []
     for key, group in sorted(grouped.items()):
         raw_quality, quality, bad = quality_values(group, cfg)
@@ -190,18 +202,14 @@ def analyze(cfg, output_dir):
         summary = {
             "dataset": key[0], "solver": key[1], "rf": key[2], "scorer": key[3], "producer": key[4],
             "split": cfg.eval.registration_score.analysis.split, "feature": cfg.eval.registration_score.analysis.feature,
+            **score_consistency(group, bad),
             **correlation(scores, quality), **(aucs(values, bad) if bad is not None else {"failure_auroc": None, "failure_average_precision": None}),
             "n_unique_cases": len({case["identity"]["sample_id"] for case in group}),
             "n_patient_components": len(set(patient_components(group))),
             "n_bad": int(bad.sum()) if bad is not None else None,
         }
         summary_rows.append(summary)
-        local = {"summary": summary, "threshold_sweep": threshold_sweep(values, missing, bad, raw_quality) if cfg.eval.registration_score.analysis.split == "val" and bad is not None else [], "by_producer_and_trial": [], "local_correlations": {}}
-        for producer in sorted({case["identity"]["producer"] for case in group}):
-            for trial in sorted({case["identity"]["trial"] for case in group if case["identity"]["producer"] == producer}):
-                subset = [case for case in group if case["identity"]["producer"] == producer and case["identity"]["trial"] == trial]
-                _, subset_quality, _ = quality_values(subset, cfg)
-                local["by_producer_and_trial"].append({"producer": producer, "trial": trial, **correlation([feature_value(case, cfg.eval.registration_score.analysis.feature) for case in subset], subset_quality)})
+        local = {"summary": summary, "threshold_sweep": threshold_sweep(values, missing, bad, raw_quality) if cfg.eval.registration_score.analysis.split == "val" and bad is not None else [], "local_correlations": {}}
         for unit, quality_key, sign in (("labels", "dice", 1), ("landmarks", "tre_mm", -1)):
             score_values, quality_list = [], []
             for case in group:
@@ -291,7 +299,7 @@ def apply_thresholds(cfg, output_dir):
         sign = 1 if definition["higher_is_better"] else -1
         bad = sign * quality < sign * definition["failure_threshold"]
         evaluations.setdefault(group_key(case), []).append((rejected, bad, quality))
-        rows.append({"dataset": case["identity"]["dataset"], "solver": case["identity"]["solver"], "rf": case["identity"]["rf"], "producer": case["identity"]["producer"], "trial": case["identity"]["trial"], "sample_id": case["identity"]["sample_id"], "scorer": case["scorer"], "score": value, "threshold": frozen["operating_point"]["threshold"], "rejected": rejected, "unsupported": value is None, "record_path": case["record_path"]})
+        rows.append({"dataset": case["identity"]["dataset"], "solver": case["identity"]["solver"], "rf": case["identity"]["rf"], "producer": case["identity"]["producer"], "sample_id": case["identity"]["sample_id"], "scorer": case["scorer"], "score": value, "threshold": frozen["operating_point"]["threshold"], "rejected": rejected, "unsupported": value is None, "record_path": case["record_path"]})
     write_csv(output_dir / "analysis/test/frozen_decisions.csv", rows, list(rows[0]))
     summary = []
     for key, values in sorted(evaluations.items()):

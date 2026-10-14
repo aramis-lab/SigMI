@@ -66,7 +66,7 @@ def analyze_clusters(cfg, output_dir):
     for case in cases:
         identity = case["identity"]
         assert identity["provenance"][case["scorer"]] == protocol["provenance"][f"{identity['rf']}:{case['scorer']}"]
-        destination = output_dir / "clusters" / identity["dataset"] / identity["solver"] / f"rf{identity['rf']}" / identity["producer"] / f"trial_{identity['trial']}" / f"{identity['sample_id']}_{case['scorer']}.json"
+        destination = output_dir / "clusters" / identity["dataset"] / identity["solver"] / f"rf{identity['rf']}" / identity["producer"] / f"{identity['sample_id']}_{case['scorer']}.json"
         result = {"identity": identity, "scorer": case["scorer"], "protocol_path": str(path.resolve()), "states": {}}
         for state in ("initial", "final"):
             with np.load(case["scores"][f"{state}_map_path"], allow_pickle=False) as arrays:
