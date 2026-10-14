@@ -5,4 +5,4 @@ defaults:
 
 name: infonce
 cost_volume: negative_dot_product
-checkpoint_glob: last-*.ckpt
+checkpoint_glob: last-100000.ckpt
