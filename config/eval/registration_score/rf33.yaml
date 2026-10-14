@@ -1,0 +1,6 @@
+defaults:
+  - default
+  - /eval/metric@metrics.sigmi: sigmi33_mask07
+  - /eval/metric@metrics.infonce: infonce33_mask07
+  - _self_
+receptive_field: 33

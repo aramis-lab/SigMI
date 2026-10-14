@@ -1,0 +1,71 @@
+mode: collect # prepare, estimate, collect, analyze, fit, apply, clusters
+registration:
+  # each directory contains search/trial_*/config.yaml and study_summary.json
+  study_dirs: []
+  discover_table1_presets: true
+  dispatch_manifest: null
+  # optional resolved registration-script configs outside HPO; each has
+  # key, rf, producer, config_path, and artifact_dir (the original evaluation tree)
+  script_configs: []
+  # input plan from a previous prepare run
+  plan_path: null
+  arm_index: 0
+  split: val
+  # null means all completed validation trials; test always uses the selected trial
+  trial_numbers: null
+  sample_ids: null
+  # saved fields are reused; missing fields require explicitly selecting rerun
+  field_source: saved # saved or rerun
+  rerun_seed_policy: source_seed_per_case
+  # optional input fields from a previous collection run
+  saved_field_root: null
+
+scoring:
+  # dense whole-image inference, zero padded by half the receptive field
+  patch_batch_size: 32 # landmark-centered patches per forward pass
+  inference_dtype: bfloat16
+  # acquisition support is logged only; it never filters estimates
+  support_tolerance: 1.0e-5
+  quantiles: [0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99]
+  normalization: whole_image_minmax_before_warp
+
+analysis:
+  # input Hydra run directories containing completed collections
+  collection_dirs: []
+  split: ${eval.registration_score.registration.split}
+  arm_indices: null
+  feature: final_mean
+  max_false_rejection_rate: 0.10
+  n_folds: 2
+  fold_seed: 42
+  # input frozen validation thresholds, used only by mode=apply
+  thresholds_path: null
+  # local cutoffs are explored on validation, then saved for test application
+  local_thresholds: []
+  cluster_connectivity: 1
+  minimum_cluster_volume_mm3: 0.0
+  # input frozen validation cluster protocol, used only on test
+  cluster_protocol_path: null
+  # Table 1 midpoint between unregistered and best registered mean per dataset.
+  # source: sections/04_experiments.tex, tab:solver-measure-comparison
+  # LuMIR: (75.33 + 88.19)/2; abdomen: (32.65 + 85.49)/2;
+  # RESECT: (5.60 + 2.51)/2; TRUSTED: (84.74 + 90.79)/2.
+  # Published test aggregates define fixed exploratory quality labels;
+  # score rejection thresholds are fitted exclusively on validation.
+  definitions:
+    lumir:
+      metric: lumir_public_dice
+      higher_is_better: true
+      failure_threshold: 0.8176
+    abdomen:
+      metric: learn2reg_abdomen_mrct_dice
+      higher_is_better: true
+      failure_threshold: 0.5907
+    resect:
+      metric: curious2018_tre_mean_mm
+      higher_is_better: false
+      failure_threshold: 4.055
+    trusted:
+      metric: trusted_dice
+      higher_is_better: true
+      failure_threshold: 0.87765

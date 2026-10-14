@@ -2,6 +2,7 @@ defaults:
   - cbr: default_cbr
   - km: default_km
   - registration: default_registration
+  - registration_score: rf9
   - controlled_deformation: default
   - _self_
 
