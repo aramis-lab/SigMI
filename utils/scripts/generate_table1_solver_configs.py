@@ -87,7 +87,7 @@ def _identity(run_dir, signatures):
     return (dataset, family, metric), config
 
 
-def _common_config(config, base_solver):
+def _common_config(config):
     """remove only intended run and HPO-arm differences for equality checks."""
     common = copy.deepcopy(config)
     del common["run"]["name"]
@@ -97,11 +97,10 @@ def _common_config(config, base_solver):
     if "memory_efficient_backward" in registration["solver"]:
         del registration["solver"]["memory_efficient_backward"]
     if registration["solver"]["name"] == "convex_adam":
+        # discard removed, disabled stages from archived HPO configs.
         for setting in ("affine_fit", "rigid_fit"):
-            fit = base_solver[setting]
-            assert fit["enabled"] is False
             if setting in registration["solver"]:
-                assert registration["solver"][setting] == fit
+                assert registration["solver"][setting]["enabled"] is False
                 del registration["solver"][setting]
     del registration["hpo"]["study_name"]
     del registration["hpo"]["search_space"]
@@ -175,11 +174,10 @@ def _selected_run(run_dir, key, config, repo):
     inherited_solver = copy.deepcopy(base)
     execution_overrides = {}
     if family == "ca":
-        # Older HPOs predate these disabled global-fit blocks.
         for setting in ("affine_fit", "rigid_fit"):
-            if setting not in saved_solver:
-                assert base[setting]["enabled"] is False
-                saved_solver[setting] = copy.deepcopy(base[setting])
+            if setting in saved_solver:
+                assert saved_solver[setting]["enabled"] is False
+                del saved_solver[setting]
     if family == "syn":
         setting = "memory_efficient_backward"
         if setting not in saved_solver:
@@ -466,7 +464,7 @@ def main():
             continue
         record = _selected_run(run_dir, key, config, repo)
         family_key = key[:2]
-        common = _common_config(config, record["base_solver"])
+        common = _common_config(config)
         if family_key in common_by_family:
             previous_run, previous_common = common_by_family[family_key]
             assert common == previous_common, (

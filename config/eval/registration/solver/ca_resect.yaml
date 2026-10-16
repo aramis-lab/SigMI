@@ -9,17 +9,6 @@ displacement_half_width: 6
 n_iterations: 0
 final_smoothing: 0
 final_smoothing_passes: 1
-affine_fit:
-  enabled: false
-  grid_spacing: 6
-  mask_threshold: 0.5
-  n_iterations: 15
-  trim_fraction: 0.5
-rigid_fit:
-  enabled: false
-  grid_spacing: 6
-  mask_threshold: 0.5
-  n_iterations: 15
 adam_grid_spacing: 3
 adam_smoothing_kernel: 3
 adam_smoothing_passes: 7
