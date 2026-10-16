@@ -25,6 +25,7 @@ archived_outputs_multirun*/
 ds/
 out/
 slurm_logs/
+launch_logs/
 wandb/
 dev/cache_npy/
 dev/cache_pt/

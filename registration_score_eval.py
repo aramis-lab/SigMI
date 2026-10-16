@@ -8,6 +8,7 @@ from omegaconf import OmegaConf
 from eval.registration_score.analysis import analyze, apply_thresholds, fit_thresholds
 from eval.registration_score.clusters import analyze_clusters
 from eval.registration_score.runner import collect
+from eval.registration_score.visualization import visualize
 
 
 logger = logging.getLogger(__name__)
@@ -20,7 +21,7 @@ def main(cfg):
     actions = {
         "collect": collect,
         "analyze": analyze, "fit": fit_thresholds, "apply": apply_thresholds,
-        "clusters": analyze_clusters,
+        "clusters": analyze_clusters, "visualize": visualize,
     }
     logger.info(f"Registration score evaluation mode={cfg.eval.registration_score.mode} split={cfg.eval.registration_score.registration.config.dataset.split}")
     output_dir = Path(HydraConfig.get().runtime.output_dir)

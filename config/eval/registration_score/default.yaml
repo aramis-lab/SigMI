@@ -1,4 +1,4 @@
-mode: collect # collect, analyze, fit, apply, clusters
+mode: collect # collect, analyze, fit, apply, clusters, visualize
 registration:
   # select a generated preset via eval/registration=table1/<dataset>_<solver>_<metric>
   config: ${eval.registration}
@@ -56,3 +56,14 @@ analysis:
       metric: trusted_dice
       higher_is_better: true
       failure_threshold: 0.87765
+
+visualization:
+  slice_center: annotation_bounds
+  # paper figure styling; ranges are shared per receptive field and objective
+  colormap: RdYlGn
+  heatmap_alpha: 0.58
+  scale_quantiles: [0.01, 0.99]
+  figure_size: [9, 16]
+  dpi: 150
+  # test renders reuse this validation-fitted artifact
+  scales_path: null
