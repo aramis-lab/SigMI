@@ -47,6 +47,8 @@ def _metric_signatures(config_dir):
 
 def _same_metric_config(saved, current):
     """allow the explicit 100k selector to narrow an archived last-checkpoint glob."""
+    if saved == current:
+        return True
     saved_settings = {key: value for key, value in saved.items() if key != "checkpoint_glob"}
     current_settings = {key: value for key, value in current.items() if key != "checkpoint_glob"}
     if saved_settings != current_settings:
@@ -119,6 +121,9 @@ def _common_config(config):
         if "memory_efficient_stride" in metric:
             assert metric["memory_efficient_stride"] == 2
             del metric["memory_efficient_stride"]
+    # Training objective and checkpoint-monitor metadata do not affect frozen registration.
+    del common["discriminator"]
+    del common["train"]
     return common
 
 
@@ -229,6 +234,7 @@ def _preset_text(record, repo):
             "/eval/registration/default_registration@_here_",
             {"override /eval/metric@metric": record["metric_name"]},
             {"override /eval/registration/solver@solver": record["base_name"]},
+            {"override /data@data": record["base_name"].split("_", 1)[1]},
             "_self_",
         ],
         "solver": {},
@@ -367,7 +373,10 @@ def main():
         "--write", action="store_true",
         help="create presets; otherwise only audit and report the matrix",
     )
+    parser.add_argument("--solver", choices=SOLVERS, help="generate only this solver family")
+    parser.add_argument("--metrics", nargs="+", choices=METRICS, default=METRICS)
     args = parser.parse_args()
+    families = (args.solver,) if args.solver is not None else SOLVERS
     repo = Path(__file__).resolve().parents[2]
     config_dir = repo / "config"
     output_dir = config_dir / "eval/registration/table1"
@@ -379,8 +388,8 @@ def main():
     expected_keys = {
         (dataset, family, metric)
         for dataset in DATASETS
-        for family in SOLVERS
-        for metric in METRICS
+        for family in families
+        for metric in args.metrics
         if (dataset, family) not in NO_HPO
     }
     complete = {}
@@ -422,6 +431,10 @@ def main():
         registration = config["eval"]["registration"]
         assert config["eval"]["split"] == "val"
         assert registration["dataset"]["split"] == "val"
+        if args.solver is not None and SOLVER_FAMILIES[registration["solver"]["name"]] != args.solver:
+            continue
+        if metric_selectors[0] not in args.metrics:
+            continue
         assert registration["hpo"]["search_space"]
         artifact_dir = Path(registration["hpo"]["artifact_dir"])
         if artifact_dir.is_absolute():
@@ -485,8 +498,8 @@ def main():
     skipped = 0
     baseline_keys = set()
     for dataset in DATASETS:
-        for family in SOLVERS:
-            for metric in METRICS:
+        for family in families:
+            for metric in args.metrics:
                 stem = f"{dataset}_{family}_{metric}"
                 key = (dataset, family, metric)
                 base = config_dir / "eval/registration/solver" / f"{family}_{dataset}.yaml"
@@ -527,7 +540,9 @@ def main():
                             ), f"refusing to replace a non-generated preset: {output}"
                             previous_body = yaml.safe_load(previous)
                             current_body = yaml.safe_load(text)
-                            assert previous_body["defaults"] == current_body["defaults"], (
+                            previous_defaults = [entry for entry in previous_body["defaults"] if not isinstance(entry, dict) or "override /data@data" not in entry]
+                            current_defaults = [entry for entry in current_body["defaults"] if not isinstance(entry, dict) or "override /data@data" not in entry]
+                            assert previous_defaults == current_defaults, (
                                 f"existing preset selects a different metric or solver: {output}"
                             )
                             assert set(previous_body) == set(current_body), (
