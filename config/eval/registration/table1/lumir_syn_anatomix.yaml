@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: anatomix
 - override /eval/registration/solver@solver: syn_lumir
+- override /data@data: lumir
 - _self_
 solver:
   optimizer_lr: 0.6857438701996192

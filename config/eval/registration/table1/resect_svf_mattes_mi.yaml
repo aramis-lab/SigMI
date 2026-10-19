@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: mattes_mi
 - override /eval/registration/solver@solver: svf_resect
+- override /data@data: resect
 - _self_
 solver:
   initial:

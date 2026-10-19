@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: mattes_mi
 - override /eval/registration/solver@solver: syn_abdomen
+- override /data@data: abdomen
 - _self_
 solver:
   optimizer_lr: 0.9458485854878599

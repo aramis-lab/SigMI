@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: mindssc
 - override /eval/registration/solver@solver: ca_lumir
+- override /data@data: lumir
 - _self_
 solver:
   lambda_weight: 0.5508009612563083

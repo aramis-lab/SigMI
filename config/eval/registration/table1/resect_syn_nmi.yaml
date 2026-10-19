@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: nmi
 - override /eval/registration/solver@solver: syn_resect
+- override /data@data: resect
 - _self_
 solver:
   optimizer_lr: 0.07721373700787573

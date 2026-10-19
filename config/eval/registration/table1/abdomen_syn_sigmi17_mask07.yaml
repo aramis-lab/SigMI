@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: sigmi17_mask07
 - override /eval/registration/solver@solver: syn_abdomen
+- override /data@data: abdomen
 - _self_
 solver:
   optimizer_lr: 3.5267754687036255

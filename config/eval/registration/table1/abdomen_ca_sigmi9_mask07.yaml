@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: sigmi9_mask07
 - override /eval/registration/solver@solver: ca_abdomen
+- override /data@data: abdomen
 - _self_
 solver:
   lambda_weight: 7.444726185735328

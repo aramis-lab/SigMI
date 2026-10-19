@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: mattes_mi
 - override /eval/registration/solver@solver: svf_trusted
+- override /data@data: trusted
 - _self_
 solver:
   base_dense_learning_rate: 0.0026860322974384203

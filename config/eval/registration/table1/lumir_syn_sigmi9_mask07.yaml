@@ -6,6 +6,7 @@ defaults:
 - /eval/registration/default_registration@_here_
 - override /eval/metric@metric: sigmi9_mask07
 - override /eval/registration/solver@solver: syn_lumir
+- override /data@data: lumir
 - _self_
 solver:
   optimizer_lr: 6.604445389242831

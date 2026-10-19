@@ -295,7 +295,7 @@ def _cell(stats, measure, bold_mean=False):
 
 
 def _table(completed, baseline):
-    """render the paper's solver-by-similarity layout without PSMAReg or time."""
+    """render the paper's solver-by-similarity layout without runtime columns."""
     winners = {}
     for dataset in DATASETS:
         for family in FAMILIES:
