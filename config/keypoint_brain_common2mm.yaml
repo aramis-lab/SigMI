@@ -1,0 +1,8 @@
+defaults:
+  - keypoint_match
+  - _self_
+eval:
+  keypoint_match:
+    manifest: ${project_root}/ds/keypoint_match_sources/prepared_sub0010_common2mm/manifest.json
+    native_transform: ${project_root}/ds/keypoint_match_sources/prepared_sub0010_common2mm/template_to_subject_lps.tfm
+    distance_frame: common_grid_mm

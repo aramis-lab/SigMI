@@ -1,0 +1,8 @@
+defaults:
+  - keypoint_match
+  - _self_
+eval:
+  keypoint_match:
+    encoding_spacing_multiplier: 2
+    audit_features: false
+    candidate_mask: null

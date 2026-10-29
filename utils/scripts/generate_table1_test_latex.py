@@ -1,8 +1,11 @@
 """write Table 1 LaTeX from completed registration test runs."""
 
 import argparse
+import copy
+import hashlib
 import csv
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -181,15 +184,8 @@ def _read_record(repo, run_dir, key, overrides, expected_ids):
     results = json.loads(result_path.read_text())
     with sample_path.open(newline="") as handle:
         rows = list(csv.DictReader(handle))
+    _validate_sample_coverage(rows, results, expected_ids[dataset], run_dir)
     sample_ids = [row["sample_id"] for row in rows]
-    assert len(sample_ids) == len(set(sample_ids))
-    assert set(sample_ids) == expected_ids[dataset], (
-        f"test case set differs from released scored split: {run_dir}"
-    )
-    assert int(results["num_samples"]) == len(rows)
-    assert int(results["num_local_metric_samples"]) == len(rows)
-    assert int(results["num_skipped_local_metric_samples"]) == 0
-    assert all(row["local_metrics_computed"] == "True" for row in rows)
 
     scores = {}
     identity_by_sample = {}
@@ -208,209 +204,341 @@ def _read_record(repo, run_dir, key, overrides, expected_ids):
     }
 
 
-def _scan(repo):
-    """find test arms by their saved Hydra selection and dataset split."""
-    expected_ids = {dataset: _expected_sample_ids(repo, dataset) for dataset in DATASETS}
-    completed = {}
-    unfinished = {}
-    for override_path in sorted(
-        (repo / "outputs_multirun").glob("*/*/.hydra/overrides.yaml")
-    ):
-        run_dir = override_path.parents[1]
-        config_path = run_dir / ".hydra/config.yaml"
-        if not config_path.is_file():
-            continue
-        saved = yaml.safe_load(config_path.read_text())
-        if saved["eval"]["registration"]["dataset"]["split"] != "test":
-            continue
-        overrides = yaml.safe_load(override_path.read_text())
-        selected = [
-            value.removeprefix("eval/registration=table1/")
-            for value in overrides
-            if value.startswith("eval/registration=table1/")
-        ]
-        if not selected:
-            continue
-        assert len(selected) == 1, f"ambiguous Table 1 selector: {override_path}"
-        stem = selected[0]
-        if stem in RETIRED_STEMS:
-            print(f"IGNORED retired SigMI17 test: {run_dir.relative_to(repo)}")
-            continue
-        assert stem in STEMS, f"unknown Table 1 arm: {override_path}: {stem}"
-        key = STEMS[stem]
-        record = _read_record(repo, run_dir, key, overrides, expected_ids)
-        if record is None:
-            unfinished.setdefault(key, []).append(run_dir)
-            continue
-        assert key not in completed, (
-            f"duplicate completed test arm {stem}: "
-            f"{completed[key]['run_dir']} and {run_dir}"
-        )
-        completed[key] = record
 
+def _unique_object(pairs):
+    """reject duplicate manifest keys instead of silently keeping the last one."""
+    result = {}
+    for key, value in pairs:
+        assert key not in result, f"duplicate manifest key: {key}"
+        result[key] = value
+    return result
+
+
+def _manifest_selections(manifest):
+    """select only explicit verified sources, keeping pending replacements empty."""
+    expected_refresh = {
+        f"{dataset}_{family}_{metric}"
+        for dataset in DATASETS for family in FAMILIES
+        for metric in (SIGMI_METRICS[2], *INFONCE_METRICS)
+    } | {
+        f"trusted_ca_{metric}" for metric in BASE_METRICS + SIGMI_METRICS[:2]
+    }
+    assert manifest["schema_version"] == 1
+    assert set(manifest["cells"]) == expected_refresh
+    assert set(manifest["reuse"]) == set(STEMS) - expected_refresh
+    selections = {}
+    pending = {}
+    paths = set()
+    for stem, source in manifest["reuse"].items():
+        path = Path(source["run_dir"]).resolve()
+        assert path not in paths, f"duplicate selected run: {path}"
+        paths.add(path)
+        selections[stem] = (path, source["artifact_sha256"])
+    for stem, cell in manifest["cells"].items():
+        assert cell["stem"] == stem
+        replacement = stem.startswith("trusted_ca_") and stem.split("_", 2)[2] in BASE_METRICS + SIGMI_METRICS[:2]
+        assert bool(cell["replaces"]) == replacement, f"incorrect supersession: {stem}"
+        if cell["state"] != "verified":
+            assert cell["selected_attempt"] is None
+            pending[stem] = cell["state"]
+            continue
+        selected = cell["selected_attempt"]
+        verified = [
+            index for index, attempt in enumerate(cell["attempts"])
+            if attempt["state"] == "verified"
+        ]
+        assert verified == [selected], f"ambiguous verified attempts: {stem}"
+        attempt = cell["attempts"][selected]
+        assert attempt["number"] == selected
+        source = attempt["verification"]
+        assert attempt["run_dir"] == source["run_dir"]
+        path = Path(source["run_dir"]).resolve()
+        assert path not in paths, f"duplicate selected run: {path}"
+        assert all(
+            path != (Path(manifest["repo"]) / previous).resolve()
+            for previous in cell["replaces"]
+        ), f"replacement selected its stale predecessor: {stem}"
+        paths.add(path)
+        selections[stem] = (path, source["artifact_sha256"])
+    return selections, pending
+
+
+def _semantic_registration(registration):
+    """remove only proven inactive legacy settings and resolve path aliases."""
+    registration = copy.deepcopy(registration)
+    solver = registration["solver"]
+    if solver["name"] == "convex_adam":
+        for key in ("affine_fit", "rigid_fit"):
+            if key in solver:
+                assert solver[key]["enabled"] is False, f"active removed stage: {key}"
+                del solver[key]
+    if registration["metric"]["name"] in BASE_METRICS:
+        solver.pop("memory_efficient_backward", None)
+    return _canonical_paths({
+        key: registration[key]
+        for key in ("data", "metric", "solver", "dataset", "evaluation", "exports")
+    })
+
+
+def _canonical_paths(value):
+    """compare existing absolute paths by the files they actually reference."""
+    if isinstance(value, dict):
+        return {key: _canonical_paths(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonical_paths(item) for item in value]
+    if isinstance(value, str) and value.startswith("/") and Path(value).exists():
+        return str(Path(value).resolve())
+    return value
+
+
+def _validate_sample_coverage(rows, results, expected_ids, run_dir):
+    """require exactly the scored split, once each, with every metric computed."""
+    sample_ids = [row["sample_id"] for row in rows]
+    assert len(sample_ids) == len(set(sample_ids)), f"duplicate scored cases: {run_dir}"
+    assert set(sample_ids) == expected_ids, f"test case set differs from released scored split: {run_dir}"
+    assert int(results["num_samples"]) == len(rows)
+    assert int(results["num_local_metric_samples"]) == len(rows)
+    assert int(results["num_skipped_local_metric_samples"]) == 0
+    assert all(row["local_metrics_computed"] == "True" for row in rows)
+
+
+def _identity_baselines(completed):
+    """require the same per-case identity scores across selected methods."""
     baseline = {}
     for (dataset, _, _), record in completed.items():
         for measure, by_sample in record["identity_by_sample"].items():
-            baseline_key = (dataset, measure)
-            if baseline_key in baseline:
-                previous = baseline[baseline_key]
-                assert by_sample.keys() == previous.keys()
-                assert all(np.isclose(
-                    value, previous[sample_id], rtol=1e-9, atol=1e-9
-                ) for sample_id, value in by_sample.items()), (
-                    f"unregistered {baseline_key} differs across test runs: "
-                    f"{record['run_dir']}"
-                )
+            key = (dataset, measure)
+            if key in baseline:
+                assert by_sample.keys() == baseline[key].keys()
+                assert all(
+                    np.isclose(value, baseline[key][sample_id], rtol=1e-9, atol=1e-9)
+                    for sample_id, value in by_sample.items()
+                ), f"unregistered scores differ across selected runs: {record['run_dir']}"
             else:
-                baseline[baseline_key] = by_sample
+                baseline[key] = by_sample
+    return baseline
 
-    for dataset in DATASETS:
-        for family in FAMILIES:
-            for metric in METRICS:
-                key = (dataset, family, metric)
-                stem = f"{dataset}_{family}_{metric}"
-                if key in completed:
-                    record = completed[key]
-                    print(f"READY {stem}: {record['run_dir'].relative_to(repo)}")
-                else:
-                    paths = unfinished.get(key, [])
-                    detail = (
-                        ", ".join(str(path.relative_to(repo)) for path in paths)
-                        if paths else "no test run found"
-                    )
-                    print(f"MISSING {stem}: {detail}")
+
+def _verify_artifact_hashes(run_dir, hashes):
+    """reject changed or incomplete declared source artifacts."""
+    assert set(hashes) == {
+        ".hydra/config.yaml", "registration_eval/results.json",
+        "registration_eval/sample_metrics.csv",
+    }
+    for name, digest in hashes.items():
+        assert hashlib.sha256((run_dir / name).read_bytes()).hexdigest() == digest, (
+            f"selected artifact changed: {run_dir / name}"
+        )
+
+
+def _scan_manifest(repo, manifest_path):
+    """verify declared replacements and reused artifacts without timestamp selection."""
+    manifest = json.loads(manifest_path.read_text(), object_pairs_hook=_unique_object)
+    snapshot = Path(manifest["snapshot"])
+    assert (snapshot / ".snapshot_commit").read_text().strip() == manifest["commit"]
+    runtime_paths = [
+        "eval_registration.py", "eval/model.py", "utils/checkpoint.py",
+        "eval/registration/evaluator.py", "eval/registration/datasets.py",
+        "eval/registration/mapping_utils.py", "data/registration.py",
+        "data/registration_transforms.py",
+    ]
+    runtime_paths += [
+        str(path.relative_to(snapshot))
+        for directory in ("eval/metrics", "eval/registration/solvers", "eval/registration/evaluations")
+        for path in (snapshot / directory).rglob("*.py")
+    ]
+    for name in runtime_paths:
+        assert (repo / name).read_bytes() == (snapshot / name).read_bytes(), (
+            f"registration implementation changed since manifest audit: {name}"
+        )
+    selections, pending = _manifest_selections(manifest)
+    expected_ids = {dataset: _expected_sample_ids(repo, dataset) for dataset in DATASETS}
+    completed = {}
+    for stem, (run_dir, hashes) in sorted(selections.items()):
+        _verify_artifact_hashes(run_dir, hashes)
+        key = STEMS[stem]
+        overrides = yaml.safe_load((run_dir / ".hydra/overrides.yaml").read_text())
+        record = _read_record(repo, run_dir, key, overrides, expected_ids)
+        assert record is not None, f"declared verified source is incomplete: {run_dir}"
+        with initialize_config_dir(version_base="1.3", config_dir=str(repo / "config")):
+            current = compose(
+                config_name="pipeline",
+                overrides=[
+                    "run.name=table1_current_provenance_audit",
+                    "run.id=table1_current_provenance_audit",
+                    f"data@eval.registration.data={key[0]}",
+                    f"eval/registration=table1/{stem}", "eval.split=test",
+                    "eval.registration.dataset.split=test",
+                    "eval.registration.dataset.n_samples=null",
+                    "eval.registration.dataset.sample_ids=null",
+                ],
+            )
+            expected = OmegaConf.to_container(current.eval.registration, resolve=True)
+        saved = OmegaConf.load(run_dir / ".hydra/config.yaml")
+        actual = OmegaConf.to_container(saved.eval.registration, resolve=True)
+        assert _semantic_registration(actual) == _semantic_registration(expected), (
+            f"selected run differs from current scientific preset: {stem}: {run_dir}"
+        )
+        completed[key] = record
+        print(f"VERIFIED {stem}: {run_dir}")
+    for stem, state in sorted(pending.items()):
+        print(f"PENDING {stem}: {state}; no stale fallback selected")
+    baseline = _identity_baselines(completed)
     return completed, baseline
 
 
-def _cell(stats, measure, bold_mean=False):
-    """format a scored mean and population std with explicit table units."""
+def _cell(stats, measure, rank=None):
+    """format the paper's mean and population std, highlighting the mean only."""
     if stats is None:
         return r"\textemdash{}"
+    assert rank in (None, "best", "second")
     scale = 100.0 if measure == "dice" else 1.0
     mean, std = stats
     mean_text = f"{mean * scale:.2f}"
-    if bold_mean:
+    if rank == "best":
         mean_text = rf"\mathbf{{{mean_text}}}"
-    return "$" + f"{mean_text} \\pm {std * scale:.2f}" + "$"
+    elif rank == "second":
+        mean_text = rf"\underline{{{mean_text}}}"
+    return "$" + f"{mean_text}~({std * scale:.2f})" + "$"
 
 
 def _table(completed, baseline):
-    """render the paper's solver-by-similarity layout without runtime columns."""
-    winners = {}
+    """match the manuscript table, expanding each solver to twelve metric rows."""
+    ranks = {}
     for dataset in DATASETS:
         for family in FAMILIES:
-            available = [
-                metric for metric in METRICS
-                if (dataset, family, metric) in completed
-            ]
-            if not available:
+            if not all((dataset, family, metric) in completed for metric in METRICS):
                 continue
             for measure in TABLE_MEASURES[dataset]:
-                rank = max if measure == "dice" else min
-                winners[(dataset, family, measure)] = rank(
-                    available,
-                    key=lambda metric: completed[(dataset, family, metric)]["scores"][measure][0],
-                )
-
-    def cells(dataset, family=None, metric=None):
-        if family is None:
-            source = {
-                measure: (
-                    float(np.mean(list(baseline[(dataset, measure)].values()))),
-                    float(np.std(list(baseline[(dataset, measure)].values()))),
-                )
-                for measure in TABLE_MEASURES[dataset]
-                if (dataset, measure) in baseline
-            }
-        else:
-            record = completed.get((dataset, family, metric))
-            source = record["scores"] if record is not None else {}
-        return [
-            _cell(
-                source.get(measure), measure,
-                bold_mean=winners.get((dataset, family, measure)) == metric
-                if family is not None else False,
-            )
-            for measure in TABLE_MEASURES[dataset]
-        ]
-
+                values = sorted({
+                    completed[(dataset, family, metric)]["scores"][measure][0]
+                    for metric in METRICS
+                }, reverse=measure == "dice")
+                for metric in METRICS:
+                    value = completed[(dataset, family, metric)]["scores"][measure][0]
+                    if value == values[0]:
+                        ranks[(dataset, family, metric, measure)] = "best"
+                    elif len(values) > 1 and value == values[1]:
+                        ranks[(dataset, family, metric, measure)] = "second"
+    missing = len(STEMS) - len(completed)
+    caption = (
+        r"  \caption{\textbf{Multimodal multi-organ registration performance.} "
+        r"Entries are mean (population standard deviation) across scored cases. "
+        r"Dice is in percent; TRE is in mm. TRUSTED uses voxel Dice on the prepared CT grid. "
+        r"Bolding and underlining represent the best and second-best results."
+    )
+    if missing:
+        caption += (
+            rf" \textbf{{Incomplete preview: {len(completed)}/{len(STEMS)} cells available.}} "
+            r"\textemdash{} marks pending results; rankings are shown only for complete comparison groups."
+        )
+    caption += "}"
     lines = [
-        r"\begin{table}[t]",
-        (
-            r"  \caption{Test-set registration performance. Unregistered "
-            r"uses the identity deformation. Entries are mean $\pm$ "
-            r"population standard deviation across scored cases. "
-            r"Dice is in percent; TRE is in millimetres. "
-            r"TRUSTED uses voxel Dice on the prepared CT grid. "
-            r"\textemdash{} denotes a missing completed run.}"
-        ),
-        r"  \label{tab:solver-measure-comparison}",
-        r"  \centering",
-        r"  \small",
-        r"  \setlength{\tabcolsep}{4pt}",
-        r"  \renewcommand{\arraystretch}{1.1}",
-        r"  \resizebox{\linewidth}{!}{%",
-        r"  \begin{tabular}{@{}llrrrr@{}}",
-        r"    \toprule",
-        r"    & & LuMIR & Abdomen & RESECT & TRUSTED \\",
-        r"    \cmidrule(lr){3-3}",
-        r"    \cmidrule(lr){4-4}",
-        r"    \cmidrule(lr){5-5}",
-        r"    \cmidrule(lr){6-6}",
-        (
-            r"    Solver & Similarity & Dice (\%) $\uparrow$"
-            r" & Dice (\%) $\uparrow$ & TRE (mm) $\downarrow$"
-            r" & Dice (\%) $\uparrow$ \\"
-        ),
+        r"\begin{table}[t]", caption,
+        r"  \label{tab:solver-measure-comparison}", r"  \centering",
+        r"  \setlength{\tabcolsep}{3pt}",
+        r"  \begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llcccc@{}}",
+        r"    \toprule", r"    & & LuMIR & Abdomen & RESECT & TRUSTED \\",
+        r"    \cmidrule(lr){3-3}", r"    \cmidrule(lr){4-4}",
+        r"    \cmidrule(lr){5-5}", r"    \cmidrule(lr){6-6}",
+        r"    Solver & Similarity & Dice (\%) $\uparrow$ & Dice (\%) $\uparrow$ & TRE (mm) $\downarrow$ & Dice (\%) $\uparrow$ \\",
         r"    \midrule",
     ]
-    baseline_cells = []
+    identity = []
     for dataset in DATASETS:
-        baseline_cells.extend(cells(dataset))
-    lines.append(
-        "    " + " & ".join(["", "Unregistered", *baseline_cells]) + r" \\"
-    )
+        for measure in TABLE_MEASURES[dataset]:
+            key = (dataset, measure)
+            stats = None
+            if key in baseline:
+                values = list(baseline[key].values())
+                stats = (float(np.mean(values)), float(np.std(values)))
+            identity.append(_cell(stats, measure))
+    lines.append("    " + " & ".join(["", "Unregistered", *identity]) + r" \\")
     for family in FAMILIES:
         lines.append(r"    \midrule")
         for index, metric in enumerate(METRICS):
-            if metric == SIGMI_METRICS[0]:
+            if metric in (SIGMI_METRICS[0], INFONCE_METRICS[0]):
                 lines.append(r"    \cmidrule(lr){2-6}")
-            solver = (
-                rf"\multirow{{{len(METRICS)}}}{{*}}{{{FAMILY_NAMES[family]}}}"
-                if index == 0 else ""
-            )
-            values = []
+            solver = rf"\multirow{{{len(METRICS)}}}{{*}}{{{FAMILY_NAMES[family]}}}" if index == 0 else ""
+            cells = []
             for dataset in DATASETS:
-                values.extend(cells(dataset, family, metric))
-            lines.append(
-                "    " + " & ".join([solver, METRIC_LABELS[metric], *values]) + r" \\"
-            )
-    lines.extend([
-        r"    \bottomrule",
-        r"  \end{tabular}%",
-        r"  }",
-        r"\end{table}",
-    ])
+                key = (dataset, family, metric)
+                for measure in TABLE_MEASURES[dataset]:
+                    stats = completed[key]["scores"][measure] if key in completed else None
+                    cells.append(_cell(stats, measure, ranks.get((*key, measure))))
+            lines.append("    " + " & ".join([solver, METRIC_LABELS[metric], *cells]) + r" \\")
+    lines.extend([r"    \bottomrule", r"  \end{tabular*}", r"\end{table}"])
     return "\n".join(lines) + "\n"
+
+
+
+def _verify_rendered_table(text, completed):
+    """cross-check every rendered score position against its selected case statistics."""
+    labels = {label: metric for metric, label in METRIC_LABELS.items()}
+    families = {label: family for family, label in FAMILY_NAMES.items()}
+    family = None
+    seen = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped.endswith(r"\\"):
+            continue
+        columns = [part.strip() for part in stripped[:-2].split("&")]
+        if len(columns) != 6 or columns[1] not in labels:
+            continue
+        if columns[0]:
+            match = re.fullmatch(r"\\multirow\{12\}\{\*\}\{([^}]+)\}", columns[0])
+            assert match is not None, f"unexpected solver header: {columns[0]}"
+            family = families[match.group(1)]
+        assert family in FAMILIES
+        metric = labels[columns[1]]
+        for dataset, cell in zip(DATASETS, columns[2:]):
+            key = (dataset, family, metric)
+            assert key not in seen, f"duplicate rendered cell: {key}"
+            seen.add(key)
+            if key not in completed:
+                assert cell == r"\textemdash{}", f"pending cell contains a stale score: {key}"
+                continue
+            measure = TABLE_MEASURES[dataset][0]
+            mean, std = completed[key]["scores"][measure]
+            scale = 100.0 if measure == "dice" else 1.0
+            plain = re.sub(r"\\(?:mathbf|underline)\{([^}]+)\}", r"\1", cell)
+            match = re.fullmatch(r"\$(-?\d+\.\d{2})~\((-?\d+\.\d{2})\)\$", plain)
+            assert match is not None, f"unexpected score formatting: {key}: {cell}"
+            assert match.groups() == (f"{mean * scale:.2f}", f"{std * scale:.2f}"), (
+                f"rendered value differs from selected case statistics: {key}"
+            )
+    assert seen == set(STEMS.values()), f"rendered matrix incomplete: {len(seen)}/144 positions"
+    return {
+        "validated_score_positions": len(seen), "validated_score_values": len(completed),
+        "pending_score_positions": len(seen) - len(completed),
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--output", type=Path,
-        help="LaTeX text file (default: table1_test_latex.txt at repository root)",
-    )
+    parser.add_argument("--manifest", type=Path, required=True, help="explicit test-refresh provenance manifest")
+    parser.add_argument("--output", type=Path, help="LaTeX table artifact; manuscript is never edited")
+    parser.add_argument("--require-complete", action="store_true", help="refuse to write an incomplete final table")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
+    OmegaConf.register_new_resolver("oc.eval", eval, replace=True)
+    completed, baseline = _scan_manifest(repo, args.manifest.resolve())
+    if args.require_complete:
+        assert len(completed) == len(STEMS), f"incomplete Table 1: {len(completed)}/{len(STEMS)}"
     output = args.output or repo / "table1_test_latex.txt"
-    completed, baseline = _scan(repo)
     text = _table(completed, baseline)
+    rendered_validation = _verify_rendered_table(text, completed)
+    text += f"% source manifest: {args.manifest.resolve()}\n"
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(text)
-    print(
-        f"WROTE {output}: completed={len(completed)} "
-        f"missing={len(STEMS) - len(completed)}"
-    )
+    report = {
+        "rendered_validation": rendered_validation,
+        "manifest": str(args.manifest.resolve()), "completed_cells": len(completed),
+        "expected_cells": len(STEMS), "complete": len(completed) == len(STEMS),
+        "sources": {"_".join(key): str(record["run_dir"]) for key, record in sorted(completed.items())},
+    }
+    output.with_suffix(".sources.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"WROTE {output}: completed={len(completed)} missing={len(STEMS) - len(completed)}")
 
 
 if __name__ == "__main__":
