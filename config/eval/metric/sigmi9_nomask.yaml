@@ -1,0 +1,12 @@
+# source: pure-synthetic RF9 SigMI run without patch masking (masking p=0.0), 100k steps.
+# ablation of sigmi9_mask07: identical training except train_aug.masking.prob 0.7 -> 0.0.
+defaults:
+  - sigmi
+  - _self_
+
+training_run_dir: ${oc.env:SCRATCH}/deepmi_outputs/20261107_154840_sigmi_rf9_rf17_rf33_nomask_h100
+training_arm_dir: ${.training_run_dir}/0_20261107_154840_sigmi_rf9_rf17_rf33_nomask_h100
+checkpoint_dir: ${.training_arm_dir}/checkpoints
+checkpoint_glob: last-100000.ckpt
+snapshot_dir: ${.training_run_dir}/code_snapshot
+config_path: ${.training_arm_dir}/.hydra/config.yaml

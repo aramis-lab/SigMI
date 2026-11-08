@@ -20,6 +20,9 @@ BASE_METRICS = ("local_ncc", "mattes_mi", "nmi", "srwcr", "mindssc", "anatomix")
 SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07", "sigmi33_mask07")
 INFONCE_METRICS = ("infonce9_mask07", "infonce17_mask07", "infonce33_mask07")
 METRICS = BASE_METRICS + SIGMI_METRICS + INFONCE_METRICS
+# rebuttal ablation: sigmi without patch masking, selected only via --metrics.
+SIGMI_NOMASK_METRICS = ("sigmi9_nomask", "sigmi17_nomask", "sigmi33_nomask")
+ALL_METRICS = METRICS + SIGMI_NOMASK_METRICS
 SOLVER_FAMILIES = {
     "convex_adam": "ca",
     "multires_svf": "svf",
@@ -450,7 +453,7 @@ def _verify_generated(repo, records, signatures, baseline_keys):
                 f"generated config changed metric preset: {stem}"
             )
         for dataset, family in sorted(NO_HPO):
-            for metric in METRICS:
+            for metric in ALL_METRICS:
                 if (dataset, family, metric) not in baseline_keys:
                     continue
                 stem = f"{dataset}_{family}_{metric}"
@@ -482,7 +485,7 @@ def main():
         help="create presets; otherwise only audit and report the matrix",
     )
     parser.add_argument("--solver", choices=SOLVERS, help="generate only this solver family")
-    parser.add_argument("--metrics", nargs="+", choices=METRICS, default=METRICS)
+    parser.add_argument("--metrics", nargs="+", choices=ALL_METRICS, default=METRICS)
     args = parser.parse_args()
     families = (args.solver,) if args.solver is not None else SOLVERS
     repo = Path(__file__).resolve().parents[2]
@@ -491,7 +494,7 @@ def main():
     signatures = _metric_signatures(config_dir)
     checkpoint_status = {
         metric: _metric_checkpoint_status(config_dir, metric)
-        for metric in SIGMI_METRICS + INFONCE_METRICS
+        for metric in SIGMI_METRICS + INFONCE_METRICS + SIGMI_NOMASK_METRICS
     }
     expected_keys = {
         (dataset, family, metric)
@@ -538,7 +541,7 @@ def main():
             if value.startswith("eval/metric@eval.registration.metric=")
         ]
         assert len(metric_selectors) == 1, f"incomplete HPO metric selector: {run_dir}"
-        if metric_selectors[0] not in METRICS:
+        if metric_selectors[0] not in ALL_METRICS:
             print(f"IGNORED retired HPO metric {metric_selectors[0]}: {run_dir.relative_to(repo)}")
             continue
         config = yaml.safe_load((run_dir / ".hydra/config.yaml").read_text())
