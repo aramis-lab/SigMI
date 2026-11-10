@@ -1,0 +1,12 @@
+# source: rebuttal micro-batch ablation, RF17 SigMI run, masking p=0.7, 100k steps.
+# ablation of sigmi17_mask07: identical training except train.micro_batch_size 32 -> 4 (+ patches per volume 2).
+defaults:
+  - sigmi
+  - _self_
+
+training_run_dir: ${oc.env:SCRATCH}/deepmi_outputs/20261109_215112_rf17_mask07_microbatch4_h100
+training_arm_dir: ${.training_run_dir}/0_20261109_215112_rf17_mask07_microbatch4_h100
+checkpoint_dir: ${.training_arm_dir}/checkpoints
+checkpoint_glob: last-100000.ckpt
+snapshot_dir: ${.training_run_dir}/code_snapshot
+config_path: ${.training_arm_dir}/.hydra/config.yaml

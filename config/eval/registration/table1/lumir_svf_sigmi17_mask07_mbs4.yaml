@@ -1,0 +1,15 @@
+# @package eval.registration
+# micro-batch ablation: solver hparams copied from the micro-batch 32 HPO winner (table1/lumir_svf_sigmi17_mask07), only the checkpoint changes.
+# source: outputs_multirun/20260913_231300_sigmi17_mask07_val_lumir_svf_yqo_a100dev/0_20260913_231300_sigmi17_mask07_val_lumir_svf_yqo_a100dev/registration_hpo/study_summary.json
+# selected trial: 19; lumir_public_dice_mean: 0.8796657019313429
+defaults:
+- /eval/registration/default_registration@_here_
+- override /eval/metric@metric: sigmi17_mask07_mbs4
+- override /eval/registration/solver@solver: svf_lumir
+- override /data@data: lumir
+- _self_
+solver:
+  initial:
+    transformation_learning_rate: 0.07427626170958991
+  base_dense_learning_rate: 0.031099065398858792
+  regularization_base_weight: 120.05586041310731

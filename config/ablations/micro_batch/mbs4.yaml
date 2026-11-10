@@ -1,0 +1,17 @@
+# @package _global_
+# micro-batch ablation (rf17_mask07 baseline uses 32): negatives = mbs - 1, bias init -log(mbs - 1).
+# patches per source volume scale as mbs // 2 so each microbatch keeps >= 2 source volumes, like count 16 at mbs 32.
+train:
+  micro_batch_size: 4
+  datasets:
+    synthetic:
+      data_pipeline:
+        patching:
+          count: 2
+    synthetic_us:
+      data_pipeline:
+        patching:
+          count: 2
+  # logging only: the trainer asserts batch_viz.max_samples <= micro_batch_size (default 8).
+  batch_viz:
+    max_samples: 4
