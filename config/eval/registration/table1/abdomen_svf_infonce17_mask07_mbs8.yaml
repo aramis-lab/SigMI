@@ -1,0 +1,15 @@
+# @package eval.registration
+# micro-batch ablation: solver hparams copied from the micro-batch 32 HPO winner (table1/abdomen_svf_infonce17_mask07), only the checkpoint changes.
+# source: outputs_multirun/20261008_000651_table1_abdomen_svf_infonce9_infonce17_yqo_a100dev/1_20261008_000651_table1_abdomen_svf_infonce9_infonce17_yqo_a100dev/registration_hpo/study_summary.json
+# selected trial: 11; learn2reg_abdomen_mrct_dice_mean: 0.83596768689672
+defaults:
+- /eval/registration/default_registration@_here_
+- override /eval/metric@metric: infonce17_mask07_mbs8
+- override /eval/registration/solver@solver: svf_abdomen
+- override /data@data: abdomen
+- _self_
+solver:
+  initial:
+    transformation_learning_rate: 0.0010768114481908553
+  base_dense_learning_rate: 0.011982964528010747
+  regularization_base_weight: 4686.94606927696

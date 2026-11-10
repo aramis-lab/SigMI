@@ -1,0 +1,15 @@
+# @package eval.registration
+# micro-batch ablation: solver hparams copied from the micro-batch 32 HPO winner (table1/resect_svf_sigmi17_mask07), only the checkpoint changes.
+# source: outputs_multirun/20260913_231400_sigmi17_mask07_val_resect_svf_yqo_a100dev/0_20260913_231400_sigmi17_mask07_val_resect_svf_yqo_a100dev/registration_hpo/study_summary.json
+# selected trial: 14; curious2018_tre_mean_mm: 3.4604468149718417
+defaults:
+- /eval/registration/default_registration@_here_
+- override /eval/metric@metric: sigmi17_mask07_mbs4
+- override /eval/registration/solver@solver: svf_resect
+- override /data@data: resect
+- _self_
+solver:
+  initial:
+    transformation_learning_rate: 0.0011598215941891305
+  base_dense_learning_rate: 0.08319736026799167
+  regularization_base_weight: 9941.644619135664

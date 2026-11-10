@@ -1,0 +1,13 @@
+# @package eval.registration
+# micro-batch ablation: solver hparams copied from the micro-batch 32 HPO winner (table1/trusted_svf_infonce17_mask07), only the checkpoint changes.
+# source: outputs_multirun/20261008_000651_table1_trusted_svf_infonce9_infonce17_yqo_a100dev/1_20261008_000651_table1_trusted_svf_infonce9_infonce17_yqo_a100dev/registration_hpo/study_summary.json
+# selected trial: 19; trusted_dice: 0.8970579647029974
+defaults:
+- /eval/registration/default_registration@_here_
+- override /eval/metric@metric: infonce17_mask07_mbs16
+- override /eval/registration/solver@solver: svf_trusted
+- override /data@data: trusted
+- _self_
+solver:
+  base_dense_learning_rate: 0.0014627496222036388
+  regularization_base_weight: 0.10930206597697001
