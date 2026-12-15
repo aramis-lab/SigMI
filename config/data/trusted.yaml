@@ -24,7 +24,6 @@ registration_integration:
   default_split: val
   exports:
     lumir_learn2reg_2025: false
-    remind2reg_2025: false
 
 categories:
   - name: default

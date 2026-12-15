@@ -2,7 +2,7 @@ defaults:
   - discriminator: fully_convolutional
   - train: base
   - eval: default_eval
-  - override hydra/launcher: h100
+  - override hydra/launcher: basic
   - _self_
 
 device: cuda:0
@@ -16,7 +16,7 @@ determinism:
   torch_deterministic_warn_only: false
   cublas_workspace_config: ":4096:8"
 
-project_root: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi
+project_root: ${hydra:runtime.cwd}
 
 run:
   name: ???
@@ -24,7 +24,7 @@ run:
 
 wandb:
   enabled: false
-  entity: nicostellwag-academic
+  entity: null
   project: sigmi-discriminator
   name: ${run.name}
   id: ${run.id}
@@ -42,12 +42,6 @@ local_logging:
   curves:
     enabled: true
     dir: curves
-  cbr:
-    enabled: true
-    dir: cbr_eval
-  km:
-    enabled: true
-    dir: km_eval
   extensive_validation:
     dir: extensive_validation
 

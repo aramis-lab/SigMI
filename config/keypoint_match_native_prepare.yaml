@@ -1,8 +1,0 @@
-source_dir: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/ds/keypoint_match_sources
-output_dir: /lustre/fswork/projects/rech/yll/uqe36zn/deepmi/ds/keypoint_match_sources/native_sub0010
-subject_id: sub-0010
-hydra:
-  run:
-    dir: outputs/keypoint_match_native_prepare/${now:%Y%m%d_%H%M%S}
-  job:
-    chdir: false

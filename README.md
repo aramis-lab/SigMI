@@ -1,188 +1,241 @@
-# SigMI
+<div align="center">
 
-## Installation and Setup
+<h1>SigMI: Sigmoid Contrastive Models<br>Estimate Pointwise Mutual Information</h1>
 
-Install pixi using the [official install script](https://pixi.prefix.dev/latest/installation/). This will install pixi in your user's home directory.
+<p>
+  Nicolas Stellwag<sup>1,2,3,4</sup> &nbsp;·&nbsp;
+  Caterina Galatà<sup>1,2</sup> &nbsp;·&nbsp;
+  Romain Valabregue<sup>1</sup><br>
+  William M. Wells III<sup>3,5</sup> &nbsp;·&nbsp;
+  Nazim Haouchine<sup>3,4</sup> &nbsp;·&nbsp;
+  Reuben Dorent<sup>1,2,6</sup>
+</p>
 
-No further setup is required, pixi will automatically ensure a correct environment is present once you run the first command. Environments are placed in the project directory.
+<p>
+  <sup>1</sup>Paris Brain Institute (ICM) &nbsp;
+  <sup>2</sup>Inria &nbsp;
+  <sup>3</sup>Brigham and Women's Hospital &nbsp;
+  <sup>4</sup>Harvard Medical School<br>
+  <sup>5</sup>MIT CSAIL &nbsp;
+  <sup>6</sup>Sorbonne Université, CNRS, Inserm, AP-HP, Hôpital de la Pitié-Salpêtrière
+</p>
 
-## Pipeline
+<!-- TODO before publishing: insert the project page URL. -->
+<p>
+  <a href="https://arxiv.org/abs/2612.00292"><img src="https://img.shields.io/badge/arXiv-2612.00292-b31b1b.svg" alt="arXiv"></a>
+  <a href="https://TODO-project-page"><img src="https://img.shields.io/badge/Project-page-1f6feb.svg" alt="Project page"></a>
+  <a href="#citation"><img src="https://img.shields.io/badge/Cite-BibTeX-2ea44f.svg" alt="BibTeX"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-research--only-lightgrey.svg" alt="License"></a>
+</p>
 
-### Preprocess ReMIND
+</div>
+
+## Overview
+
+We make explicit that SigLIP and a bias correction give calibrated pointwise
+mutual information estimates. The SigLIP logit already is PMI, offset by the
+log odds of the batch's class prior $\pi = 1/B$. After subtracting that offset,
+the scaled dot product of two embeddings is PMI in nats, at any training batch
+size:
+
+$$\widehat{\mathrm{PMI}}(u,v) = t\,\langle \varphi_\theta(u), \psi_\theta(v)\rangle + b - \log\frac{\pi}{1-\pi}.$$
+
+We train a SigMI for 3D medical images: a fully convolutional encoder, trained
+only on domain-randomized synthetic images from five brain label maps, that
+gives every voxel an embedding of the small patch around it. Element-wise
+scaled and shifted dot products of the embedding fields give a local PMI map.
+
+<p align="center">
+  <img src="assets/teaser.png" alt="Embeddings of moving MRI, fixed CT and registered MRI and their local PMI maps" width="100%">
+  <br>
+  <em>Embedding fields of a moving MRI, a fixed CT and the registered MRI. Their
+  dot product is local PMI: low before registration, high after.</em>
+</p>
+
+## Reproducing the paper
+
+This repository contains the code and configurations to reproduce the
+experiments of the paper:
+
+| Experiment | Entry point | Configuration |
+| --- | --- | --- |
+| Training SigMI and InfoNCE encoders | `train_discriminator.py` | `config/ablations/` |
+| PMI estimation on BMI v2 | `pmi_estimation_bmi/run.py` | `pmi_estimation_bmi/config/suite.yaml` |
+| Similarity measures across datasets and solvers | `eval_registration.py` | `config/eval/registration/table1/` |
+| SigMI vs. InfoNCE, receptive field and batch size | `eval_registration.py` | `config/eval/registration/table1/*infonce*`, `*_mbs*` |
+| Field-of-view masking ablation | `eval_registration.py` | `config/eval/registration/table1/*_nomask` |
+| Full registration methods | `eval_registration.py` | `config/eval/registration/table2/` |
+| Hyperparameter search on validation pairs | `optimize_registration.py` | `config/eval/registration/hpo/` |
+| Local PMI before and after registration | `registration_score_eval.py` | `config/eval/registration_score/` |
+
+## Setup
+
+Install [Pixi](https://pixi.prefix.dev/latest/installation/) and run all
+commands from the repository root. Training and GPU registration require a
+CUDA-capable GPU.
 
 ```bash
-# set constants at top of script
-pixi run python -m utils.scripts.preprocess_remind
+pixi install
 ```
 
-### Run a script locally
+Hydra uses the repository root as `project_root`. Multiruns use the local
+launcher by default; `config/hydra/launcher/h100.yaml` is a Slurm template to
+fill in with your site's account and queue. W&B is disabled by default.
+
+### Data
+
+Datasets and third-party weights are not included. Prepare the data at these
+paths, or override the corresponding paths in `config/data/`:
+
+| Data | Location | Preparation |
+| --- | --- | --- |
+| Synthetic training images and segmentations | `ds/synthetic/` | layout in `config/data/synthetic.yaml` |
+| LuMIR (Learn2Reg 2025) | `ds/lumir/` | `utils/scripts/convert_lumir_metadata.py` |
+| Abdomen MR-CT (Learn2Reg 2021) | `ds/learn2reg_abdomen_mrct_2021/` | released layout |
+| RESECT (CuRIOUS 2018 protocol) | `ds/resect/` | `utils/scripts/convert_curious2018_metadata.py` |
+| TRUSTED | `ds/trusted_preprocessed/` | `utils/scripts/preprocess_trusted.py` |
+
+Registration uses the validation/test splits in `eval/registration/splits/`.
+File paths in those JSONs are relative to each dataset root. The preparation
+scripts are run as modules, for example for TRUSTED:
 
 ```bash
-# configure in config/
-pixi run python train_discriminator.py run.name=somerunname
+pixi run python -m utils.scripts.preprocess_trusted \
+  --input-dir ds/TRUSTED_dataset_for_nsd \
+  --output-dir ds/trusted_preprocessed
 ```
 
-### LUMIR Learn2Reg 2025 registration
+See `eval/registration/TRUSTED.md` for details on TRUSTED.
 
-Translate the official challenge JSON once after placing the data in
-`ds/lumir`:
+### Baselines
+
+The Anatomix baseline needs its released weights at
+`third_party/anatomix/model-weights/anatomix.pth`. SynthMorph needs Singularity
+and the `freesurfer/synthmorph:4` image at `containers/synthmorph-4.sif`.
+multiGradICON downloads its released weights on first use.
+
+## Training
+
+All models train for 100,000 optimizer steps on synthetic data. Each evaluation
+config in `config/eval/metric/` expects a model bundle at
+`checkpoints/<name>/` holding `checkpoints/last-100000.ckpt`,
+`.hydra/config.yaml`, and a copy of the model code in `code_snapshot/`. For
+example, SigMI-R9 with field-of-view masking probability 0.7:
 
 ```bash
-pixi run python -m utils.scripts.convert_lumir_metadata
+mkdir -p checkpoints/sigmi9_mask07/code_snapshot
+cp -R discriminator checkpoints/sigmi9_mask07/code_snapshot/
+pixi run python train_discriminator.py \
+  +ablations/receptive_field=rf9_mask07 \
+  run.name=sigmi9_mask07 \
+  hydra.run.dir=checkpoints/sigmi9_mask07
 ```
 
-`config/data/lumir.yaml` treats that translated file as fixed metadata and
-never regenerates or repartitions it. The official `validation` pairs map to
-the registration framework's `test` split because these are the challenge
-evaluation cases. The downloadable `simplelabelsVal` maps provide coarse local
-Dice/HD95 checks; the leaderboard evaluates the same exported fields with
-hidden fine labels and landmarks.
+The other models change only the name and the overrides:
 
-LUMIR metadata retains every official pair for leaderboard export, while local
-registration defaults to `dataset.annotated_only=true`. Set
-`eval.registration.dataset.annotated_only=false` to register and export every
-official pair. Missing local annotations then skip metric computation but not
-registration or export.
+| Bundle name | Overrides |
+| --- | --- |
+| `sigmi{9,17,33}_mask07` | `+ablations/receptive_field=rf{9,17,33}_mask07` |
+| `sigmi{9,17,33}_nomask` | `+ablations/receptive_field=rf{9,17,33}` |
+| `infonce{9,17,33}_mask07` | `+ablations/receptive_field=rf{9,17,33}_mask07 discriminator.loss=infonce` |
+| `sigmi17_mask07_mbs{4,8,16,64}` | `+ablations/receptive_field=rf17_mask07 +ablations/micro_batch=mbs{4,8,16,64}` |
+| `infonce17_mask07_mbs{4,8,16,64}` | as above, plus `discriminator.loss=infonce` |
 
-For example, inspect the resolved LUMIR/LoCoR registration config with:
+The final checkpoint is used, not a validation-selected one.
+
+## PMI estimation
+
+This study trains its own critics on the BMI v2 tasks and does not use the
+image models. Run the full suite in the separate BMI environment:
+
+```bash
+pixi run -e bmi python -m pmi_estimation_bmi.run \
+  output_dir=pmi_estimation_bmi/results/v2_bmm
+```
+
+`pmi_estimation_bmi/config/suite.yaml` specifies the tasks, estimators, batch
+sizes, seeds, and reference-set experiments. The runner resumes compatible
+partial runs; use a new output directory after changing the configuration.
+Successful completion writes `complete.json` in the output directory.
+
+## Registration
+
+### Similarity measures
+
+`config/eval/registration/table1/` holds one config per dataset, solver, and
+similarity measure, named `<dataset>_<solver>_<measure>`, with the
+hyperparameters selected on the validation pairs. `svf`, `ca`, and `syn` select
+MultiresSVF, ConvexAdam, and FireANTs SyN. Run one configuration on the test
+pairs, for example SigMI-R9 with MultiresSVF on LuMIR:
 
 ```bash
 pixi run python eval_registration.py \
-    --cfg job \
-    --package eval.registration \
-    run.name=reg_lumir_locor \
-    data@eval.registration.data=lumir \
-    +ablations/registration_benchmark=locor
+  run.name=lumir_svf_sigmi9_mask07 \
+  eval/registration=table1/lumir_svf_sigmi9_mask07 \
+  eval.registration.dataset.split=test
 ```
 
-The unzipped submission tree is written under
-`registration_eval/exports/lumir_learn2reg_2025/`. Zip it manually for upload.
-
-### Learn2Reg abdomen MR-CT 2021 metadata
-
-The `abdomen` data config loads `eval/registration/splits/abdomen.json`,
-with four validation and four test pairs shared by all metrics.
-
-### Category-aware registration folds
-
-Generate complete fold metadata beside an existing dataset JSON. Within every
-included category, fold `i` takes source positions `i, i+k, i+2k, ...` as
-validation and uses the remaining eligible pairs as test. The generated JSONs
-record the stride, source checksum, category sizes, and exact assignments.
+To run all of them sequentially:
 
 ```bash
-# abdomen: four folds with two validation pairs each
-pixi run python -m utils.scripts.create_registration_folds \
-    ds/learn2reg_abdomen_mrct_2021/dataset_metadata.json \
-    --source-split train \
-    --n-folds 4
-
-# LUMIR: three folds with three validation pairs from each local category
-pixi run python -m utils.scripts.create_registration_folds \
-    ds/lumir/dataset_metadata.json \
-    --source-split test \
-    --n-folds 3 \
-    --exclude-category in_domain_landmark
+for config in config/eval/registration/table1/*.yaml; do
+  name=$(basename "$config" .yaml)
+  pixi run python eval_registration.py \
+    "run.name=${name}" \
+    "eval/registration=table1/${name}" \
+    eval.registration.dataset.split=test || break
+done
 ```
 
-The output files are named `dataset_metadata_fold_0.json`, etc. Select or
-sweep them without repeating the dataset directory:
+The directory also covers the InfoNCE comparison (`infonce*`), the training
+batch size comparison (`*_mbs*`), and the models trained without
+field-of-view masking (`*_nomask`).
+
+### Full registration methods
+
+LoCoR, ANTs SyN, SynthMorph, and multiGradICON on LuMIR and RESECT:
 
 ```bash
-eval.registration.data.metadata.filename=dataset_metadata_fold_0.json,dataset_metadata_fold_1.json,dataset_metadata_fold_2.json
+for config in config/eval/registration/table2/*.yaml; do
+  name=$(basename "$config" .yaml)
+  pixi run python eval_registration.py \
+    "run.name=${name}" \
+    "eval/registration=table2/${name}" \
+    eval.registration.dataset.split=test || break
+done
 ```
 
-For fold HPO, also set `eval.registration.dataset.split=val` and
-`eval.registration.dataset.n_samples=null`; the existing HPO profiles otherwise
-cap tuning at three pairs. Run final registration from the same fold JSON with
-`eval.registration.dataset.split=test`.
+The SigMI results in this comparison reuse the MultiresSVF runs above.
 
-Registration HPO handles the launchers' `SIGUSR1@90` timeout warning by calling
-`scontrol requeue`, like training (including individual Slurm array tasks).
-The restarted job reopens its SQLite study and retries the unfinished trial with
-the same parameters and trial number. Completed trials and complete evaluation
-results are reused; an interrupted evaluation restarts from its beginning.
-Keep one worker per study directory. Resume uses the same output directory and
-configuration, and HEBO rebuilds its observations from the persisted trials.
-HEBO proposal RNGs use `sampler.seed + trial.number`; each proposal and its Sobol
-cursor are stored together in SQLite before parameters are evaluated. Evaluation
-uses `search.seed`, and posterior selection uses `sampler.seed`. Thus restarting
-does not change the search sequence given identical evaluation scores. Studies
-created before this resume format must use a new output directory.
+### Hyperparameter search
 
-Aggregate the completed fold registration multirun with:
+The supplied configs already contain the selected hyperparameters.
+`optimize_registration.py` reruns the search on the validation pairs with the
+search spaces in `config/eval/registration/hpo/`, and
+`utils/scripts/generate_table1_solver_configs.py` and
+`utils/scripts/generate_full_registration_test_configs.py` turn finished
+studies into test configs.
 
-```bash
-pixi run areg <multirun-id>
+### Outputs
+
+Registration outputs are written to
+`outputs/<timestamp>_<run.name>/registration_eval/`, including per-case metrics
+and `results.json`. Check the run log and the expected per-case coverage before
+treating a run as complete; process exit status alone is not sufficient.
+
+## Citation
+
+```bibtex
+@article{stellwag2026sigmi,
+  title   = {SigMI: Sigmoid Contrastive Models Estimate Pointwise Mutual Information},
+  author  = {Stellwag, Nicolas and Galat{\`a}, Caterina and Valabregue, Romain and
+             Wells III, William M. and Haouchine, Nazim and Dorent, Reuben},
+  journal = {arXiv preprint arXiv:2612.00292},
+  year    = {2026}
+}
 ```
 
-In addition to the per-run report, this writes
-`areg_results/fold_aggregate.csv` with metrics pooled over all fold test sample
-evaluations. It reports both the number of evaluations and unique sample IDs
-because test complements repeat samples across folds.
+## License
 
-### Run a script on slurm
-
-```bash
-# configure in config/
-# make sure to set the desired hydra/launcher slurm config
-pixi run python train_discriminator.py run.name=somerunname -m
-```
-
-The `-m` flag starts hydra's multirunner, which is configured to do the following:
-
-- copy the code to the multirun directory
-- symlink dataset and output directories into this code copy
-- submit all runs of the multirun from this code copy
-
-Note that while this always uses hydra's multirun mechanism, it can also be used for single runs by just omitting to specify multiple values for any config keys.
-
-**Attention**:
-
-- only code files tracked by git are copied, so any untracked code files have to be `git add`ed.
-  - keep in mind this includes renamed files
-
-### Sync offline W&B runs
-
-Compute jobs log W&B runs offline. A SLURM requeue writes another offline
-segment with the same run id, so sync through the repo wrapper to append those
-segments into the same W&B run:
-
-```bash
-pixi run python utils/scripts/sync_wandb.py
-```
-
-Limit a sync to one run or multirun by its run id prefix:
-
-```bash
-pixi run wsync my_multirun_20260619_120000
-```
-
-Use `--dry-run` first to print the planned `wandb sync` commands:
-
-```bash
-pixi run wsync-dry-run my_multirun_20260619_120000
-```
-
-### Restart a job from a multirun snapshot
-
-If a SLURM job is interrupted and needs to be restarted, run it directly from
-the snapshot directory — **not** from the project root. The config is read from
-the snapshot's own `config/` directory, so it reflects the code as it was when
-the run was submitted. Config files in the snapshot are frozen; any changes to
-hyperparameters must be passed as CLI overrides.
-
-```bash
-cd outputs_multirun/<run_id>/code_snapshot
-pixi run python train_discriminator.py \
-    -m \
-    run.name=<original_run_name> \
-    train.resume.enabled=true \
-    train.resume.ckpt_path=<path/to/checkpoint.ckpt> \
-    [other overrides...]
-```
-
-This starts a run that resumes from the given checkpoint. Because the config is
-sourced from the snapshot, all architecture and data processing settings are
-identical to the original run. Use CLI overrides for anything that differs (e.g.
-number of epochs, learning rate schedule).
+See [LICENSE](LICENSE). Third-party code vendored under `eval/` and
+`pmi_estimation_bmi/` keeps its original license, included next to it.

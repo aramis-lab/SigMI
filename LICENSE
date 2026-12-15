@@ -1,0 +1,35 @@
+SigMI Source Code License
+
+Copyright (c) 2026 The SigMI authors. All rights reserved.
+
+This license mirrors the usage rights of the arXiv.org perpetual,
+non-exclusive license under which the accompanying paper is distributed: the
+work is made publicly available, and the authors retain all rights not
+expressly granted below.
+
+1. Permitted use. You may view, download, and run this software, unmodified
+   or with private modifications, for personal study, for academic research,
+   and to verify or reproduce the results of the accompanying paper.
+
+2. Restrictions. Without prior written permission from the copyright holders,
+   you may not redistribute this software or modified versions of it,
+   sublicense it, or use it for commercial purposes. Forking the repository
+   on the hosting platform, as permitted by that platform's terms of service,
+   is not a violation of this clause.
+
+3. Third-party components. Directories that contain their own LICENSE,
+   BMI_LICENSE, or PROVENANCE file hold third-party code. That code is
+   governed by its original license, not by this one.
+
+4. Attribution. Publications that use this software must cite the
+   accompanying paper.
+
+5. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+   KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
+   USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+For any other use, contact the authors.

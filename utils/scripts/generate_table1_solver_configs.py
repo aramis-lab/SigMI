@@ -20,7 +20,7 @@ BASE_METRICS = ("local_ncc", "mattes_mi", "nmi", "srwcr", "mindssc", "anatomix")
 SIGMI_METRICS = ("sigmi9_mask07", "sigmi17_mask07", "sigmi33_mask07")
 INFONCE_METRICS = ("infonce9_mask07", "infonce17_mask07", "infonce33_mask07")
 METRICS = BASE_METRICS + SIGMI_METRICS + INFONCE_METRICS
-# rebuttal ablation: sigmi without patch masking, selected only via --metrics.
+# ablation: sigmi without patch masking, selected only via --metrics.
 SIGMI_NOMASK_METRICS = ("sigmi9_nomask", "sigmi17_nomask", "sigmi33_nomask")
 ALL_METRICS = METRICS + SIGMI_NOMASK_METRICS
 SOLVER_FAMILIES = {
@@ -206,9 +206,7 @@ def _common_config(config):
     # These unused SigMI defaults changed between HPO batches; the selected
     # registration metric above remains checked against its current preset.
     unrelated_metrics = (
-        common["eval"]["cbr"]["metric"],
         common["eval"]["controlled_deformation"]["metric"],
-        common["eval"]["km"]["metric"],
         common["train"]["extensive_validation"]["controlled_deformation"]["metric"],
         common["train"]["extensive_validation"]["registration"]["metric"],
     )

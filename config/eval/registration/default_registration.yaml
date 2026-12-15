@@ -62,8 +62,5 @@ exports:
   lumir_learn2reg_2025:
     enabled: ${eval.registration.data.registration_integration.exports.lumir_learn2reg_2025}
     output_dir: exports/lumir_learn2reg_2025
-  remind2reg_2025:
-    enabled: ${eval.registration.data.registration_integration.exports.remind2reg_2025}
-    output_dir: exports/remind2reg_2025
 
 wandb_tags: ["eval", "registration"]

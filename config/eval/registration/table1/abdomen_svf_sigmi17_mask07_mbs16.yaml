@@ -1,6 +1,5 @@
 # @package eval.registration
 # micro-batch ablation: solver hparams copied from the micro-batch 32 HPO winner (table1/abdomen_svf_sigmi17_mask07), only the checkpoint changes.
-# source: outputs_multirun/20260913_231400_sigmi17_mask07_val_abdomen_svf_yqo_a100dev/0_20260913_231400_sigmi17_mask07_val_abdomen_svf_yqo_a100dev/registration_hpo/study_summary.json
 # selected trial: 18; learn2reg_abdomen_mrct_dice_mean: 0.8235220071152248
 defaults:
 - /eval/registration/default_registration@_here_

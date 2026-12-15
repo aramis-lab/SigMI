@@ -20,7 +20,7 @@ metadata:
   file: ds/synthetic.json
   force_overwrite: false
 cache:
-  dir: ${oc.env:SCRATCH}/cache/synthetic_ras_segmentations
+  dir: ${project_root}/.cache/synthetic_ras_segmentations
   force_rebuild: false
 
 materialization:

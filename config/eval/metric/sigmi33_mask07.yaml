@@ -1,11 +1,9 @@
-# source: pure-synthetic RF33 masking p=0.7 run, resumed to 100k steps; final checkpoint.
+# pure-synthetic RF33 masking p=0.7 run, resumed to 100k steps; final checkpoint.
 defaults:
   - sigmi
   - _self_
 
-training_run_dir: ${project_root}/outputs_multirun/20260919_011748_rf33_mask07_resume_h100_reuben
-training_arm_dir: ${.training_run_dir}/0_20260919_011748_rf33_mask07_resume_h100_reuben
-checkpoint_dir: ${.training_arm_dir}/checkpoints
+checkpoint_dir: ${project_root}/checkpoints/sigmi33_mask07/checkpoints
 checkpoint_glob: last-100000.ckpt
-snapshot_dir: ${.training_run_dir}/code_snapshot
-config_path: ${.training_arm_dir}/.hydra/config.yaml
+snapshot_dir: ${project_root}/checkpoints/sigmi33_mask07/code_snapshot
+config_path: ${project_root}/checkpoints/sigmi33_mask07/.hydra/config.yaml

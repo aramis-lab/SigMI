@@ -102,33 +102,3 @@ differentiable losses and the metric interface. In particular, continuous NCC
 still uses its native local kernel and continuous SRWCR retains its upstream
 spatial B-spline weighting. Previous dense-cost sanity runs evaluate a
 different discrete objective and must be labeled accordingly.
-
-## Reproduce validation
-
-The standalone checker requires no pytest or dataset. It calls the installed
-MONAI losses directly for reference and checks the separately supplied SRWCR
-source against its pinned byte hash before execution:
-
-```bash
-SCRATCH=/tmp WORK=/tmp pixi run python -m eval.metrics.upstream_parity \
-  --srwcr-source third_party/srwcr-baseline-main/src/srwcr_baseline/local_least_squares_error.py
-
-SCRATCH=/tmp WORK=/tmp pixi run python -m pytest -q tests/test_intensity_metrics.py tests/test_srwcr_cost_volume.py
-```
-
-To obtain the SRWCR reference independently, clone locor-experiments at
-the revision listed in its provenance README, and extract
-`devenv/srwcr-baseline.zip`. The production imports and ordinary tests never
-depend on `third_party/`; only the standalone independent-source check needs
-those reference files. The checker accepts paths anywhere on disk.
-
-On CPU float32 with deterministic non-cubic synthetic volumes, NCC, Mattes MI,
-and SRWCR produced identical scalar losses and moving-image gradients to the
-installed MONAI functions and separately loaded SRWCR source, respectively
-(maximum absolute errors zero). NMI's score
-differed from independent NumPy/SciPy by approximately `5.5e-8`.
-The focused tests include masks, channels, finite-difference NMI gradients,
-Hydra composition, axis-specific discrete displacements, and one affine/dense
-MultiResSVF step plus a short ConvexAdam run for every new metric. CPU
-ConvexAdam tests explicitly use `solver.dtype=float32` because the usual
-float16 profile targets CUDA.

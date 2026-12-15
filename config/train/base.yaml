@@ -189,9 +189,6 @@ extensive_validation:
       lumir_learn2reg_2025:
         enabled: ${train.extensive_validation.registration.data.registration_integration.exports.lumir_learn2reg_2025}
         output_dir: exports/lumir_learn2reg_2025
-      remind2reg_2025:
-        enabled: ${train.extensive_validation.registration.data.registration_integration.exports.remind2reg_2025}
-        output_dir: exports/remind2reg_2025
 
     # Every selected case gets the same artifacts as standalone registration eval.
     visualization:
@@ -222,7 +219,7 @@ batch_viz:
 
 resume:
   enabled: false
-  ckpt_path: outputs_multirun/repr02_evalrandompatch_20260401_155641/0_repr02_evalrandompatch_20260401_155641/checkpoints/last.ckpt
+  ckpt_path: outputs_multirun/sigmi/0_sigmi/checkpoints/last.ckpt
   # initialize discriminator parameters and buffers, but no training state
   model_weights_only: false
   wandb_run_id: null

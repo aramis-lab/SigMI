@@ -7,8 +7,7 @@ or inverse displacement fields. Select our existing solver and metric normally.
 
 ## Preparation
 
-Run locally where the released data is available, or run the same command on
-Jean Zay after reviewing/transferring the code. Use a new output directory:
+Run where the released data is available. Use a new output directory:
 
 ```bash
 pixi run python -m utils.scripts.preprocess_trusted \
@@ -136,17 +135,6 @@ patients. The custom 12/47 split is not the original five-fold protocol; its
 confidence intervals must not be described as the paper's five-fold CIs.
 
 ## Validation
-
-```bash
-SCRATCH=/tmp WORK=/tmp pixi run python -m pytest tests/test_registration_trusted.py -q
-```
-
-This command exercises all 59 synthetic release pairs, exact folds, native
-coordinate offsets, unequal voxel sizes and shapes, similarity scaling,
-initialization repetitions, analytic mask distances, normal loader/evaluator
-artifacts and a short affine solver run. Identity refinement is the mandatory
-baseline: its initial/final metrics must match. Short ConvexAdam and ANTs SyN
-runs also verify that prepared pairs use the existing solver interfaces.
 
 The v6 cleanup was checked first on local `200R`, where it detects ten preview
 slices. A cross-fold sample of ten further volumes detects 10--13 preview slices;
