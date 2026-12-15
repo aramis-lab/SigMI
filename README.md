@@ -23,6 +23,7 @@
 <p>
   <a href="https://arxiv.org/abs/2612.00292"><img src="https://img.shields.io/badge/arXiv-2612.00292-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="arXiv"></a>
   <a href="https://nicostellwag.github.io/sigmi"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=for-the-badge&logo=githubpages&logoColor=white" alt="Project page"></a>
+  <a href="https://huggingface.co/NicoStellwag/sigmi"><img src="https://img.shields.io/badge/Hugging%20Face-Models-ffcc4d?style=for-the-badge&logo=huggingface&logoColor=black" alt="Hugging Face models"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge" alt="License: MIT"></a>
 </p>
 
@@ -50,9 +51,32 @@ scaled and shifted dot products of the embedding fields give a local PMI map.
   dot product is local PMI: low before registration, high after.</em>
 </p>
 
-## Pretrained checkpoints
+## Pretrained models
 
-We will release the trained SigMI checkpoints soon.
+Trained checkpoints for SigMI-R9, -R17, and -R33 are available on
+[Hugging Face](https://huggingface.co/NicoStellwag/sigmi) and load without this
+repository (`pip install torch transformers`):
+
+```python
+import torch
+from transformers import AutoModel
+
+model = AutoModel.from_pretrained("NicoStellwag/sigmi", subfolder="r17", trust_remote_code=True)
+model = model.eval()                     # on cpu, also pass inference_dtype="float32"
+
+# volumes are float tensors [B, 1, X, Y, Z] with intensities in [0, 1]
+preprocess = lambda volume: (volume - volume.min()) / (volume.max() - volume.min())
+fixed, moving = preprocess(torch.rand(1, 1, 64, 64, 64)), preprocess(torch.rand(1, 1, 64, 64, 64))
+
+z_fixed = model.encode(fixed)            # [B, 128, X-16, Y-16, Z-16]
+z_moving = model.encode(moving)
+logits = model.logit(z_fixed, z_moving)  # temperature * cosine + bias
+pmi = model.pmi(logits)                  # [B, 1, X-16, Y-16, Z-16], in nats
+```
+
+For more examples, including other receptive fields, registration losses, masks, and cost
+volumes for discrete solvers, visit the
+[model page](https://huggingface.co/NicoStellwag/sigmi).
 
 ## Reproducing the paper
 
