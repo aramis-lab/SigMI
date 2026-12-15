@@ -21,10 +21,9 @@
 </p>
 
 <p>
-  <a href="https://arxiv.org/abs/2612.00292"><img src="https://img.shields.io/badge/arXiv-2612.00292-b31b1b.svg" alt="arXiv"></a>
-  <a href="https://nicostellwag.github.io/sigmi"><img src="https://img.shields.io/badge/Project-page-1f6feb.svg" alt="Project page"></a>
-  <a href="#citation"><img src="https://img.shields.io/badge/Cite-BibTeX-2ea44f.svg" alt="BibTeX"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey.svg" alt="License"></a>
+  <a href="https://arxiv.org/abs/2612.00292"><img src="https://img.shields.io/badge/arXiv-2612.00292-b31b1b?style=for-the-badge&logo=arxiv&logoColor=white" alt="arXiv"></a>
+  <a href="https://nicostellwag.github.io/sigmi"><img src="https://img.shields.io/badge/Project-Page-1f6feb?style=for-the-badge&logo=githubpages&logoColor=white" alt="Project page"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2ea44f?style=for-the-badge" alt="License: MIT"></a>
 </p>
 
 </div>
@@ -50,6 +49,10 @@ scaled and shifted dot products of the embedding fields give a local PMI map.
   <em>Embedding fields of a moving MRI, a fixed CT and the registered MRI. Their
   dot product is local PMI: low before registration, high after.</em>
 </p>
+
+## Pretrained checkpoints
+
+We will release the trained SigMI checkpoints soon.
 
 ## Reproducing the paper
 
