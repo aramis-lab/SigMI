@@ -20,10 +20,9 @@
   <sup>6</sup>Sorbonne Université, CNRS, Inserm, AP-HP, Hôpital de la Pitié-Salpêtrière
 </p>
 
-<!-- TODO before publishing: insert the project page URL. -->
 <p>
   <a href="https://arxiv.org/abs/2612.00292"><img src="https://img.shields.io/badge/arXiv-2612.00292-b31b1b.svg" alt="arXiv"></a>
-  <a href="https://TODO-project-page"><img src="https://img.shields.io/badge/Project-page-1f6feb.svg" alt="Project page"></a>
+  <a href="https://nicostellwag.github.io/sigmi"><img src="https://img.shields.io/badge/Project-page-1f6feb.svg" alt="Project page"></a>
   <a href="#citation"><img src="https://img.shields.io/badge/Cite-BibTeX-2ea44f.svg" alt="BibTeX"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-lightgrey.svg" alt="License"></a>
 </p>
