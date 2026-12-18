@@ -69,6 +69,7 @@ fireants = "==1.5.0"
 evalutils = "==0.4.2"
 ninja = "==1.13.2"
 icon-registration = "==1.1.8"
+transformers = ">=5.27.1, <6"
 
 [pypi-options.dependency-overrides]
 # HEBO still pins the Python-3.12-incompatible GPy 1.9.9 even though its

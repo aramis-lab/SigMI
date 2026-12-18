@@ -78,6 +78,53 @@ For more examples, including other receptive fields, registration losses, masks,
 volumes for discrete solvers, visit the
 [model page](https://huggingface.co/NicoStellwag/sigmi).
 
+To use SigMI with registration solvers from the paper experiments, clone this repository.
+`discriminator_from_hf` turns a hub model into this repository's model class, so every
+registration solver can use it. For example, to register two masked NIfTI images with
+MultiresSVF and SigMI-R9:
+
+```python
+import nibabel as nib
+import torch
+from omegaconf import OmegaConf
+from transformers import AutoModel
+
+from data.registration_transforms import load_foreground_mask, load_native_nifti_tensor_raw
+from eval.metrics.sigmi import SigMIMetric
+from eval.registration.solvers.multires_svf import MultiResSVFSolver
+from utils.huggingface import discriminator_from_hf
+
+# grab SigMI-R9 weights from huggingface
+hf_model = AutoModel.from_pretrained("NicoStellwag/sigmi", subfolder="r9", trust_remote_code=True)
+metric_cfg = OmegaConf.load("config/eval/metric/sigmi.yaml")
+metric = SigMIMetric(metric_cfg=metric_cfg, model=discriminator_from_hf(hf_model))
+
+# Instantiate registration solver
+# Example here using MultiresSVF schedule for LuMIR plus the hyperparameters selected for SigMI-R9 there.
+# the selected hyperparameters of every dataset, solver, and model are in
+# config/eval/registration/table1/<dataset>_<solver>_<model>.yaml,
+# each extending the schedule named in its defaults list from config/eval/registration/solver/.
+solver_cfg = OmegaConf.merge(
+    OmegaConf.load("config/eval/registration/solver/svf_lumir.yaml"),
+    OmegaConf.load("config/eval/registration/table1/lumir_svf_sigmi9_mask07.yaml").solver,
+)
+solver_cfg.use_masks = True
+solver = MultiResSVFSolver(OmegaConf.create({"solver": solver_cfg}), device="cuda")
+
+fixed, _, fixed_affine = load_native_nifti_tensor_raw("fixed.nii.gz")      # [1, 1, X, Y, Z]
+moving, _, moving_affine = load_native_nifti_tensor_raw("moving.nii.gz")
+sample = {
+    "fixed": fixed, "fixed_nifti_affine": fixed_affine,
+    "fixed_mask": load_foreground_mask("fixed_mask.nii.gz"),       # valid voxels, same grid as fixed
+    "moving": moving, "moving_nifti_affine": moving_affine,
+    "moving_mask": load_foreground_mask("moving_mask.nii.gz"),
+    "initial_affine": torch.eye(4),
+}
+solution = solver.register(metric, sample, sample_dir=None)
+solution["displacement"]                 # [3, X, Y, Z] fixed-to-moving voxel displacement
+nib.save(nib.Nifti1Image(solution["warped_moving"][0, 0].numpy(), fixed_affine.numpy()), "warped.nii.gz")
+```
+
 ## Reproducing the paper
 
 This repository contains the code and configurations to reproduce the
